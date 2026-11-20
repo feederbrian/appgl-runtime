@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 19 Nov 2026 16:54:42 -0800
+Subject: [PATCH 003/101] Ignore an unknown STDGL pragma on the relaxed client
+
+When it generates SPIR-V, glslang now handles every #pragma STDGL and
+refuses one whose declaration it does not know; only invariant(all)
+is defined.
+
+The GLSL specification says that an implementation ignores a pragma
+whose tokens it does not recognize. Under the relaxed Vulkan rules
+that compile desktop OpenGL GLSL, an STDGL pragma is therefore
+handled only when it names invariant and all, as before; any other
+is ignored again, with no diagnostic. An invariant(all) pragma gets
+the handling every other client gives it, its checks of the pragma's
+form included, and every other client keeps the error.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 4ea8e9d..8eef6fb 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -422,7 +422,9 @@ void TParseContext::handlePragma(const TSourceLoc& loc, const TVector<TString>&
+         warn(loc, "not implemented", "#pragma once", "");
+     } else if (tokens[0].compare("glslang_binary_double_output") == 0) {
+         intermediate.setBinaryDoubleOutput();
+-    } else if (spvVersion.spv > 0 && tokens[0].compare("STDGL") == 0) {
++    } else if (spvVersion.spv > 0 && tokens[0].compare("STDGL") == 0 &&
++               (!spvVersion.vulkanRelaxed ||
++                (tokens.size() >= 4 && tokens[1].compare("invariant") == 0 && tokens[3].compare("all") == 0))) {
+         // The only valid STDGL pragma is #pragma STDGL invariant(all)
+         if (tokens.size() > 5)
+             error(loc, "extra tokens", "#pragma", "");
+-- 
+2.50.1 (Apple Git-155)
+

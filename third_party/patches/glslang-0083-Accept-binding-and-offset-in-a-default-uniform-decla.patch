@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 5 Nov 2026 15:12:26 -0800
+Subject: [PATCH 083/101] Accept binding and offset in a default uniform
+ declaration
+
+GLSL 4.60 section 4.4 does not list binding or offset as qualifiers
+of a declaration with no type, and section 4.4.5 makes a binding at
+global scope a compile-time error, so
+
+    layout(binding = 2, offset = 4) uniform;
+
+was refused with "cannot use offset or align qualifiers in a default
+qualifier declaration" and "cannot declare a default". Under the
+relaxed Vulkan rules, which compile OpenGL GLSL, a desktop source's
+default uniform declaration is now accepted with binding and offset,
+and a warning names each as ignored. Neither establishes a default:
+no binding carries over, and the default offset of an atomic counter
+binding follows only declarations that contain the type atomic_uint
+(section 4.4.7), so the counters and blocks declared after it are
+placed as without it. align, location, xfb_offset and
+the other qualifiers keep their errors; buffer, in, out and shared
+defaults, ES sources and the strict Vulkan and OpenGL SPIR-V clients
+are unchanged.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 96fa983..97e895f 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -13863,9 +13863,21 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         qualifier.precision != EpqNone)
+         error(loc, "cannot use auxiliary, memory, interpolation, or precision qualifier in a default qualifier declaration (declaration with no type)", "qualifier", "");
+ 
++    // [appgl-local] GLSL 4.60 section 4.4 does not list binding or offset as qualifier-only. Under the relaxed Vulkan
++    // rules a desktop source's default uniform declaration, `layout(binding = 2, offset = 4) uniform;`, is accepted
++    // with them, and neither establishes a default: no binding carries over, and the default offset of an atomic
++    // counter binding follows only declarations that contain the type atomic_uint (section 4.4.7). Both values are
++    // ignored, with a warning. Other clients, ES sources and the other storage qualifiers keep the errors below.
++    const bool relaxedUniformDefault = spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile() &&
++                                       qualifier.storage == EvqUniform;
++    if (relaxedUniformDefault && qualifier.hasBinding())
++        warn(loc, "ignored in a default uniform declaration (declaration with no type)", "binding", "");
++    if (relaxedUniformDefault && qualifier.hasOffset())
++        warn(loc, "ignored in a default uniform declaration (declaration with no type)", "offset", "");
++
+     // "The offset qualifier can only be used on block members of blocks..."
+     // "The align qualifier can only be used on blocks or block members..."
+-    if (qualifier.hasOffset() ||
++    if ((qualifier.hasOffset() && ! relaxedUniformDefault) ||
+         qualifier.hasAlign())
+         error(loc, "cannot use offset or align qualifiers in a default qualifier declaration (declaration with no type)", "layout qualifier", "");
+ 
+@@ -13907,7 +13919,7 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         return;
+     }
+ 
+-    if (qualifier.hasBinding())
++    if (qualifier.hasBinding() && ! relaxedUniformDefault)
+         error(loc, "cannot declare a default, include a type or full declaration", "binding", "");
+     if (qualifier.hasAnyLocation())
+         error(loc, "cannot declare a default, use a full declaration", "location/component/index", "");
+-- 
+2.50.1 (Apple Git-155)
+

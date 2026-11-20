@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 11:37:57 -0800
+Subject: [PATCH 059/101] Take textureOffset on sampler2DArrayShadow without
+ bias below 4.30
+
+GL_EXT_texture_shadow_lod adds
+
+    float textureOffset(sampler2DArrayShadow sampler, vec4 P,
+                        ivec2 offset [, float bias])
+
+to a desktop shader that enables it, in both forms. The core language
+has the form without bias from GLSL 4.30 only, and the texel-offset
+check refused that form below 4.30 even with the extension enabled;
+only the form with bias took the extension into account.
+
+Under the relaxed Vulkan rules a desktop shader below 4.30 that
+enables the extension now has the form without bias too. Without the
+extension that form still needs 4.30, ES is not touched, and the
+strict Vulkan rules and the OpenGL client keep the check as it was.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 7ac26e3..5d07bb5 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -3692,7 +3692,14 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+                     }
+                     else if (isEsProfile())
+                         error(loc, "TextureOffset does not support sampler2DArrayShadow : ", "sampler", "ES Profile");
+-                    else if (version <= 420)
++                    // [appgl-local] GL_EXT_texture_shadow_lod adds
++                    //     float textureOffset(sampler2DArrayShadow sampler, vec4 P, ivec2 offset [, float bias])
++                    // in both forms to a desktop shader that enables it; the core language has the form without bias
++                    // from GLSL 4.30 only. Under the relaxed Vulkan rules a desktop shader below 4.30 that enables the
++                    // extension has the form without bias too, as it has the form with bias above.
++                    else if (version <= 420 &&
++                             ! (spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed &&
++                                extensionTurnedOn(E_GL_EXT_texture_shadow_lod)))
+                         error(loc, "TextureOffset does not support sampler2DArrayShadow : ", "sampler", "version <= 420");
+                 }
+             }
+-- 
+2.50.1 (Apple Git-155)
+

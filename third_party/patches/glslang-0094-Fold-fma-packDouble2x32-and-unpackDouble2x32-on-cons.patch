@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 9 Nov 2026 03:46:34 -0800
+Subject: [PATCH 094/101] Fold fma, packDouble2x32 and unpackDouble2x32 on
+ constants
+
+GLSL 1.50 to 4.30 make a call of a built-in function whose arguments
+are all constant expressions a constant expression itself, texture
+lookups and noise excepted; later versions require it for a listed
+set and allow it for any other function that does not access memory,
+returns a value and has no out parameter (section 4.3.3). The folder
+evaluated ldexp, the bit casts and the trinary minimum and maximum
+this way, but left fma, packDouble2x32 and unpackDouble2x32 to run
+time, so an array size or a constant initializer written with them
+was refused as not constant.
+
+fma(a, b, c) on constant float or double operands now folds component
+by component as one multiply-add with a single rounding at the
+operands' precision: float operands are rounded to float first, as the
+program hands them to the GPU. Other operand types stay unfolded.
+packDouble2x32 folds to the double whose IEEE binary64 bits are its
+argument, the first component giving the 32 least significant bits and
+the second the 32 most significant bits; unpackDouble2x32 folds to
+those two halves. The bits are copied, so a signed zero, a subnormal
+value or a NaN keeps its pattern. This applies to every client.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Constant.cpp | 60 +++++++++++++++++++++++++
+ 1 file changed, 60 insertions(+)
+
+diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
+index cf94902..e7dc2c1 100644
+--- a/glslang/MachineIndependent/Constant.cpp
++++ b/glslang/MachineIndependent/Constant.cpp
+@@ -467,6 +467,17 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+         resultSize = 1;
+         break;
+ 
++    // [appgl-local] packDouble2x32 takes a uvec2 to a double and
++    // unpackDouble2x32 a double to a uvec2; both fold below.
++    case EOpPackDouble2x32:
++        componentWise = false;
++        resultSize = 1;
++        break;
++    case EOpUnpackDouble2x32:
++        componentWise = false;
++        resultSize = 2;
++        break;
++
+     case EOpUnpackSnorm2x16:
+     case EOpUnpackUnorm2x16:
+     case EOpUnpackHalf2x16:
+@@ -535,6 +546,33 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+         break;
+     }
+ 
++    // [appgl-local] The double's IEEE binary64 bits, split into two 32-bit
++    // halves: the first component holds the 32 least significant bits and
++    // the second the 32 most significant bits. The bits are copied, so a
++    // signed zero, a subnormal value or a NaN keeps its exact pattern.
++    case EOpPackDouble2x32:
++    {
++        if (getType().getBasicType() != EbtUint || objectSize != 2 || returnType.getBasicType() != EbtDouble)
++            return nullptr;
++        const uint64_t bits = static_cast<uint64_t>(unionArray[0].getUConst()) |
++                              (static_cast<uint64_t>(unionArray[1].getUConst()) << 32);
++        double value;
++        std::memcpy(&value, &bits, sizeof(value));
++        newConstArray[0].setDConst(value);
++        break;
++    }
++    case EOpUnpackDouble2x32:
++    {
++        if (getType().getBasicType() != EbtDouble || objectSize != 1 || returnType.getBasicType() != EbtUint)
++            return nullptr;
++        const double value = unionArray[0].getDConst();
++        uint64_t bits;
++        std::memcpy(&bits, &value, sizeof(bits));
++        newConstArray[0].setUConst(static_cast<unsigned int>(bits & 0xFFFFFFFFu));
++        newConstArray[1].setUConst(static_cast<unsigned int>(bits >> 32));
++        break;
++    }
++
+     case EOpPackSnorm2x16:
+     case EOpPackUnorm2x16:
+     case EOpPackHalf2x16:
+@@ -1115,6 +1153,7 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+     case EOpAtan:
+     case EOpPow:
+     case EOpLdexp:
++    case EOpFma:
+     case EOpMin:
+     case EOpMax:
+     case EOpMix:
+@@ -1215,6 +1254,27 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+                 newConstArray[comp].setDConst(result);
+                 break;
+             }
++            case EOpFma: {
++                // [appgl-local] fma(a, b, c) with constant arguments folds as one
++                // multiply-add with a single rounding, at the operands' precision:
++                // float operands are rounded to float first, as the program hands
++                // them to the GPU. Other operand types are left unfolded.
++                const double a = childConstUnions[0][arg0comp].getDConst();
++                const double b = childConstUnions[1][arg1comp].getDConst();
++                const double c = childConstUnions[2][arg2comp].getDConst();
++                switch (children[0]->getAsTyped()->getBasicType()) {
++                case EbtDouble:
++                    newConstArray[comp].setDConst(std::fma(a, b, c));
++                    break;
++                case EbtFloat:
++                    newConstArray[comp].setDConst(std::fma(static_cast<float>(a), static_cast<float>(b),
++                                                           static_cast<float>(c)));
++                    break;
++                default:
++                    return aggrNode;
++                }
++                break;
++            }
+             case EOpMin:
+                 switch(children[0]->getAsTyped()->getBasicType()) {
+                 case EbtFloat16:
+-- 
+2.50.1 (Apple Git-155)
+

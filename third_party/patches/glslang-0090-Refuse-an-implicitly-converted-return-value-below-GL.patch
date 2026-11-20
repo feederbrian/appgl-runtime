@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 8 Nov 2026 00:56:25 -0800
+Subject: [PATCH 090/101] Refuse an implicitly converted return value below
+ GLSL 4.20
+
+GLSL 4.20 section 6.1 and GL_ARB_shading_language_420pack brought the
+implicit conversion of a return value: "If the type of returnValue
+does not match returnType, there must be an implicit conversion ...
+or a compile error will result." Before them a conversion applies
+"only as indicated by other sections of this specification" (GLSL
+1.20 to 4.10, section 4.1.10), and no section indicates one for a
+return statement.
+
+Under the relaxed Vulkan rules that compile desktop OpenGL GLSL, a
+desktop source below 4.20 that does not enable the extension now
+refuses a return value of another type. Every other client keeps the
+warning.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 05b5988..7b21f37 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -2770,7 +2770,16 @@ TIntermNode* TParseContext::handleReturnValue(const TSourceLoc& loc, TIntermType
+         if (converted) {
+             if (*currentFunctionType != converted->getType())
+                 error(loc, "cannot convert return value to function return type", "return", "");
+-            if (version < 420)
++            // [appgl-local] GLSL 4.20 section 6.1 and GL_ARB_shading_language_420pack bring the implicit
++            // conversion of a return value; before them a conversion applies "only as indicated by other
++            // sections" (GLSL 1.20 to 4.10, section 4.1.10) and none indicates a return. Under the relaxed
++            // rules that compile desktop OpenGL GLSL a desktop source below 4.20 without the extension is
++            // refused; every other client keeps the warning.
++            if (version < 420 && ! isEsProfile() && spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed &&
++                ! extensionTurnedOn(E_GL_ARB_shading_language_420pack))
++                error(loc, "type conversion on return values requires GLSL 4.20 or GL_ARB_shading_language_420pack",
++                      "return", "");
++            else if (version < 420)
+                 warn(loc, "type conversion on return values was not explicitly allowed until version 420",
+                      "return", "");
+             branch = intermediate.addBranch(EOpReturn, converted, loc);
+-- 
+2.50.1 (Apple Git-155)
+

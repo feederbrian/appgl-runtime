@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 9 Oct 2026 20:34:15 -0700
+Subject: [PATCH 054/101] Keep an element of a sampler array parameter under
+ relaxed rules
+
+Under the relaxed Vulkan rules an argument of opaque type that is not
+rooted at a uniform is taken for a member of a struct parameter: its
+access chain is spelled as a name ("s.tex[1]") and looked up, since
+the members of a struct parameter are passed as parameters of such
+names. An element of a sampler or image array that is itself a
+parameter of the calling function, as in
+
+    vec4 foo(in sampler2D t[2]) { return texture(t[1], uv); }
+
+has no such name. The lookup failed, and a new opaque variable spelled
+"t[1]" (or "ti" for a computed subscript t[i]) was declared in its
+place, with no binding. Every such variable reached the SPIR-V as one
+global, so all elements of the parameter read one resource. GLSL lets
+a function take a sampler array and index it with a constant
+expression, and from GLSL 4.00 with a dynamically uniform one.
+
+Such an argument is now passed as written, an access chain into the
+parameter, which is the form the strict rules generate. A whole
+parameter passed on, an element of a uniform array, a hoisted member
+of a uniform struct and a member of a struct parameter are handled as
+before, and so are atomic counters, which have their own remapping.
+
+Not changed: a computed subscript into a sampler array member of a
+struct parameter (p.tex[i]). Those members are passed one parameter
+per element, and the subscripted spelling still names none of them.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index d8a1d61..03e3e25 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -10361,6 +10361,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+                 return element;
+             }
+         }
++
++        // [appgl-local] An element of a sampler or image array that is a parameter of the calling function
++        // (`t[1]` in `vec4 f(in sampler2D t[2])`, a constant or a computed subscript) is a real access chain into
++        // that parameter: it is passed as written. The member paths below are spelled with their subscripts and
++        // looked up by name; such a spelling names no symbol here, and the fallback would declare a new unbound
++        // opaque variable in its place, so every element would read one texture unit.
++        TIntermTyped* chainRoot = intermTyped;
++        while (TIntermBinary* binary = chainRoot->getAsBinaryNode()) {
++            if (binary->getOp() != EOpIndexDirect && binary->getOp() != EOpIndexIndirect)
++                break;
++            chainRoot = binary->getLeft();
++        }
++        const TIntermSymbol* rootSymbol = chainRoot->getAsSymbolNode();
++        if (chainRoot != intermTyped && rootSymbol != nullptr && rootSymbol->getBasicType() == EbtSampler &&
++            rootSymbol->getType().isArray() &&
++            (rootSymbol->getQualifier().storage == EvqIn || rootSymbol->getQualifier().storage == EvqConstReadOnly)) {
++            TParameter param = { 0, new TType, {} };
++            param.type->shallowCopy(intermTyped->getType());
++            function->addParameter(param);
++            return intermTyped;
++        }
+     }
+ 
+     AccessChainTraverser accessChainTraverser{};
+-- 
+2.50.1 (Apple Git-155)
+

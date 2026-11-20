@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 8 Nov 2026 00:06:55 -0800
+Subject: [PATCH 086/101] Keep the GLSL 1.10 conversion rules for a source
+ declared at 1.10
+
+GLSL 1.10 has no implicit conversions: "There are no implicit
+conversions between types" (the introduction of chapter 4), and a
+call takes the exact match of its signature, "No promotion or
+demotion of the return type or input argument types is done"
+(section 6.1). A 1.10 compile already keeps both rules.
+
+Under the relaxed Vulkan rules a client may compile a desktop source
+at a later version than the one it declares and hand the declared
+version over with setSourceVersion. A source declared at 1.10 now
+keeps the 1.10 rules there too: an operand, an initializer, a
+constructor argument, a selection operand or a return value of
+another type is not converted, and a call needs an exact match.
+TIntermediate::relaxedDeclaredVersion() gives the declared version on
+that path only, and 0 for every other client, for an ES source and
+when no version is handed over.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Intermediate.cpp    | 7 +++++--
+ glslang/MachineIndependent/ParseHelper.cpp     | 5 ++++-
+ glslang/MachineIndependent/localintermediate.h | 8 ++++++++
+ 3 files changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
+index c6c752c..ab35ac0 100644
+--- a/glslang/MachineIndependent/Intermediate.cpp
++++ b/glslang/MachineIndependent/Intermediate.cpp
+@@ -1517,7 +1517,10 @@ bool TIntermediate::isFPIntegralConversion(TBasicType from, TBasicType to) const
+ //
+ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperator op) const
+ {
+-    if ((isEsProfile() && version < 310 ) || version == 110)
++    // [appgl-local] GLSL 1.10, the introduction of chapter 4: "There are no implicit conversions between
++    // types." A desktop source declared at 1.10 that the client compiles at a later version under the
++    // relaxed rules keeps it.
++    if ((isEsProfile() && version < 310 ) || version == 110 || relaxedDeclaredVersion() == 110)
+         return false;
+ 
+     if (from == to)
+@@ -1893,7 +1896,7 @@ std::tuple<TBasicType, TBasicType> TIntermediate::getConversionDestinationType(T
+ 
+     if ((isEsProfile() &&
+         (version < 310 || !numericFeatures.contains(TNumericFeatures::shader_implicit_conversions))) ||
+-        version == 110)
++        version == 110 || relaxedDeclaredVersion() == 110)  // [appgl-local] as canImplicitlyPromote
+         return std::make_tuple(res0, res1);
+ 
+     if (getSource() == EShSourceHlsl) {
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 1504a03..f174d5c 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -9658,7 +9658,10 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+                    : ((extensionTurnedOn(E_GL_EXT_shader_implicit_conversions) && version >= 310)
+                       ? findFunction120(loc, call, builtIn)
+                       : findFunctionExact(loc, call, builtIn));
+-    else if (version < 120)
++    // [appgl-local] GLSL 1.10 section 6.1: a call takes the exact match of its signature ("No promotion or
++    // demotion of the return type or input argument types is done"), also for a desktop source declared at
++    // 1.10 that the client compiles at a later version under the relaxed rules.
++    else if (version < 120 || intermediate.relaxedDeclaredVersion() == 110)
+         function = findFunctionExact(loc, call, builtIn);
+     else if (version < 400) {
+         bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index 1c19bc4..ae1e429 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -406,6 +406,14 @@ public:
+     // has no implicit conversions while a rewritten source may carry a later version.
+     void setSourceVersion(int v) { sourceVersion = v; }
+     int getSourceVersion() const { return sourceVersion; }
++    // [appgl-local] The version a desktop source declared when the client compiles it under the relaxed
++    // Vulkan rules at the later version it rewrote the source to (setSourceVersion); 0 for every other
++    // client, for an ES source and when the client hands no version over. The rules of the declared
++    // language that the later version would change consult it.
++    int relaxedDeclaredVersion() const
++    {
++        return spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && profile != EEsProfile ? sourceVersion : 0;
++    }
+     void setSpv(const SpvVersion& s)
+     {
+         spvVersion = s;
+-- 
+2.50.1 (Apple Git-155)
+

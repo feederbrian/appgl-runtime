@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 12:33:44 -0800
+Subject: [PATCH 063/101] Let dead code below GLSL 4.30 call a function without
+ a body
+
+A desktop shader below GLSL 4.30 may declare a function without
+defining it and call it only where a constant expression makes the
+code unreachable, as in
+
+    void f();
+    ...
+    if (false)
+        f();
+    else if (sqrt(1.0) != 1.0)
+        f();
+
+The language below 4.30 asks only that a prototype precede a call;
+the rule that dead code is error checked like live code appears in
+GLSL 4.30 (section 1.4: changing false to true cannot uncover
+additional errors). The linker reported every call the call graph
+reaches, dead or live, so such a program failed to link with "No
+function definition (body) found".
+
+For the OpenGL client and the relaxed Vulkan rules below GLSL 4.30,
+the body check now asks the traversal reflection uses, which skips
+the dead side of an if or ?: whose condition is a constant and the
+dead cases of a switch on a constant: a function without a body
+that only unreachable code calls is no longer an error. SPIR-V
+generation emits nothing for such a call, or an undefined value of
+its type when the call has a result.
+
+Unchanged: a call from reachable code still needs a definition, and
+a convertible definition in another unit is still looked for first;
+GLSL 4.30 and later, ES and the strict Vulkan rules keep the error
+for dead calls as well; recursion is still found through every
+call; the bodies kept for code generation are the same. A call in a
+loop whose condition is a false constant, or on the right of a
+constant false &&, still counts as reachable.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ SPIRV/GlslangToSpv.cpp                      | 12 +++++-
+ glslang/MachineIndependent/linkValidate.cpp | 45 +++++++++++++++++++++
+ 2 files changed, 55 insertions(+), 2 deletions(-)
+
+diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
+index 6fc3dc8..395a6da 100644
+--- a/SPIRV/GlslangToSpv.cpp
++++ b/SPIRV/GlslangToSpv.cpp
+@@ -3782,7 +3782,9 @@ bool TGlslangToSpvTraverser::visitAggregate(glslang::TVisit visit, glslang::TInt
+         if (result) {
+             builder.clearAccessChain();
+             builder.setAccessChainRValue(result);
+-        } else
++        } else if (node->isUserDefined() && node->getBasicType() == glslang::EbtVoid)
++            builder.clearAccessChain();   // [appgl-local] an unreachable void call to a function without a body
++        else
+             logger->missingFunctionality("missing user function; linker needs to catch that");
+ 
+         return false;
+@@ -8885,8 +8887,14 @@ spv::Id TGlslangToSpvTraverser::handleUserFunctionCall(const glslang::TIntermAgg
+ {
+     // Grab the function's pointer from the previously created function
+     spv::Function* function = functionMap[node->getName().c_str()];
+-    if (! function)
++    if (! function) {
++        // [appgl-local] The linker lets a call to a function without a body through only from code a constant
++        // condition makes unreachable: the call is never executed. A call with a result gives an undefined value
++        // of its type, so the expression around it stays well formed; a void call emits nothing.
++        if (node->getBasicType() != glslang::EbtVoid)
++            return builder.createUndefined(convertGlslangToSpvType(node->getType()));
+         return 0;
++    }
+ 
+     const glslang::TIntermSequence& glslangArgs = node->getSequence();
+     const glslang::TQualifierList& qualifiers = node->getQualifierList();
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index 09766e8..b64053c 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -2083,6 +2083,19 @@ int TIntermediate::resolveCrossUnitCall(TInfoSink& infoSink, TCall& call, TInter
+     return best->position;
+ }
+ 
++namespace {
++
++// [appgl-local] Collects the functions called from code that a constant condition does not make unreachable: the
++// traversal reflection uses, which skips the dead side of an if or ?: whose condition is a constant expression and
++// the dead cases of a switch whose selector is one.
++class TLiveCalleeCollector : public TLiveTraverser {
++public:
++    explicit TLiveCalleeCollector(const TIntermediate& i) : TLiveTraverser(i) { }
++    bool calledLive(const TString& name) const { return liveFunctions.find(name) != liveFunctions.end(); }
++};
++
++} // end anonymous namespace
++
+ //
+ // See which functions are reachable from the entry point and which have bodies.
+ // Reachable ones with missing bodies are errors.
+@@ -2139,6 +2152,36 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+         }
+     } while (changed);
+ 
++    // [appgl-local] Below GLSL 4.30 a desktop shader may call a function that has no body from code a constant
++    // condition makes unreachable (`if (false) f();`): that call is never executed and needs no definition. GLSL
++    // 4.30 and later require dead code to be error checked as live code is; ES and the strict Vulkan rules keep the
++    // error as well. Static recursion is still found through every call (the cycle check), and which bodies are
++    // kept below does not change. The live calls are collected only when a call without a body is found.
++    const bool deadCallsNeedNoBody = (spvVersion.vulkan == 0 || spvVersion.vulkanRelaxed) && ! isEsProfile() &&
++                                     version < 430;
++    TLiveCalleeCollector liveCallees(*this);
++    bool liveCalleesCollected = false;
++    const auto calledOnlyFromDeadCode = [&](const TString& callee) -> bool {
++        if (! deadCallsNeedNoBody)
++            return false;
++        if (! liveCalleesCollected) {
++            liveCalleesCollected = true;
++            liveCallees.pushFunction(getEntryPointMangledName().c_str());
++            for (TIntermNode* global : functionSequence) {
++                TIntermAggregate* aggregate = global != nullptr ? global->getAsAggregate() : nullptr;
++                if (global != nullptr && (aggregate == nullptr ||
++                                          (aggregate->getOp() != EOpFunction && aggregate->getOp() != EOpLinkerObjects)))
++                    global->traverse(&liveCallees);   // a global initializer runs before the entry point
++            }
++            while (! liveCallees.destinations.empty()) {
++                TIntermNode* function = liveCallees.destinations.back();
++                liveCallees.destinations.pop_back();
++                function->traverse(&liveCallees);
++            }
++        }
++        return ! liveCallees.calledLive(callee);
++    };
++
+     // Any call-graph node set to visited but without a callee body is an error, unless the
+     // merged units define the function under a signature the call's arguments convert to.
+     for (TGraph::iterator call = callGraph.begin(); call != callGraph.end(); ++call) {
+@@ -2146,6 +2189,8 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+             if (call->calleeBodyPosition == -1)
+                 call->calleeBodyPosition = resolveCrossUnitCall(infoSink, *call, functionSequence);
+             if (call->calleeBodyPosition == -1) {
++                if (calledOnlyFromDeadCode(call->callee))
++                    continue;   // [appgl-local] only unreachable code calls it
+                 error(infoSink, "No function definition (body) found: ");
+                 infoSink.info << "    " << call->callee << "\n";
+             } else
+-- 
+2.50.1 (Apple Git-155)
+

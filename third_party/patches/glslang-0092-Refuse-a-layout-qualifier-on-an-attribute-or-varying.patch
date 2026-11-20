@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 8 Nov 2026 01:21:56 -0800
+Subject: [PATCH 092/101] Refuse a layout qualifier on an attribute or varying
+ declaration
+
+A layout qualifier goes with an interface qualifier: "layout-
+qualifier interface-qualifier declaration" (GLSL 1.50 section 4.3.8),
+where the interface qualifiers are in, out and uniform (section
+4.3.7) and buffer from 4.30. GL_ARB_explicit_attrib_location gives
+the location qualifier to input and output declarations.
+
+Under the relaxed Vulkan rules that compile desktop OpenGL GLSL, a
+desktop declaration made with the deprecated attribute or varying
+keyword now takes no layout qualifier.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index dd9df06..9bcdb34 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -9361,6 +9361,15 @@ static bool storageCanHaveLayoutInBlock(const enum TStorageQualifier storage)
+ // if there are blocks, atomic counters, variables, etc.
+ void TParseContext::layoutQualifierCheck(const TSourceLoc& loc, const TQualifier& qualifier)
+ {
++    // [appgl-local] A layout qualifier goes with an interface qualifier (GLSL 1.50 section 4.3.8: "layout-
++    // qualifier interface-qualifier declaration", the interface qualifiers of section 4.3.7 being in, out and
++    // uniform; buffer from 4.30); GL_ARB_explicit_attrib_location gives the location qualifier to input and
++    // output declarations. Under the relaxed rules that compile desktop OpenGL GLSL a declaration made with
++    // the deprecated attribute or varying keyword takes none.
++    if (qualifier.deprecatedStorage && qualifier.hasLayout() && ! isEsProfile() &&
++        spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed)
++        error(loc, "a layout qualifier applies to in, out, uniform and buffer declarations, not to attribute or varying",
++              "layout", "");
+     if (qualifier.storage == EvqShared && qualifier.hasLayout()) {
+         if (spvVersion.spv > 0 && spvVersion.spv < EShTargetSpv_1_4) {
+             error(loc, "shared block requires at least SPIR-V 1.4", "shared block", "");
+-- 
+2.50.1 (Apple Git-155)
+

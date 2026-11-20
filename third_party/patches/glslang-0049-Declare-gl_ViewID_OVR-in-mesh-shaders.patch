@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 6 Oct 2026 05:16:22 -0700
+Subject: [PATCH 049/101] Declare gl_ViewID_OVR in mesh shaders
+
+A mesh shader that enables GL_OVR_multiview or GL_OVR_multiview2
+could not read gl_ViewID_OVR: the name was declared for vertex and
+fragment shaders only, so the front end refused it in a mesh shader
+as an undeclared identifier, though a mesh pipeline can be drawn into
+a multiview framebuffer like a vertex pipeline.
+
+The mesh stage now declares it as the vertex stage does: an input
+uint with the ViewIndex built-in, available while one of the two
+extensions is enabled. The task stage still declares no view index,
+as it declares no gl_ViewIndex. A built-in a shader does not use is
+not emitted, so a mesh shader that does not name gl_ViewID_OVR is
+compiled as before, and every other stage is unchanged.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index cd510d6..ae3cf69 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -6392,6 +6392,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+             "in highp int gl_DeviceIndex;"     // GL_EXT_device_group
+             "in int gl_DrawIDARB;"             // GL_ARB_shader_draw_parameters
+             "in int gl_ViewIndex;"             // GL_EXT_multiview
++            // [appgl-local] A mesh shader invocation belongs to one view of a multiview draw, as a vertex shader
++            // invocation does, and reads it the same way.
++            "in highp uint gl_ViewID_OVR;"     // GL_OVR_multiview, GL_OVR_multiview2
+             "\n");
+ 
+         stageBuiltins[EShLangTask].append(
+@@ -11167,6 +11170,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+             // GL_EXT_multiview
+             BuiltInVariable("gl_ViewIndex", EbvViewIndex, symbolTable);
+             symbolTable.setVariableExtensions("gl_ViewIndex", 1, &E_GL_EXT_multiview);
++            // [appgl-local] GL_OVR_multiview, GL_OVR_multiview2: the view index, as in vertex shaders
++            symbolTable.setVariableExtensions("gl_ViewID_OVR", Num_OVR_multiview_EXTs, OVR_multiview_EXTs);
++            BuiltInVariable("gl_ViewID_OVR", EbvViewIndex, symbolTable);
+ 
+             // GL_ARB_shader_ballot
+             symbolTable.setVariableExtensions("gl_SubGroupSizeARB",       1, &E_GL_ARB_shader_ballot);
+-- 
+2.50.1 (Apple Git-155)
+

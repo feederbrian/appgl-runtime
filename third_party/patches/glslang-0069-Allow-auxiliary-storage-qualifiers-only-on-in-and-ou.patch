@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 23:14:28 -0800
+Subject: [PATCH 069/101] Allow auxiliary storage qualifiers only on in and out
+ declarations
+
+A global declaration whose storage is not in or out could carry
+centroid, sample or patch: the front end compiled sample uniform,
+centroid uniform, sample const and a global sample variable with no
+storage qualifier.
+
+GLSL 4.40 to 4.60 section 4.3 says that auxiliary storage qualifiers
+can only be used with the in or out storage qualifiers. GLSL 4.00 and
+4.10 have only centroid in, sample in, patch in, centroid out, sample
+out and patch out among their storage qualifiers, GL_ARB_gpu_shader5
+adds sample in and sample out to GLSL 1.50, and GLSL ES 3.20 gives the
+auxiliary qualifiers to input and output variables only.
+
+The global qualifier check now refuses such a declaration with "can
+only be used with the in or out storage qualifiers", for every client.
+Members of blocks and of structures, function parameters and local
+variables keep their own checks; in and out declarations are
+unchanged, in any order of their qualifiers.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index b12a690..27770e5 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -5801,6 +5801,16 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+         version < 400) {
+         profileRequires(loc, ECoreProfile | ECompatibilityProfile, 410, E_GL_ARB_gpu_shader_fp64, "vertex-shader `double` type");
+     }
++    // [appgl-local] "Auxiliary storage qualifiers can only be used with the in or out storage qualifiers" (GLSL 4.40
++    // to 4.60 section 4.3). GLSL 4.00 and 4.10 have only the storage qualifiers centroid in, sample in, patch in,
++    // centroid out, sample out and patch out, GL_ARB_gpu_shader5 adds sample in and sample out alone, and GLSL ES 3.20
++    // gives the auxiliary qualifiers to input and output variables only. A global declaration of any other storage
++    // (uniform, const, shared, or none) cannot carry centroid, sample or patch. Members of blocks and of structures,
++    // parameters and locals have their own checks.
++    if (! parsingBuiltins && (qualifier.centroid || qualifier.sample || qualifier.patch) &&
++        qualifier.storage != EvqVaryingIn && qualifier.storage != EvqVaryingOut)
++        error(loc, "can only be used with the in or out storage qualifiers",
++              qualifier.sample ? "sample" : (qualifier.centroid ? "centroid" : "patch"), "");
+     if (qualifier.storage != EvqVaryingIn && qualifier.storage != EvqVaryingOut)
+         return;
+ 
+-- 
+2.50.1 (Apple Git-155)
+

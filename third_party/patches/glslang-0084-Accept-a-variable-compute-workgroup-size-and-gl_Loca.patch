@@ -1,0 +1,274 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 7 Nov 2026 04:20:43 -0800
+Subject: [PATCH 084/101] Accept a variable compute workgroup size and
+ gl_LocalGroupSizeARB
+
+GL_ARB_compute_variable_group_size lets a compute shader declare
+
+    layout(local_size_variable) in;
+
+so that the workgroup size is given by the dispatch command instead,
+and adds the input gl_LocalGroupSizeARB, the workgroup size of the
+current dispatch. The extension is registered with its directive and
+its macro. Under the directive the qualifier is accepted on a desktop
+compute input; the built-in is declared for desktop compute shaders
+from GLSL 4.20, where the other compute built-ins are, and requires
+the directive at every version. It is an input, not a constant, so it
+cannot size an array.
+
+A shader that declares local_size_variable and a fixed size with
+local_size_x, local_size_y or local_size_z, in either order, fails to
+compile, and a program whose compute shaders declare one each fails
+to link, as the extension's language says. gl_WorkGroupSize stays a
+compile-time error in a shader without a fixed size.
+
+In SPIR-V the built-in is an Input variable decorated BuiltIn
+WorkgroupSize, which the MSL back end turns into the kernel argument
+[[threads_per_threadgroup]], the threadgroup size of the dispatch.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ SPIRV/GlslangToSpv.cpp                        |  3 +++
+ glslang/Include/BaseTypes.h                   |  5 ++++
+ glslang/Include/Types.h                       |  4 +++
+ glslang/MachineIndependent/Initialize.cpp     | 14 +++++++++++
+ glslang/MachineIndependent/ParseHelper.cpp    | 25 +++++++++++++++++++
+ glslang/MachineIndependent/Versions.cpp       |  2 ++
+ glslang/MachineIndependent/Versions.h         |  1 +
+ glslang/MachineIndependent/linkValidate.cpp   |  9 +++++++
+ .../MachineIndependent/localintermediate.h    |  4 +++
+ 9 files changed, 67 insertions(+)
+
+diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
+index 395a6da..92e755c 100644
+--- a/SPIRV/GlslangToSpv.cpp
++++ b/SPIRV/GlslangToSpv.cpp
+@@ -830,6 +830,9 @@ spv::BuiltIn TGlslangToSpvTraverser::TranslateBuiltInDecoration(glslang::TBuiltI
+ 
+     case glslang::EbvNumWorkGroups:        return spv::BuiltIn::NumWorkgroups;
+     case glslang::EbvWorkGroupSize:        return spv::BuiltIn::WorkgroupSize;
++    // [appgl-local] GL_ARB_compute_variable_group_size: an Input variable decorated WorkgroupSize, the
++    // threadgroup size the dispatch gives (the MSL back end's [[threads_per_threadgroup]])
++    case glslang::EbvLocalGroupSizeARB:    return spv::BuiltIn::WorkgroupSize;
+     case glslang::EbvWorkGroupId:          return spv::BuiltIn::WorkgroupId;
+     case glslang::EbvLocalInvocationId:    return spv::BuiltIn::LocalInvocationId;
+     case glslang::EbvLocalInvocationIndex: return spv::BuiltIn::LocalInvocationIndex;
+diff --git a/glslang/Include/BaseTypes.h b/glslang/Include/BaseTypes.h
+index 4ff7372..22849eb 100644
+--- a/glslang/Include/BaseTypes.h
++++ b/glslang/Include/BaseTypes.h
+@@ -367,6 +367,9 @@ enum TBuiltInVariable {
+     EbvSamplerHeapEXT,
+     EbvResourceHeapEXT,
+ 
++    // [appgl-local] GL_ARB_compute_variable_group_size: the workgroup size of the dispatch
++    EbvLocalGroupSizeARB,
++
+     EbvLast
+ };
+ 
+@@ -575,6 +578,8 @@ __inline const char* GetBuiltInVariableString(TBuiltInVariable v)
+     case EbvHitLSSPositionsNV:          return "HitSpherePositionsNV";
+     case EbvHitLSSRadiiNV:              return "HitLSSRadiiNV";
+ 
++    case EbvLocalGroupSizeARB:          return "LocalGroupSizeARB";    // [appgl-local]
++
+     default:                      return "unknown built-in variable";
+     }
+ }
+diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
+index 7f3811e..5ac081c 100644
+--- a/glslang/Include/Types.h
++++ b/glslang/Include/Types.h
+@@ -1382,6 +1382,7 @@ struct TShaderQualifiers {
+     int localSize[3];         // compute shader
+     bool localSizeNotDefault[3];        // compute shader
+     int localSizeSpecId[3];   // compute shader specialization id for gl_WorkGroupSize
++    bool localSizeVariable;   // [appgl-local] compute shader: layout(local_size_variable) in
+     bool earlyFragmentTests;  // fragment input
+     bool postDepthCoverage;   // fragment input
+     bool earlyAndLateFragmentTestsAMD; //fragment input
+@@ -1424,6 +1425,7 @@ struct TShaderQualifiers {
+         localSizeSpecId[0] = TQualifier::layoutNotSet;
+         localSizeSpecId[1] = TQualifier::layoutNotSet;
+         localSizeSpecId[2] = TQualifier::layoutNotSet;
++        localSizeVariable = false;
+         earlyFragmentTests = false;
+         earlyAndLateFragmentTestsAMD = false;
+         postDepthCoverage = false;
+@@ -1485,6 +1487,8 @@ struct TShaderQualifiers {
+             if (src.localSizeSpecId[i] != TQualifier::layoutNotSet)
+                 localSizeSpecId[i] = src.localSizeSpecId[i];
+         }
++        if (src.localSizeVariable)
++            localSizeVariable = true;
+         if (src.earlyFragmentTests)
+             earlyFragmentTests = true;
+         if (src.earlyAndLateFragmentTestsAMD)
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 7843c84..2329ddc 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -6314,6 +6314,14 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+             "\n");
+     }
+ 
++    // [appgl-local] GL_ARB_compute_variable_group_size: the workgroup size of the dispatch, an input (so it cannot
++    // size an array), declared where the other desktop compute built-ins are
++    if (profile != EEsProfile && version >= 420) {
++        stageBuiltins[EShLangCompute].append(
++            "in highp uvec3 gl_LocalGroupSizeARB;"
++            "\n");
++    }
++
+     // GL_QCOM_tile_shading
+     if ((profile == EEsProfile && version >= 310) ||
+         (profile != EEsProfile && version >= 460)) {
+@@ -10472,6 +10480,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+             symbolTable.setVariableExtensions("gl_ViewIndex",    1, &E_GL_EXT_multiview);
+         }
+ 
++        // [appgl-local] GL_ARB_compute_variable_group_size: the extension is required at every version
++        if (profile != EEsProfile && version >= 420) {
++            BuiltInVariable("gl_LocalGroupSizeARB", EbvLocalGroupSizeARB, symbolTable);
++            symbolTable.setVariableExtensions("gl_LocalGroupSizeARB", 1, &E_GL_ARB_compute_variable_group_size);
++        }
++
+         if (profile != EEsProfile && version < 430) {
+             symbolTable.setVariableExtensions("gl_NumWorkGroups",        1, &E_GL_ARB_compute_shader);
+             symbolTable.setVariableExtensions("gl_WorkGroupSize",        1, &E_GL_ARB_compute_shader);
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 97e895f..53f9a7e 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -8165,6 +8165,13 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         }
+     }
+     if (language == EShLangCompute || language == EShLangTask || language == EShLangMesh) {
++        // [appgl-local] GL_ARB_compute_variable_group_size: the local group size is given by the dispatch
++        if (language == EShLangCompute && id == "local_size_variable") {
++            requireProfile(loc, ~EEsProfile, "local_size_variable");
++            requireExtensions(loc, 1, &E_GL_ARB_compute_variable_group_size, "local_size_variable");
++            publicType.shaderQualifiers.localSizeVariable = true;
++            return;
++        }
+         if (id.compare(0, 17, "derivative_group_") == 0) {
+             if (id == "derivative_group_quadsnv" || id == "derivative_group_linearnv") {
+                 requireExtensions(loc, 1, &E_GL_NV_compute_shader_derivatives, "compute shader derivatives");
+@@ -9482,6 +9489,8 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
+         if (shaderQualifiers.localSizeSpecId[i] != TQualifier::layoutNotSet)
+             error(loc, message, "local_size id", "");
+     }
++    if (shaderQualifiers.localSizeVariable)    // [appgl-local]
++        error(loc, message, "local_size_variable", "");
+     if (shaderQualifiers.vertices != TQualifier::layoutNotSet) {
+         if (language == EShLangGeometry || language == EShLangMesh)
+             error(loc, message, "max_vertices", "");
+@@ -13659,6 +13668,9 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+ 
+     for (int i = 0; i < 3; ++i) {
+         if (publicType.shaderQualifiers.localSizeNotDefault[i]) {
++            // [appgl-local] GL_ARB_compute_variable_group_size: a fixed size after local_size_variable
++            if (publicType.qualifier.storage == EvqVaryingIn && intermediate.isLocalSizeVariable())
++                error(loc, "cannot be combined with local_size_variable", "local_size", "");
+             if (publicType.qualifier.storage == EvqVaryingIn) {
+                 if (! intermediate.setLocalSize(i, publicType.shaderQualifiers.localSize[i]))
+                     error(loc, "cannot change previously set size", "local_size", "");
+@@ -13748,6 +13760,19 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         }
+     }
+ 
++    // [appgl-local] GL_ARB_compute_variable_group_size: "If a compute shader including a local_size_variable
++    // qualifier also declares a fixed local group size using the local_size_x, local_size_y, or local_size_z
++    // qualifiers, a compile-time error results." A fixed size in the same declaration or an earlier one is set by
++    // now; one in a later declaration is refused above.
++    if (publicType.shaderQualifiers.localSizeVariable) {
++        if (publicType.qualifier.storage != EvqVaryingIn)
++            error(loc, "can only apply to 'in'", "local_size_variable", "");
++        else if (intermediate.isLocalSizeSet() || intermediate.isLocalSizeSpecialized())
++            error(loc, "cannot be combined with local_size_x, local_size_y or local_size_z", "local_size_variable", "");
++        else
++            intermediate.setLocalSizeVariable();
++    }
++
+     if (publicType.shaderQualifiers.earlyFragmentTests) {
+         if (publicType.qualifier.storage == EvqVaryingIn)
+             intermediate.setEarlyFragmentTests();
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index e7371dd..6a62cad 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -196,6 +196,7 @@ void TParseVersions::initializeExtensionBehavior()
+     extensionBehavior[E_GL_ARB_gpu_shader5]                  = EBhDisable;
+     extensionBehavior[E_GL_ARB_separate_shader_objects]      = EBhDisable;
+     extensionBehavior[E_GL_ARB_compute_shader]               = EBhDisable;
++    extensionBehavior[E_GL_ARB_compute_variable_group_size]  = EBhDisable;    // [appgl-local]
+     extensionBehavior[E_GL_ARB_tessellation_shader]          = EBhDisable;
+     extensionBehavior[E_GL_ARB_enhanced_layouts]             = EBhDisable;
+     extensionBehavior[E_GL_ARB_texture_cube_map_array]       = EBhDisable;
+@@ -534,6 +535,7 @@ void TParseVersions::getPreamble(std::string& preamble)
+             "#define GL_ARB_gpu_shader5 1\n"
+             "#define GL_ARB_separate_shader_objects 1\n"
+             "#define GL_ARB_compute_shader 1\n"
++            "#define GL_ARB_compute_variable_group_size 1\n"    // [appgl-local]
+             "#define GL_ARB_tessellation_shader 1\n"
+             "#define GL_ARB_enhanced_layouts 1\n"
+             "#define GL_ARB_texture_cube_map_array 1\n"
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index 966a19b..d925cd2 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -128,6 +128,7 @@ const char* const E_GL_ARB_texture_gather               = "GL_ARB_texture_gather
+ const char* const E_GL_ARB_gpu_shader5                  = "GL_ARB_gpu_shader5";
+ const char* const E_GL_ARB_separate_shader_objects      = "GL_ARB_separate_shader_objects";
+ const char* const E_GL_ARB_compute_shader               = "GL_ARB_compute_shader";
++const char* const E_GL_ARB_compute_variable_group_size  = "GL_ARB_compute_variable_group_size";  // [appgl-local]
+ const char* const E_GL_ARB_tessellation_shader          = "GL_ARB_tessellation_shader";
+ const char* const E_GL_ARB_enhanced_layouts             = "GL_ARB_enhanced_layouts";
+ const char* const E_GL_ARB_texture_cube_map_array       = "GL_ARB_texture_cube_map_array";
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index d41fe89..03442e4 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -626,6 +626,15 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+ 
+     MERGE_TRUE(pointMode);
+ 
++    // [appgl-local] GL_ARB_compute_variable_group_size: "If one compute shader attached to a program declares a
++    // variable local group size and a second compute shader attached to the same program declares a fixed local
++    // group size, a link-time error results." Checked against the units merged so far, before this unit's fixed
++    // size is merged in.
++    if ((localSizeVariable && (unit.isLocalSizeSet() || unit.isLocalSizeSpecialized())) ||
++        (unit.localSizeVariable && (isLocalSizeSet() || isLocalSizeSpecialized())))
++        error(infoSink, "Contradictory local size: one shader declares local_size_variable and another a fixed local size");
++    MERGE_TRUE(localSizeVariable);
++
+     for (int i = 0; i < 3; ++i) {
+         // The GLSL specification requires that all workgroup size declarations must match
+         // but not all units have to declare the layout.
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index 43e1aff..1c19bc4 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -711,6 +711,9 @@ public:
+         return true;
+     }
+     int getLocalSizeSpecId(int dim) const { return localSizeSpecId[dim]; }
++    // [appgl-local] GL_ARB_compute_variable_group_size: the shader declares layout(local_size_variable) in
++    void setLocalSizeVariable() { localSizeVariable = true; }
++    bool isLocalSizeVariable() const { return localSizeVariable; }
+     bool isLocalSizeSpecialized() const
+     {
+         // Return true if any component has been specialized.
+@@ -1350,6 +1353,7 @@ protected:
+     int localSize[3];
+     bool localSizeNotDefault[3];
+     int localSizeSpecId[3];
++    bool localSizeVariable = false;    // [appgl-local] GL_ARB_compute_variable_group_size
+     unsigned long long uniqueId;
+ 
+     std::string globalUniformBlockName;
+-- 
+2.50.1 (Apple Git-155)
+

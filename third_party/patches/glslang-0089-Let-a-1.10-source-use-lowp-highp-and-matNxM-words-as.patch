@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 8 Nov 2026 00:44:28 -0800
+Subject: [PATCH 089/101] Let a 1.10 source use lowp, highp and matNxM words as
+ names
+
+GLSL 1.10 leaves lowp, mediump, highp, precision and the non-square
+matrix type names to the shader as names: section 3.6 lists none of
+them among its keywords or its reserved words. Later versions make
+them keywords, and a 1.10 compile already reads them as names.
+
+In a desktop source declared at 1.10 that the client compiles at a
+later version under the relaxed Vulkan rules, such a word is now a
+name where 1.10 reads it as one: right after a type, where it
+declares something, or where it names a variable in scope. Elsewhere
+it keeps the meaning of the version the source is compiled at.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Scan.cpp      | 19 +++++++++++++++++++
+ glslang/MachineIndependent/ScanContext.h |  1 +
+ 2 files changed, 20 insertions(+)
+
+diff --git a/glslang/MachineIndependent/Scan.cpp b/glslang/MachineIndependent/Scan.cpp
+index 33d49af..d43d5e6 100644
+--- a/glslang/MachineIndependent/Scan.cpp
++++ b/glslang/MachineIndependent/Scan.cpp
+@@ -2226,8 +2226,25 @@ int TScanContext::nonreservedKeyword(int esVersion, int nonEsVersion)
+     return keyword;
+ }
+ 
++// [appgl-local] GLSL 1.10 leaves lowp, mediump, highp, precision and the non-square matrix type names to the
++// shader as names (section 3.6 lists none of them among its keywords or reserved words); later versions make
++// them keywords. In a desktop source declared at 1.10 that the client compiles at a later version under the
++// relaxed rules, such a word is a name where 1.10 reads it as one: right after a type (a declarator) or where it
++// names a variable in scope. Elsewhere it keeps its later meaning.
++bool TScanContext::relaxedDeclared110Name()
++{
++    if (parseContext.intermediate.relaxedDeclaredVersion() != 110 || field)
++        return false;
++    if (afterType && angleBracketDepth == 0 && squareBracketDepth == 0 && parenDepth == 0)
++        return true;
++    const TSymbol* symbol = parseContext.symbolTable.find(TString(tokenText));
++    return symbol != nullptr && symbol->getAsVariable() != nullptr && ! symbol->getAsVariable()->isUserType();
++}
++
+ int TScanContext::precisionKeyword()
+ {
++    if (relaxedDeclared110Name())
++        return identifierOrType();  // [appgl-local] a name at a declared 1.10
+     if (parseContext.isEsProfile() || parseContext.version >= 130)
+         return keyword;
+ 
+@@ -2239,6 +2256,8 @@ int TScanContext::precisionKeyword()
+ 
+ int TScanContext::matNxM()
+ {
++    if (relaxedDeclared110Name())
++        return identifierOrType();  // [appgl-local] a name at a declared 1.10
+     afterType = true;
+ 
+     if (parseContext.version > 110)
+diff --git a/glslang/MachineIndependent/ScanContext.h b/glslang/MachineIndependent/ScanContext.h
+index ce2145e..896db7c 100644
+--- a/glslang/MachineIndependent/ScanContext.h
++++ b/glslang/MachineIndependent/ScanContext.h
+@@ -73,6 +73,7 @@ protected:
+     int nonreservedKeyword(int esVersion, int nonEsVersion);
+     int precisionKeyword();
+     int matNxM();
++    bool relaxedDeclared110Name();  // [appgl-local]
+     int dMat();
+     int firstGenerationImage(bool inEs310);
+     int secondGenerationImage();
+-- 
+2.50.1 (Apple Git-155)
+

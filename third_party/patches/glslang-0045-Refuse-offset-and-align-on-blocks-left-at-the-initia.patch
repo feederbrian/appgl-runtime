@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 2 Oct 2026 01:04:49 -0700
+Subject: [PATCH 045/101] Refuse offset and align on blocks left at the initial
+ shared layout
+
+GLSL starts each compilation as if "layout(shared, column_major)
+uniform;" and "layout(shared, column_major) buffer;" were declared,
+and allows the offset and align qualifiers only in a block declared
+with the std140 or std430 layout. Under relaxed Vulkan rules the
+front end started from the SPIR-V defaults instead, std140 for
+uniform blocks and std430 for buffer blocks, so a block that named
+no packing of its own accepted offset and align on its members,
+while the same block declared shared or packed was refused.
+
+The initial packing is now shared under relaxed rules too, as if the
+shader had declared it. A uniform or buffer block that names no
+packing, with no default declaration before it, is refused when the
+block or one of its members uses offset or align. A packing on the
+block, or a default declaration such as "layout(std430) buffer;",
+still decides. The layout of such a block does not change: it is
+laid out std140 (uniform) or std430 (buffer) as before, by the step
+that already does so for a block declared shared or packed. Without
+relaxed rules nothing changes.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 1b3242f..f5b8298 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -74,13 +74,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
+ 
+     setPrecisionDefaults();
+ 
++    // [appgl-local] "The initial state of compilation is as if the following were declared:
++    //     layout(shared, column_major) uniform;
++    //     layout(shared, column_major) buffer;"
++    // Under relaxed Vulkan rules that initial shared packing is kept, as a declared one is (setLayoutQualifier),
++    // so a block that names no packing of its own may not use offset or align, which need std140 or std430;
++    // declareBlock then lays the block out as std140 (uniform) or std430 (buffer), as it did before.
++    const bool initialPackingShared = spvVersion.spv == 0 || spvVersion.vulkanRelaxed;
++
+     globalUniformDefaults.clear();
+     globalUniformDefaults.layoutMatrix = ElmColumnMajor;
+-    globalUniformDefaults.layoutPacking = spvVersion.spv != 0 ? ElpStd140 : ElpShared;
++    globalUniformDefaults.layoutPacking = initialPackingShared ? ElpShared : ElpStd140;
+ 
+     globalBufferDefaults.clear();
+     globalBufferDefaults.layoutMatrix = ElmColumnMajor;
+-    globalBufferDefaults.layoutPacking = spvVersion.spv != 0 ? ElpStd430 : ElpShared;
++    globalBufferDefaults.layoutPacking = initialPackingShared ? ElpShared : ElpStd430;
+ 
+     globalInputDefaults.clear();
+     globalOutputDefaults.clear();
+@@ -11995,9 +12003,9 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+         memberQualifier = newMemberQualification;
+     }
+ 
+-    // [appgl-local] The declared packed/shared packing was kept through the checks above. The relaxed
+-    // path lays such blocks out as std140/std430 (the relaxed defaults): drop it from the block, as if it
+-    // had never been recorded, and give the default and the members that inherited it the relaxed layout.
++    // [appgl-local] A packed or shared packing, declared or the initial one, was kept through the checks
++    // above. The relaxed path lays such blocks out as std140/std430: drop it from the block, as if it had
++    // never been recorded, and give the default and the members that inherited it the relaxed layout.
+     if (spvVersion.vulkanRelaxed &&
+         (defaultQualification.layoutPacking == ElpPacked || defaultQualification.layoutPacking == ElpShared)) {
+         const TLayoutPacking relaxedPacking = currentBlockQualifier.storage == EvqBuffer ? ElpStd430 : ElpStd140;
+-- 
+2.50.1 (Apple Git-155)
+

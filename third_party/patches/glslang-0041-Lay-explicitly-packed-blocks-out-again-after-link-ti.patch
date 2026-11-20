@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 30 Sep 2026 04:21:26 -0700
+Subject: [PATCH 041/101] Lay explicitly packed blocks out again after
+ link-time array sizing
+
+A block declared with std140, std430 or scalar packing receives its
+member offsets when it is declared, where a member array sized only by
+the constant indices that use it still counts as one element. Link
+time then gives the array its size without moving the members after
+it, so a following member's offset is short by the grown elements.
+The final link traverser now lays such a block out again from the
+final member types, keeping declared offsets and align; the explicit
+offset mark is initialised and carried through re-qualification so
+the second layout can honour it.
+---
+ glslang/Include/Types.h                       |  1 +
+ glslang/MachineIndependent/ParseHelper.cpp    |  2 ++
+ glslang/MachineIndependent/ShaderLang.cpp     | 17 +++++++++-
+ glslang/MachineIndependent/linkValidate.cpp   | 34 +++++++++++++++++++
+ .../MachineIndependent/localintermediate.h    |  1 +
+ 5 files changed, 54 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
+index 2da2558..7f3811e 100644
+--- a/glslang/Include/Types.h
++++ b/glslang/Include/Types.h
+@@ -1029,6 +1029,7 @@ public:
+         layoutMatrix = ElmNone;
+         layoutPacking = ElpNone;
+         layoutOffset = layoutNotSet;
++        explicitOffset = false;
+         layoutAlign = layoutNotSet;
+         layoutMemberOffset = layoutNotSet;
+ 
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 4aaebf7..6d1cd5f 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -8418,6 +8418,8 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+             dst.layoutLocation = src.layoutLocation;
+         if (src.hasOffset())
+             dst.layoutOffset = src.layoutOffset;
++        if (src.explicitOffset)
++            dst.explicitOffset = true;
+         if (src.hasSet())
+             dst.layoutSet = src.layoutSet;
+         if (src.hasBinding())
+diff --git a/glslang/MachineIndependent/ShaderLang.cpp b/glslang/MachineIndependent/ShaderLang.cpp
+index 4373880..a141e16 100644
+--- a/glslang/MachineIndependent/ShaderLang.cpp
++++ b/glslang/MachineIndependent/ShaderLang.cpp
+@@ -2118,12 +2118,27 @@ bool TProgram::crossStageCheck(EShMessages messages) {
+         TFinalLinkTraverser() { }
+         virtual ~TFinalLinkTraverser() { }
+ 
++        static bool blockHasUnsizedNonLastMember(const TType& blockType)
++        {
++            const TTypeList& members = *blockType.getStruct();
++            for (size_t m = 0; m + 1 < members.size(); ++m)
++                if (members[m].type->isUnsizedArray())
++                    return true;
++            return false;
++        }
++
+         virtual void visitSymbol(TIntermSymbol* symbol)
+         {
+             // Implicitly size arrays.
+             // If an unsized array is left as unsized, it effectively
+             // becomes run-time sized.
+-            symbol->getWritableType().adoptImplicitArraySizes(false);
++            TType& type = symbol->getWritableType();
++            const bool relayout = type.getBasicType() == EbtBlock && blockHasUnsizedNonLastMember(type);
++            type.adoptImplicitArraySizes(false);
++            // A block laid out when declared, with a member array that only link
++            // time could size, gets its offsets computed again from the final types.
++            if (relayout)
++                TIntermediate::layoutBlockAfterImplicitSizing(type);
+         }
+     } finalLinkTraverser;
+ 
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index a52c667..0be4c91 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -2981,6 +2981,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
+     return lastOffset + lastMemberSize;
+ }
+ 
++// Members of a block declared with std140, std430 or scalar packing receive their offsets when the
++// block is declared, where an array sized only by the constant indices that use it still counts as
++// one element. Once link time has given such an array its size, lay the block out again from the
++// final member types, keeping the offsets the shader declared.
++void TIntermediate::layoutBlockAfterImplicitSizing(TType& blockType)
++{
++    if (blockType.getBasicType() != EbtBlock)
++        return;
++    const TQualifier& blockQualifier = blockType.getQualifier();
++    const TLayoutPacking packing = blockQualifier.layoutPacking;
++    if (packing != ElpStd140 && packing != ElpStd430 && packing != ElpScalar)
++        return;
++    TTypeList& members = *blockType.getWritableStruct();
++    for (const TTypeLoc& member : members)          // laid out when declared: every member has an offset
++        if (! member.type->getQualifier().hasOffset())
++            return;
++    int offset = 0;
++    for (TTypeLoc& member : members) {
++        TQualifier& memberQualifier = member.type->getQualifier();
++        const TLayoutMatrix subMatrixLayout = memberQualifier.layoutMatrix;
++        int memberSize;
++        int dummyStride;
++        int memberAlignment = getMemberAlignment(*member.type, memberSize, dummyStride, packing,
++            subMatrixLayout != ElmNone ? subMatrixLayout == ElmRowMajor : blockQualifier.layoutMatrix == ElmRowMajor);
++        if (memberQualifier.explicitOffset)
++            offset = std::max(offset, memberQualifier.layoutOffset);
++        if (memberQualifier.hasAlign())
++            memberAlignment = std::max(memberAlignment, memberQualifier.layoutAlign);
++        RoundToPow2(offset, memberAlignment);
++        memberQualifier.layoutOffset = offset;
++        offset += memberSize;
++    }
++}
++
+ int TIntermediate::computeBufferReferenceTypeSize(const TType& type)
+ {
+     assert(type.isReference());
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index 5fdaf29..735f450 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -1218,6 +1218,7 @@ public:
+     static void updateOffset(const TType& parentType, const TType& memberType, int& offset, int& memberSize);
+     static int getOffset(const TType& type, int index);
+     static int getBlockSize(const TType& blockType);
++    static void layoutBlockAfterImplicitSizing(TType& blockType);
+     static int computeBufferReferenceTypeSize(const TType&);
+     static bool isIoResizeArray(const TType& type, EShLanguage language);
+ 
+-- 
+2.50.1 (Apple Git-155)
+

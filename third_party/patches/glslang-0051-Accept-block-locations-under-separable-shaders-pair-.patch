@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 6 Oct 2026 15:02:40 -0700
+Subject: [PATCH 051/101] Accept block locations under separable shaders; pair
+ them by location
+
+Two front-end rules for inputs and outputs placed with a location
+layout qualifier, both on the relaxed path the runtime compiles with.
+
+A location on an input or output block came with GLSL 4.40 and
+GL_ARB_enhanced_layouts, which added it for interface matching by
+location between separate programs; the GL_ARB_separate_shader_objects
+text and GLSL 4.10 to 4.30 still forbid it. Programs written for
+separate shader objects place blocks this way, so a location on a
+block is now accepted when GL_ARB_separate_shader_objects is enabled
+or the desktop version is 4.10 or later. Nothing that compiled before
+is refused. A location on a block member still needs GLSL 4.40 or
+GL_ARB_enhanced_layouts.
+
+GL 4.6 section 7.4.1 matches an output and an input that both carry a
+location by location, and their names need not match. The cross-stage
+matcher pairs them by name (blocks by block name), so an output and an
+input of one name placed at two different locations failed the link
+on their locations. They are now two variables when the producing
+stage declares another output at the input's location and component
+whose type matches the input's, structures and blocks compared member
+by member with their type names aside: that output feeds the input.
+Without such an output the pair is compared as before, so an input
+left without a match by location keeps its link error.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp  | 10 ++-
+ glslang/MachineIndependent/linkValidate.cpp | 78 ++++++++++++++++++++-
+ 2 files changed, 86 insertions(+), 2 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 9fe82e4..89a6c96 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -8715,7 +8715,15 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+         switch (qualifier.storage) {
+         case EvqVaryingIn:
+         case EvqVaryingOut:
+-            if (type.getBasicType() == EbtBlock && (spvVersion.spv == 0 || spvVersion.vulkanRelaxed))
++            // [appgl-local] A location on an input or output block came with GLSL 4.40 and
++            // GL_ARB_enhanced_layouts, which added it for interface matching by location between separate
++            // programs; the GL_ARB_separate_shader_objects text and GLSL 4.10 to 4.30 still forbid it.
++            // Programs written for separate shader objects place blocks this way, so the relaxed path
++            // accepts it when GL_ARB_separate_shader_objects is enabled or the desktop version is 4.10 or
++            // later. A location on a block member still needs GLSL 4.40 or GL_ARB_enhanced_layouts.
++            if (type.getBasicType() == EbtBlock && (spvVersion.spv == 0 || spvVersion.vulkanRelaxed) &&
++                ! (spvVersion.vulkanRelaxed && ! isEsProfile() &&
++                   (version >= 410 || extensionTurnedOn(E_GL_ARB_separate_shader_objects))))
+                 profileRequires(loc, ~EEsProfile, 440, E_GL_ARB_enhanced_layouts, "location qualifier on in/out block");   // [appgl-local] a profile-less desktop source too
+             if (type.getQualifier().isTaskMemory())
+                 error(loc, "cannot apply to taskNV in/out blocks", "location", "");
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index 0be4c91..09766e8 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -1081,6 +1081,79 @@ void TIntermediate::mergeBlockDefinitions(TInfoSink& infoSink, TIntermSymbol* bl
+ // Merge the linker objects from unitLinkerObjects into linkerObjects.
+ // Duplication is expected and filtered out, but contradictions are an error.
+ //
++// [appgl-local] The shape of two interface types for a match by location: basic type, vector and matrix
++// sizes, and for structures and blocks the members in order (names, shapes, array sizes). The names of the
++// structure or block types are not compared (GL 4.6 section 7.4.1 compares structures member by member).
++static bool sameShapeForLocationMatch(const TType& a, const TType& b)
++{
++    if (a.getBasicType() != b.getBasicType() || a.getVectorSize() != b.getVectorSize() ||
++        a.getMatrixCols() != b.getMatrixCols() || a.getMatrixRows() != b.getMatrixRows() ||
++        a.isStruct() != b.isStruct())
++        return false;
++    if (! a.isStruct())
++        return true;
++    const TTypeList& la = *a.getStruct();
++    const TTypeList& lb = *b.getStruct();
++    if (la.size() != lb.size())
++        return false;
++    for (size_t m = 0; m < la.size(); ++m) {
++        const TType& ma = *la[m].type;
++        const TType& mb = *lb[m].type;
++        if (ma.getFieldName() != mb.getFieldName() || ! ma.sameArrayness(mb) || ! sameShapeForLocationMatch(ma, mb))
++            return false;
++    }
++    return true;
++}
++
++// [appgl-local] The array sizes of two interface variables of two stages, the per-vertex dimension of an
++// arrayed input or output aside (as the cross-stage type check compares them).
++static bool sameArraysForLocationMatch(const TType& a, EShLanguage aStage, const TType& b, EShLanguage bStage)
++{
++    const unsigned int aFirst = TIntermediate::isIoResizeArray(a, aStage) ? 1 : 0;
++    const unsigned int bFirst = TIntermediate::isIoResizeArray(b, bStage) ? 1 : 0;
++    const unsigned int aDims = a.getArraySizes() != nullptr ? a.getArraySizes()->getNumDims() : 0;
++    const unsigned int bDims = b.getArraySizes() != nullptr ? b.getArraySizes()->getNumDims() : 0;
++    if (aDims < aFirst || bDims < bFirst || aDims - aFirst != bDims - bFirst)
++        return false;
++    for (unsigned int d = 0; d < aDims - aFirst; ++d) {
++        if (a.getArraySizes()->getDimSize(aFirst + d) != b.getArraySizes()->getDimSize(bFirst + d))
++            return false;
++    }
++    return true;
++}
++
++// [appgl-local] GL 4.6 section 7.4.1: an output and an input that both carry a location qualifier match by
++// location, and their names need not match. The matcher below pairs outputs and inputs by name (blocks by
++// block name), so an output and an input of one name placed at two different locations were compared as one
++// variable and failed on their locations. They are two variables when the producing stage declares another
++// output at the input's location and component whose type matches the input's: that output feeds the input.
++// True for that case only; without such an output the pair is compared as before, and an input left without
++// a match by location keeps its link error.
++static bool inputFedByLocationElsewhere(const TIntermSymbol& output, const TIntermSymbol& input,
++                                        const TIntermSequence& outputs, std::size_t count)
++{
++    const TQualifier& outputQualifier = output.getQualifier();
++    const TQualifier& inputQualifier = input.getQualifier();
++    if (output.getStage() == input.getStage() || outputQualifier.storage != EvqVaryingOut ||
++        inputQualifier.storage != EvqVaryingIn || ! outputQualifier.hasLocation() ||
++        ! inputQualifier.hasLocation() || outputQualifier.layoutLocation == inputQualifier.layoutLocation)
++        return false;
++    for (std::size_t k = 0; k < count; ++k) {
++        const TIntermSymbol* other = outputs[k]->getAsSymbolNode();
++        if (other == nullptr || other == &output)
++            continue;
++        const TQualifier& otherQualifier = other->getQualifier();
++        if (otherQualifier.storage != EvqVaryingOut || ! otherQualifier.hasLocation() ||
++            otherQualifier.layoutLocation != inputQualifier.layoutLocation ||
++            otherQualifier.layoutComponent != inputQualifier.layoutComponent)
++            continue;
++        if (sameArraysForLocationMatch(other->getType(), other->getStage(), input.getType(), input.getStage()) &&
++            sameShapeForLocationMatch(other->getType(), input.getType()))
++            return true;
++    }
++    return false;
++}
++
+ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& linkerObjects, const TIntermSequence& unitLinkerObjects, EShLanguage unitStage)
+ {
+     // Error check and merge the linker objects (duplicates should not be created)
+@@ -1092,7 +1165,10 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+             TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
+             assert(symbol && unitSymbol);
+ 
+-            if (isSameSymbol(symbol, unitSymbol)) {
++            // [appgl-local] a same-named output and input at two locations, the input fed by another output at
++            // its own location, are two variables (inputFedByLocationElsewhere above)
++            if (isSameSymbol(symbol, unitSymbol) &&
++                ! inputFedByLocationElsewhere(*symbol, *unitSymbol, linkerObjects, initialNumLinkerObjects)) {
+                 // filter out copy
+                 merge = false;
+ 
+-- 
+2.50.1 (Apple Git-155)
+

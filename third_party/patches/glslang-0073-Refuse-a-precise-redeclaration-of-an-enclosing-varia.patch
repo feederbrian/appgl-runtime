@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 5 Nov 2026 01:04:10 -0800
+Subject: [PATCH 073/101] Refuse a precise redeclaration of an enclosing
+ variable in a function
+
+The precise qualifier "may be used to qualify a built-in or previously
+declared user-defined variable as being precise". Inside a function,
+what a redeclaration of a variable of an enclosing scope would make
+precise is not defined: a global or a built-in variable is used in
+every function, and a local of an enclosing block outside the block
+that redeclares it.
+
+Under the relaxed rules a precise redeclaration inside a function now
+names a variable of the current scope only, a local or a parameter of
+that function; a variable of an enclosing scope is refused. At global
+scope every variable may be redeclared precise, as before. The strict
+Vulkan rules and the OpenGL client are unchanged.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 956c12b..4809bcc 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -13087,7 +13087,9 @@ void TParseContext::fixBlockUniformLayoutPacking(TQualifier& qualifier, TTypeLis
+ // For an identifier that is already declared, add more qualification to it.
+ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qualifier, const TString& identifier)
+ {
+-    TSymbol* symbol = symbolTable.find(identifier);
++    bool builtInSymbol = false;
++    bool inCurrentScope = false;
++    TSymbol* symbol = symbolTable.find(identifier, &builtInSymbol, &inCurrentScope);
+ 
+     // A forward declaration of a block reference looks to the grammar like adding
+     // a qualifier to an existing symbol. Detect this and create the block reference
+@@ -13149,6 +13151,14 @@ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qua
+         symbol->getWritableType().getQualifier().invariant = true;
+         invariantCheck(loc, symbol->getType().getQualifier());
+     } else if (qualifier.isNoContraction()) {
++        // [appgl-local] The precise qualifier "may be used to qualify a built-in or previously declared user-defined
++        // variable as being precise". Inside a function, which function's computations a redeclaration of a variable
++        // of an enclosing scope (a global, a built-in, a local of an enclosing block) would make precise is not
++        // defined. Under the relaxed Vulkan rules a redeclaration inside a function names a variable of its own scope
++        // (a local or a parameter); at global scope every variable is in the current scope.
++        if (spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! inCurrentScope)
++            error(loc, "a variable of an enclosing scope cannot be redeclared precise inside a function", "precise",
++                  "%s", identifier.c_str());
+         if (intermediate.inIoAccessed(identifier))
+             error(loc, "cannot change qualification after use", "precise", "");
+         symbol->getWritableType().getQualifier().setNoContraction();
+-- 
+2.50.1 (Apple Git-155)
+

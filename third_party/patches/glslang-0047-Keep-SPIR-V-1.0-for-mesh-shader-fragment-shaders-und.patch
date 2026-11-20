@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 5 Oct 2026 14:47:20 -0700
+Subject: [PATCH 047/101] Keep SPIR-V 1.0 for mesh-shader fragment shaders
+ under relaxed rules
+
+The extension table asks for SPIR-V 1.4 whenever GL_EXT_mesh_shader
+is enabled, and the check runs on every #extension directive that
+enables or requires it, before anything else looks at the name. The
+GL implementation that compiles with this fork asks for SPIR-V 1.0
+for fragment shaders under the relaxed Vulkan rules, so a fragment
+shader that enables the extension to read per-primitive inputs
+failed with "not supported for current targeted SPIR-V version".
+
+Under the relaxed rules no Vulkan driver reads the module: the GL
+implementation translates it to the Metal shading language. A
+fragment shader carries its per-primitive inputs in a SPIR-V 1.0
+module as decorated stage inputs, so in the fragment stage the
+extension now keeps the SPIR-V version the client asks for.
+
+Not changed: task and mesh shaders still meet the table's minimum
+(the GL implementation compiles them at SPIR-V 1.4); every other
+extension still meets its minimum, and so does this one outside the
+relaxed rules. A shader that does not enable the extension compiles
+exactly as before. A fragment shader that enables the extension
+while the implementation does not support it now gets that
+implementation's answer (a warning for enable, an error for
+require) instead of the version error. The emitted fragment module
+is SPIR-V 1.0 with the MeshShadingEXT capability, which a SPIR-V
+validator for 1.0 does not accept; nothing in the GL path validates
+it.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Versions.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index 05af592..0ab172c 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -1290,6 +1290,14 @@ void TParseVersions::extensionRequires(const TSourceLoc &loc, const char * const
+         auto iter = extensionMinSpv.find(TString(extension));
+         if (iter != extensionMinSpv.end())
+             minSpvVersion = iter->second;
++        // [appgl-local] Under the relaxed Vulkan rules the GL implementation translates the module in-process to the
++        // Metal shading language and compiles fragment shaders at SPIR-V 1.0. A fragment shader enables
++        // GL_EXT_mesh_shader to read per-primitive inputs, which a SPIR-V 1.0 module carries as decorated stage
++        // inputs, so in the fragment stage the extension keeps the SPIR-V version the client asks for. Task and mesh
++        // shaders still meet the table's minimum (the implementation compiles them at SPIR-V 1.4), and so does every
++        // other extension.
++        if (spvVersion.vulkanRelaxed && language == EShLangFragment && strcmp(extension, E_GL_EXT_mesh_shader) == 0)
++            minSpvVersion = 0;
+         requireSpv(loc, extension, minSpvVersion);
+     }
+ 
+-- 
+2.50.1 (Apple Git-155)
+

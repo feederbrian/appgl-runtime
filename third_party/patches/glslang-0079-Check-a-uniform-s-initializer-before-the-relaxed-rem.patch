@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 5 Nov 2026 07:44:16 -0800
+Subject: [PATCH 079/101] Check a uniform's initializer before the relaxed
+ remap drops it
+
+Under the relaxed Vulkan rules a uniform declared outside a block
+becomes a member of the default uniform block, or of an atomic counter
+buffer block for an atomic_uint, and the declaration returns before
+its initializer is checked: the value is dropped. So an initializer of
+another type compiled, and so did an initializer on an atomic counter:
+
+    uniform vec3 a = vec4(1.0);
+    layout(binding = 0) uniform atomic_uint x = 0;
+
+The initializer is now checked first, as the OpenGL client checks a
+uniform's initializer, on a copy of the declaration. GLSL 4.60
+section 4.3.5: "Opaque types cannot have initializers, or a
+compile-time error results"; such a declaration is refused with
+"opaque types cannot have initializers". Section 4.1.11: the
+initializer has the type of what it initializes or a type that
+converts to it, and section 4.1.10: "There are no implicit array or
+structure conversions". The check converts a list initializer once,
+as the client does, before the remap takes an unsized array's sizes
+from it; the uniform's declared type and those sizes are as before.
+
+Not changed: the OpenGL and Vulkan clients, which check the
+initializer where they declare the uniform; uniforms in blocks.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 3506926..29b2931 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -10112,6 +10112,19 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
+     }
+ 
+     if (initializer) {
++        // [appgl-local] The value is not kept (below), but the declaration still meets the rules for an initializer,
++        // checked as the OpenGL client checks a uniform's (executeInitializer): an opaque type, an atomic counter among
++        // them, takes none (GLSL 4.60 section 4.3.5), and an initializer has the declared type or one that converts to
++        // it, with no implicit array or structure conversion (sections 4.1.10 and 4.1.11). The check runs on a copy of
++        // the declaration and before the sizing below, on the initializer as written: a list initializer is converted
++        // and folded once, here, and the sizing below reads the converted list's type.
++        if (type.containsOpaque())
++            error(loc, "opaque types cannot have initializers", identifier.c_str(), "");
++        else {
++            TType checkedType;
++            checkedType.deepCopy(type);
++            executeInitializer(loc, initializer, new TVariable(&identifier, checkedType));
++        }
+         // [appgl-local] The default uniform block carries no initial values (the GL client applies them), so
+         // the value is dropped here, but the array sizes it gives are part of the uniform's type. An array declared
+         // without a size takes it from its initializer, in every dimension of an array of arrays, sized as
+-- 
+2.50.1 (Apple Git-155)
+

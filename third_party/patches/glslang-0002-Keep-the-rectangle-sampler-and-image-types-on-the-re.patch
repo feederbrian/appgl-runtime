@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 19 Nov 2026 16:54:42 -0800
+Subject: [PATCH 002/101] Keep the rectangle sampler and image types on the
+ relaxed client
+
+GL_KHR_vulkan_glsl removes the rectangle sampler and image types from
+GLSL for Vulkan, and glslang now treats sampler2DRect,
+sampler2DRectShadow, isampler2DRect, usampler2DRect, image2DRect and
+their integer forms as reserved words, and withholds the rectangle
+texture and image functions, whenever it compiles for the Vulkan
+client. It also makes texture2DRect, itexture2DRect and
+utexture2DRect plain identifiers for every client.
+
+Desktop OpenGL GLSL has these types: the samplers from GLSL 1.40 (and
+with GL_ARB_texture_rectangle before it), the images from GLSL 4.20
+and GL_ARB_shader_image_load_store. Under the relaxed Vulkan rules
+that compile desktop OpenGL GLSL a rectangle texture must stay
+usable, so each of the seven conditions now leaves the relaxed rules
+out: under them the types and their functions are declared as
+before. The rectangle built-ins declared there include overloads
+that take the three separate-texture types, so under the same rules
+those three words stay type keywords, as they were; without them the
+built-in declarations would not parse. Every other client keeps
+what glslang now does.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp |  4 ++--
+ glslang/MachineIndependent/Scan.cpp       | 15 +++++++++------
+ 2 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index bc02f87..2f110d4 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -7479,7 +7479,7 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                     if (dim != Esd2D && ms)
+                         continue;
+ 
+-                    if (dim == EsdRect && spvVersion.vulkan > 0)
++                    if (dim == EsdRect && (spvVersion.vulkan > 0 && !spvVersion.vulkanRelaxed))
+                         continue;
+ 
+                     // Loop over the bTypes
+@@ -7568,7 +7568,7 @@ void TBuiltIns::add2ndGenerationSamplingImaging(int version, EProfile profile, c
+                             continue;
+                         if ((dim == Esd3D || dim == EsdRect) && arrayed)
+                             continue;
+-                        if (dim == EsdRect && spvVersion.vulkan > 0)
++                        if (dim == EsdRect && (spvVersion.vulkan > 0 && !spvVersion.vulkanRelaxed))
+                             continue;
+ 
+                         // Loop over the bTypes
+diff --git a/glslang/MachineIndependent/Scan.cpp b/glslang/MachineIndependent/Scan.cpp
+index 0d1f003..37359de 100644
+--- a/glslang/MachineIndependent/Scan.cpp
++++ b/glslang/MachineIndependent/Scan.cpp
+@@ -1263,7 +1263,7 @@ int TScanContext::tokenizeIdentifier()
+     case IMAGE2DRECT:
+     case IIMAGE2DRECT:
+     case UIMAGE2DRECT:
+-        if (parseContext.spvVersion.vulkan > 0)
++        if (parseContext.spvVersion.vulkan > 0 && !parseContext.spvVersion.vulkanRelaxed)
+             reservedWord();
+         [[fallthrough]];
+     case IMAGE1D:
+@@ -1277,7 +1277,7 @@ int TScanContext::tokenizeIdentifier()
+ 
+     case I64IMAGE2DRECT:
+     case U64IMAGE2DRECT:
+-        if (parseContext.spvVersion.vulkan > 0)
++        if (parseContext.spvVersion.vulkan > 0 && !parseContext.spvVersion.vulkanRelaxed)
+             return reservedWord();
+         [[fallthrough]];
+     case I64IMAGE1D:
+@@ -1759,7 +1759,7 @@ int TScanContext::tokenizeIdentifier()
+     case ISAMPLER2DRECT:
+     case USAMPLER2DRECT:
+         afterType = true;
+-        if (parseContext.spvVersion.vulkan > 0)
++        if (parseContext.spvVersion.vulkan > 0 && !parseContext.spvVersion.vulkanRelaxed)
+             reservedWord();
+         return es30ReservedFromGLSL(140);
+ 
+@@ -1811,7 +1811,7 @@ int TScanContext::tokenizeIdentifier()
+     case SAMPLER2DRECT:
+     case SAMPLER2DRECTSHADOW:
+         afterType = true;
+-        if (parseContext.isEsProfile() || parseContext.spvVersion.vulkan > 0)
++        if (parseContext.isEsProfile() || (parseContext.spvVersion.vulkan > 0 && !parseContext.spvVersion.vulkanRelaxed))
+             reservedWord();
+         else if (parseContext.version < 140 && ! parseContext.symbolTable.atBuiltInLevel() && ! parseContext.extensionTurnedOn(E_GL_ARB_texture_rectangle)) {
+             if (parseContext.relaxedErrors())
+@@ -1850,7 +1850,10 @@ int TScanContext::tokenizeIdentifier()
+     case ITEXTURE2DRECT:
+     case UTEXTURE2DRECT:
+     case TEXTURE2DRECT:
+-        return identifierOrType();
++        if (parseContext.spvVersion.vulkan > 0 && parseContext.spvVersion.vulkanRelaxed)
++            return keyword;
++        else
++            return identifierOrType();
+ 
+     case ITEXTURE1DARRAY:
+     case UTEXTURE1D:
+@@ -1890,7 +1893,7 @@ int TScanContext::tokenizeIdentifier()
+     case F16SAMPLER2DRECTSHADOW:
+     case F16IMAGE2DRECT:
+     case F16TEXTURE2DRECT:
+-        if (parseContext.spvVersion.vulkan > 0)
++        if (parseContext.spvVersion.vulkan > 0 && !parseContext.spvVersion.vulkanRelaxed)
+             return identifierOrType();
+         [[fallthrough]];
+     case F16SAMPLER1D:
+-- 
+2.50.1 (Apple Git-155)
+

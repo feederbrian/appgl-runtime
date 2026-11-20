@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 28 Sep 2026 03:16:29 -0700
+Subject: [PATCH 036/101] Resolve calls across units only when several units
+ were linked
+
+A client may compile each shader object alone before it links the
+units of a stage together. A single unit that calls a body-less
+prototype must then keep its missing body, or the resolution binds the
+call to a convertible overload of that unit while the exact body waits
+in another unit. The intermediate now counts the units merged into it,
+and a call is resolved across units only when at least one other unit
+contributed.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/linkValidate.cpp    | 5 +++++
+ glslang/MachineIndependent/localintermediate.h | 1 +
+ 2 files changed, 6 insertions(+)
+
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index f5256e6..d52bc9a 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
+ //
+ void TIntermediate::merge(TInfoSink& infoSink, TIntermediate& unit)
+ {
++    ++mergedUnitCount;
+     structSources.insert(unit.structSources.begin(), unit.structSources.end());
+     mergeCallGraphs(infoSink, unit);
+     mergeModes(infoSink, unit);
+@@ -1874,6 +1875,10 @@ int TIntermediate::resolveCrossUnitCall(TInfoSink& infoSink, TCall& call, TInter
+     const size_t paren = call.callee.find('(');
+     if (paren == TString::npos)
+         return -1;
++    // Only a link of several units resolves across them: a single unit that calls a body-less prototype
++    // keeps the missing body (the client may compile each unit alone before linking the stage's units).
++    if (mergedUnitCount == 0)
++        return -1;
+     // GLSL 1.10 has no implicit conversions: a source the client declared at 1.10 keeps the exact rule
+     // even when the client rewrote it to a later version before compiling.
+     if (sourceVersion != 0 && sourceVersion < 120)
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index 9dde5be..1c23e39 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -1320,6 +1320,7 @@ protected:
+     EProfile profile;                           // source profile
+     int version;                                // source version
+     int sourceVersion = 0;                      // the client's pre-rewrite source version, 0 when unknown
++    int mergedUnitCount = 0;                    // how many other units were merged into this one
+     SpvVersion spvVersion;
+     TIntermNode* treeRoot;
+     std::unordered_map<const TTypeList*, const TTypeList*> structSources;
+-- 
+2.50.1 (Apple Git-155)
+

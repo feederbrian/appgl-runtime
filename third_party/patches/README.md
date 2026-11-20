@@ -3,14 +3,14 @@
 Regenerated from the vendored fork branches. These files are a publication and
 provenance artifact, not the source of truth and not a place to author changes.
 
-    glslang-####-<topic>.patch          git format-patch dcf1aaa..appgl-main
-    glslang-ALL-vs-pinned.diff          git diff dcf1aaa..appgl-main
+    glslang-####-<topic>.patch          git format-patch 5d525ee..appgl-reconcile-replay
+    glslang-ALL-vs-pinned.diff          git diff 5d525ee..appgl-reconcile-replay
     spirv-cross-####-<topic>.patch      git format-patch upstream/main..HEAD
     spirv-cross-ALL-vs-upstream.diff    git diff 57e4efcc8411..HEAD   (the fork's merge-base with upstream; see below)
 
 ## Which artifact actually replays
 
-`glslang` history is linear, so its 98 numbered patches replay in order onto the base
+`glslang` history is linear, so its 101 numbered patches replay in order onto the base
 and were verified to reproduce the fork tree exactly (identical tree object).
 
 `SPIRV-Cross` history is linear on its merge-base with upstream, so its
