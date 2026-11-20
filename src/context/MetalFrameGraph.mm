@@ -4556,14 +4556,39 @@ static std::string translatedVertexMslWithClipControlEpilogue(
     return rewritten;
 }
 
+// A translated draw under the UPPER_LEFT clip origin into the default
+// framebuffer. That target keeps its rows top-first under both origins (its
+// reader always turns them over), so the draw takes the origin as yd's sign
+// in clip space (GL 4.6 core section 13.8) and maps the window coordinates
+// it leads to, the viewport and the fragment coordinate, as under
+// LOWER_LEFT; the front-facing winding follows the negation (section
+// 14.6.1, equation 14.8).
+static bool translatedDrawMapsUpperLeftInClipSpace(
+    const TranslatedDrawInfo& info)
+{
+    return info.clipOrigin == GL_UPPER_LEFT &&
+        info.fboColorTexture == nullptr &&
+        info.fboDepthStencilTexture == nullptr &&
+        !hasAdditionalColorTargets(info) && !info.fboAttachmentless;
+}
+
 // Whether a translated draw takes a clip-space epilogue variant of its
-// vertex text: its clip depth mode is not the one the text maps.
+// vertex text: its clip depth mode is not the one the text maps, or it
+// maps the UPPER_LEFT origin in clip space and its text has no draw-time
+// Y sign to take it.
 static bool translatedDrawTakesClipControlEpilogue(
     const TranslatedDrawInfo& info)
 {
-    if (info.vertexMSL == nullptr ||
-        (info.clipDepthMode != GL_NEGATIVE_ONE_TO_ONE &&
-         info.clipDepthMode != GL_ZERO_TO_ONE)) {
+    if (info.vertexMSL == nullptr) {
+        return false;
+    }
+    if (translatedDrawMapsUpperLeftInClipSpace(info) &&
+        info.vertexMSL->find("_appgl_ClipControlYSign [[buffer(") ==
+            std::string::npos) {
+        return true;
+    }
+    if (info.clipDepthMode != GL_NEGATIVE_ONE_TO_ONE &&
+        info.clipDepthMode != GL_ZERO_TO_ONE) {
         return false;
     }
     return translatedVertexMslMapsDepthNegativeOneToOne(*info.vertexMSL) !=
@@ -4726,8 +4751,11 @@ static bool translatedDrawParallelCaptureEligible(
         return false;
     }
     // The same for a draw whose clip control asks for another clip-space
-    // epilogue than its vertex text has.
-    if (translatedDrawTakesClipControlEpilogue(info)) {
+    // epilogue than its vertex text has, and for a draw that maps the
+    // UPPER_LEFT origin in clip space, whose Y sign, viewport and winding
+    // the batched encoders do not take.
+    if (translatedDrawTakesClipControlEpilogue(info) ||
+        translatedDrawMapsUpperLeftInClipSpace(info)) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return false;
     }
@@ -13310,8 +13338,16 @@ struct MetalFrameGraph::Impl {
         // the draw decides the clip volume and the depth mapping. The vertex
         // text maps z for the mode its program was linked under, so a draw
         // under the other mode is drawn through a variant with the mapping
-        // written or removed. The variant lives in this frame: the caller's
-        // draw info is given its own text back when the encode returns.
+        // written or removed. A draw that maps the UPPER_LEFT origin in clip
+        // space (translatedDrawMapsUpperLeftInClipSpace) negates y there: by
+        // the text's draw-time Y sign when it has one, else by the variant.
+        // The variant lives in this frame: the caller's draw info is given
+        // its own text back when the encode returns.
+        const bool upperLeftDraw = translatedDrawMapsUpperLeftInClipSpace(info);
+        bool upperLeftInClipSpace =
+            upperLeftDraw &&
+            info.vertexMSL->find("_appgl_ClipControlYSign [[buffer(") !=
+                std::string::npos;
         std::string clipControlVertexMSL;
         struct ClipControlVertexRestore {
             TranslatedDrawInfo& info;
@@ -13329,11 +13365,19 @@ struct MetalFrameGraph::Impl {
             }
         } clipControlVertexRestore{info};
         if (translatedDrawTakesClipControlEpilogue(info)) {
+            const bool mapDepth =
+                (info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
+                 info.clipDepthMode == GL_ZERO_TO_ONE)
+                    ? info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE
+                    : translatedVertexMslMapsDepthNegativeOneToOne(
+                          *info.vertexMSL);
+            bool negatedY = false;
             clipControlVertexMSL = translatedVertexMslWithClipControlEpilogue(
                 *info.vertexMSL,
-                info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE,
-                false,
-                nullptr);
+                mapDepth,
+                upperLeftDraw && !upperLeftInClipSpace,
+                &negatedY);
+            upperLeftInClipSpace = upperLeftInClipSpace || negatedY;
             if (!clipControlVertexMSL.empty()) {
                 clipControlVertexRestore.vertexMSL = info.vertexMSL;
                 clipControlVertexRestore.programMslVolatile =
@@ -14078,7 +14122,9 @@ struct MetalFrameGraph::Impl {
                 info.clipControlYSignFixupEnabled &&
                 !info.stencilTestEnabled;
             clipControlInvertsWinding =
-                clipControlShaderYFixup && info.clipOrigin != GL_UPPER_LEFT;
+                (clipControlShaderYFixup &&
+                 info.clipOrigin != GL_UPPER_LEFT) ||
+                upperLeftInClipSpace;
             vertexUsesMultiviewViewMask =
                 shaderSlots.vertexUsesMultiviewViewMask;
             fragmentUsesMultiviewViewMask =
@@ -16184,7 +16230,8 @@ struct MetalFrameGraph::Impl {
             // single-viewport path. Shaders with the injected Y-sign keep
             // each viewport rectangle fixed; legacy paths keep the
             // origin-dependent Metal viewport conversion.
-            const bool flipY = (info.clipOrigin != GL_UPPER_LEFT);
+            const bool flipY =
+                info.clipOrigin != GL_UPPER_LEFT || upperLeftInClipSpace;
             MTLViewport vps[TranslatedDrawInfo::kMaxDrawViewports];
             for (std::size_t i = 0; i < info.viewportArrayCount; ++i) {
                 const auto& e = info.viewportArray[i];
@@ -16253,8 +16300,10 @@ struct MetalFrameGraph::Impl {
             // vertex shaders now carry a draw-time clip-control Y sign.
             // When present, keep the viewport rectangle fixed and let
             // LOWER_LEFT flip the mapping inside it. Legacy paths keep
-            // the existing viewport-origin convention.
-            const bool flipY = (info.clipOrigin != GL_UPPER_LEFT);
+            // the existing viewport-origin convention; a draw that maps
+            // the UPPER_LEFT origin in clip space takes LOWER_LEFT's.
+            const bool flipY =
+                info.clipOrigin != GL_UPPER_LEFT || upperLeftInClipSpace;
             MTLViewport vp;
             vp.originX = static_cast<double>(glX);
             vp.originY = clipControlShaderYFixup
@@ -16817,8 +16866,9 @@ struct MetalFrameGraph::Impl {
             }
             if (vertexClipControlYSignSlot >= 0) {
                 const float clipControlYSign =
-                    (clipControlShaderYFixup &&
-                     info.clipOrigin != GL_UPPER_LEFT) ? -1.0f : 1.0f;
+                    ((clipControlShaderYFixup &&
+                      info.clipOrigin != GL_UPPER_LEFT) ||
+                     upperLeftInClipSpace) ? -1.0f : 1.0f;
                 bindVertexBytesIfNeeded(
                     encodeSubtimeSamplePtr,
                     &clipControlYSign,
@@ -17130,7 +17180,8 @@ struct MetalFrameGraph::Impl {
                      !info.readImageTextureNames.empty() ||
                      !info.writtenImageTextureNames.empty());
                 const bool flipToLowerLeft =
-                    (info.clipOrigin != GL_UPPER_LEFT) &&
+                    (info.clipOrigin != GL_UPPER_LEFT ||
+                     upperLeftInClipSpace) &&
                     !fragmentSamplesColorAttachment &&
                     !rowsFollowWindowUnderMirror;
                 const auto viewportLowerLeftBase = [&]() -> float {
@@ -17165,7 +17216,8 @@ struct MetalFrameGraph::Impl {
                 // the SAME way as GL's window y. dFdy needs the raw
                 // raster-orientation sign and nothing else.
                 const float derivativeYSign =
-                    (info.clipOrigin != GL_UPPER_LEFT &&
+                    ((info.clipOrigin != GL_UPPER_LEFT ||
+                      upperLeftInClipSpace) &&
                      !clipControlShaderYFixup) ? -1.0f : 1.0f;
                 // [2] scales the pixel-centre bias: under integer pixel
                 // centres gl_FragCoord.y is the window y less one half
@@ -30941,6 +30993,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         acquireRingSlot();
         const bool isFBODraw =
             info.fboColorTexture != nullptr || info.fboDepthStencilTexture != nullptr;
+        // GL 4.6 core section 13.8: the UPPER_LEFT origin is yd's sign, which
+        // the vertex function applies (appgl_immediate_vs). The default
+        // framebuffer keeps its rows top-first under both origins, so a draw
+        // into it converts its viewport and the rows of its polygon stipple
+        // as under LOWER_LEFT, and its winding follows the negation (section
+        // 14.6.1).
+        const bool upperLeftInClipSpace =
+            info.clipOrigin == GL_UPPER_LEFT && !isFBODraw;
         if (!isFBODraw) {
             ensureDrawableResources();
         }
@@ -31346,9 +31406,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // A polygon's facing selects the front or the back stencil state
         // (GL 4.6 section 17.3.3); with glFrontFace(GL_CW) a clockwise
         // polygon is front-facing (section 14.6.1).
-        [encoder setFrontFacingWinding:info.frontFace == GL_CW
-                                           ? MTLWindingClockwise
-                                           : MTLWindingCounterClockwise];
+        [encoder setFrontFacingWinding:
+            frontFacingWindingForClipControl(info.frontFace,
+                                             upperLeftInClipSpace)];
         [encoder setTriangleFillMode:MTLTriangleFillModeFill];
         if (passDepthStencil != nil) {
             MetalDrawInfo depthInfo;
@@ -31485,7 +31545,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             if (glW > 0 && glH > 0) {
                 MTLViewport vp;
                 vp.originX = static_cast<double>(glX);
-                const bool flipY = info.clipOrigin != GL_UPPER_LEFT;
+                const bool flipY = info.clipOrigin != GL_UPPER_LEFT ||
+                    upperLeftInClipSpace;
                 vp.originY = flipY
                     ? static_cast<double>(rtHeight) - static_cast<double>(glY) -
                           static_cast<double>(glH)
@@ -31761,11 +31822,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         textureState.clampColor = info.clampFragmentColor ? 1u : 0u;
         // Polygon stipple: render target row y holds window y
         // stippleRowBase - y under the viewport this draw sets (rows run
-        // down from the top while the clip origin is LOWER_LEFT; under
-        // UPPER_LEFT the viewport's rows are mirrored about its centre).
+        // down from the top while the clip origin is LOWER_LEFT, and in the
+        // default framebuffer under both origins; under UPPER_LEFT in a
+        // framebuffer object the viewport's rows are mirrored about its
+        // centre).
         if (info.polygonStippleEnabled) {
             GLint rowBase = static_cast<GLint>(rtHeight) - 1;
-            if (info.clipOrigin == GL_UPPER_LEFT) {
+            if (info.clipOrigin == GL_UPPER_LEFT && !upperLeftInClipSpace) {
                 const GLint glY = std::max<GLint>(0, info.viewportY);
                 const GLint availH = std::max<GLint>(
                     0, static_cast<GLint>(rtHeight) - glY);
@@ -41574,8 +41637,11 @@ private:
             return false;
         }
         // A draw that takes a clip-space epilogue variant of its vertex
-        // text keeps the plan the serial encoder builds from that variant.
-        if (translatedDrawTakesClipControlEpilogue(source)) {
+        // text keeps the plan the serial encoder builds from that variant,
+        // and so does a draw that maps the UPPER_LEFT origin in clip space
+        // (its winding is not the one this plan would record).
+        if (translatedDrawTakesClipControlEpilogue(source) ||
+            translatedDrawMapsUpperLeftInClipSpace(source)) {
             return false;
         }
         const std::uint64_t pipelineCacheKey =
@@ -42008,9 +42074,11 @@ private:
             return;
         }
         // A record plan names the pipeline of the program's own vertex text;
-        // a draw that takes a clip-space epilogue variant is drawn by the
-        // serial encoder, which keys its plan by the variant's.
-        if (translatedDrawTakesClipControlEpilogue(info)) {
+        // a draw that takes a clip-space epilogue variant, or maps the
+        // UPPER_LEFT origin in clip space, is drawn by the serial encoder,
+        // which keys its plan by what it draws.
+        if (translatedDrawTakesClipControlEpilogue(info) ||
+            translatedDrawMapsUpperLeftInClipSpace(info)) {
             return;
         }
         const TranslatedDrawTargetState target =
