@@ -12094,8 +12094,12 @@ struct MetalFrameGraph::Impl {
 
     // Sample positions are render pass state. Every pass a draw opens takes
     // them here: through openCurrentRenderEncoder, and in each route that
-    // opens a pass of its own. With multisample rasterization disabled the
-    // positions are left as openCurrentRenderEncoder sets them. Otherwise a
+    // opens a pass of its own. With multisample rasterization disabled
+    // every position is the pixel's centre, so that a multisample target
+    // rasterizes as a single-sample one (GL 4.6 section 14.3.1: as
+    // fragment-centre rasterization, with full coverage), which a probe
+    // measured byte-identical to true single-sample rendering on this
+    // device; that form precedes the programmed one. Otherwise a
     // draw whose framebuffer's programmable sample locations are enabled
     // (GL_ARB_sample_locations) rasterizes at those. Metal counts a
     // position from the pixel's top-left corner in sixteenths from 0 to
@@ -12122,7 +12126,7 @@ struct MetalFrameGraph::Impl {
     void applyPassSampleLocations(MTLRenderPassDescriptor* pass,
                                   const PassSampleLocations& wanted,
                                   bool msRasterizationEnabled) {
-        if (!msRasterizationEnabled || wanted.locations.samples == 0 ||
+        if ((msRasterizationEnabled && wanted.locations.samples == 0) ||
             !device.programmableSamplePositionsSupported) {
             return;
         }
@@ -12142,6 +12146,10 @@ struct MetalFrameGraph::Impl {
         }
         std::array<MTLSamplePosition, DrawSampleLocations::kMaxSamples> positions;
         for (NSUInteger i = 0; i < sampleCount; ++i) {
+            if (!msRasterizationEnabled) {
+                positions[i] = MTLSamplePositionMake(0.5f, 0.5f);
+                continue;
+            }
             const NSUInteger entry = i < wanted.locations.samples ? i : 0;
             const unsigned x = wanted.locations.sixteenths[2 * entry];
             const unsigned y = wanted.locations.sixteenths[2 * entry + 1];
@@ -12154,30 +12162,9 @@ struct MetalFrameGraph::Impl {
     }
 
     bool openCurrentRenderEncoder(MTLRenderPassDescriptor* pass) {
-        // GL_MULTISAMPLE off: collapse every sample position to the pixel
-        // centre so a multisample target rasterizes as if single-sample.
-        // Applied at the one choke point every serial pass-open flows
-        // through; the pending bit is set by the draw preamble.
-        {
-            id<MTLTexture> msTarget =
-                pass.colorAttachments[0].texture != nil
-                    ? pass.colorAttachments[0].texture
-                    : pass.depthAttachment.texture;
-            if (msTarget != nil && msTarget.sampleCount > 1 &&
-                !pendingMsRasterizationEnabled &&
-                device.programmableSamplePositionsSupported) {
-                std::array<MTLSamplePosition, 8> centres;
-                const NSUInteger n = std::min<NSUInteger>(
-                    msTarget.sampleCount, centres.size());
-                for (NSUInteger i = 0; i < n; ++i) {
-                    centres[i] = MTLSamplePositionMake(0.5f, 0.5f);
-                }
-                [pass setSamplePositions:centres.data() count:n];
-            }
-        }
+        // The sample positions of the pass: the pending GL_MULTISAMPLE bit
+        // and programmed sample locations are set by the draw preamble.
         activeRenderPassMsRasterizationEnabled = pendingMsRasterizationEnabled;
-        // The programmed sample locations the opening draw set, if any; a
-        // pass opened without them has the defaults.
         applyPassSampleLocations(pass, pendingPassSampleLocations,
                                  pendingMsRasterizationEnabled);
         activeRenderPassSampleLocations = pendingPassSampleLocations;
