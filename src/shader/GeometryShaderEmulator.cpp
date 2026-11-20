@@ -18476,12 +18476,20 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
             // Read pointsize from the packed buffer at the right
             // per-vertex offset (CKPT58: was [[stage_in]] attribute,
             // now manual buffer access to avoid the 31-attribute
-            // hardware cap).
-            src += "    out.gl_PointSize = gs_packed[gs_vid * ";
+            // hardware cap). The size the stage wrote reaches the
+            // rasterizer clamped to the point size range (GL 4.6 core
+            // section 14.4), as the translator's functions clamp theirs.
+            char sizeRange[64];
+            std::snprintf(sizeRange, sizeof(sizeRange), "float(%.9g), float(%.9g)",
+                          static_cast<double>(kPointSizeRangeMin),
+                          static_cast<double>(kPointSizeRangeMax));
+            src += "    out.gl_PointSize = clamp(gs_packed[gs_vid * ";
             src += std::to_string(strideFloats);
             src += " + ";
             src += std::to_string(psFloatOff);
-            src += "];\n";
+            src += "], ";
+            src += sizeRange;
+            src += ");\n";
         } else {
             src += "    out.gl_PointSize = ";
             src += std::to_string(fixedPointSize);

@@ -479,7 +479,9 @@ bool GLCapabilities::queryFloat(GLenum pname, GLfloat* out) const {
         switch (pname) {
             case GL_POINT_SIZE_RANGE:          // == GL_SMOOTH_POINT_SIZE_RANGE (0x0B12)
             case GL_ALIASED_POINT_SIZE_RANGE:
-                out[1] = 256.0f;
+                // The range a written point size is clamped to
+                // (ShaderTranslator.h, kPointSizeRangeMax).
+                out[1] = kPointSizeRangeMax;
                 break;
             case GL_LINE_WIDTH_RANGE:          // == GL_SMOOTH_LINE_WIDTH_RANGE (0x0B22)
                 out[1] = 1.0f;   // Metal rasterizer only supports native line-width 1
@@ -1467,9 +1469,12 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     floatLimits_[GL_FRAGMENT_INTERPOLATION_OFFSET_BITS] = 4.0f;
 
     // Point size range — Metal Apple Silicon supports up to 511.
-    floatLimits_[GL_POINT_SIZE_RANGE] = 1.0f;       // min (queried as float pair, index 0 = min)
-    floatLimits_[GL_SMOOTH_POINT_SIZE_RANGE] = 1.0f;
-    floatLimits_[GL_ALIASED_POINT_SIZE_RANGE] = 1.0f;
+    // The minimum is the one a written point size is clamped to
+    // (ShaderTranslator.h, kPointSizeRangeMin); the maximum is answered with
+    // the pair below.
+    floatLimits_[GL_POINT_SIZE_RANGE] = kPointSizeRangeMin;       // min (queried as float pair, index 0 = min)
+    floatLimits_[GL_SMOOTH_POINT_SIZE_RANGE] = kPointSizeRangeMin;
+    floatLimits_[GL_ALIASED_POINT_SIZE_RANGE] = kPointSizeRangeMin;
     floatLimits_[GL_POINT_SIZE_GRANULARITY] = 1.0f;
     floatLimits_[GL_SMOOTH_POINT_SIZE_GRANULARITY] = 1.0f;
     // Line width range.

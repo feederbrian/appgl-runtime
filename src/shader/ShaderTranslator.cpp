@@ -5092,6 +5092,242 @@ std::uint32_t injectClipControlYSignFixup(std::string& msl,
     return slot;
 }
 
+// The member of `struct <structName>` that carries [[point_size]], with its
+// type; false when the struct declares none or the member is not a float
+// (the one type Metal takes for the attribute).
+bool findPointSizeMember(const std::string& msl,
+                         const std::string& structName,
+                         std::string& memberType,
+                         std::string& memberName) {
+    const std::string head = "struct " + structName;
+    std::size_t at = 0;
+    while ((at = msl.find(head, at)) != std::string::npos) {
+        const std::size_t after = at + head.size();
+        if ((at == 0 || !isIdentifierChar(msl[at - 1])) &&
+            after < msl.size() && !isIdentifierChar(msl[after])) {
+            break;
+        }
+        at = after;
+    }
+    if (at == std::string::npos) {
+        return false;
+    }
+    const std::size_t bodyOpen = msl.find('{', at);
+    const std::size_t bodyClose =
+        bodyOpen == std::string::npos ? std::string::npos
+                                      : msl.find("};", bodyOpen);
+    if (bodyClose == std::string::npos) {
+        return false;
+    }
+    const std::size_t attr = msl.find("[[point_size]]", bodyOpen);
+    if (attr == std::string::npos || attr > bodyClose) {
+        return false;
+    }
+    const std::size_t lineStart = msl.rfind('\n', attr);
+    std::size_t cursor = lineStart == std::string::npos ? 0 : lineStart + 1;
+    auto takeToken = [&](std::string& token) {
+        while (cursor < attr &&
+               std::isspace(static_cast<unsigned char>(msl[cursor]))) {
+            ++cursor;
+        }
+        const std::size_t begin = cursor;
+        while (cursor < attr && isIdentifierChar(msl[cursor])) {
+            ++cursor;
+        }
+        token = msl.substr(begin, cursor - begin);
+    };
+    takeToken(memberType);
+    takeToken(memberName);
+    while (cursor < attr &&
+           std::isspace(static_cast<unsigned char>(msl[cursor]))) {
+        ++cursor;
+    }
+    return cursor == attr && !memberName.empty() && memberType == "float";
+}
+
+// GL 4.6 core section 14.4: in program point size mode the size of a point
+// is the gl_PointSize the last vertex processing stage writes, clamped to
+// the implementation's point size range; only a size of zero or less is
+// undefined. Metal takes the point_size a function hands to the rasterizer
+// as it is and draws nothing for a size below one pixel. So a vertex
+// function clamps the member of its output that carries [[point_size]]
+// before each return of that output, and a mesh function (EXT_mesh_shader:
+// the mesh stage is the last vertex processing stage) before each vertex
+// it sets. Only the rasterizer reads that member: a stage that reads the
+// size a vertex shader wrote (geometry, tessellation) and transform
+// feedback take it from another form of the stage. A function that
+// returns no point size, or a form this does not know, is left as it is.
+// Returns whether the text changed.
+bool clampWrittenPointSize(std::string& msl, bool meshFunction) {
+    char low[32];
+    char high[32];
+    std::snprintf(low, sizeof(low), "%.9g",
+                  static_cast<double>(kPointSizeRangeMin));
+    std::snprintf(high, sizeof(high), "%.9g",
+                  static_cast<double>(kPointSizeRangeMax));
+    // The statement goes on a line of its own before the one it precedes,
+    // which keeps its indentation. A statement that does not begin its
+    // line (`if (c) return out;`) leaves the whole function as it is: the
+    // clamp would not be under the same condition.
+    struct Insertion {
+        std::size_t pos;
+        std::string text;
+    };
+    std::vector<Insertion> insertions;
+    bool unknownForm = false;
+    auto addClamp = [&](std::size_t statement, const std::string& value,
+                        const std::string& type) {
+        const std::size_t lineStart = msl.rfind('\n', statement);
+        const std::size_t lineBegin =
+            lineStart == std::string::npos ? 0 : lineStart + 1;
+        for (std::size_t i = lineBegin; i < statement; ++i) {
+            if (msl[i] != ' ' && msl[i] != '\t') {
+                unknownForm = true;
+                return;
+            }
+        }
+        insertions.push_back(
+            {statement, value + " = clamp(" + value + ", " + type + "(" + low +
+                            "), " + type + "(" + high + "));\n" +
+                            msl.substr(lineBegin, statement - lineBegin)});
+    };
+    if (meshFunction) {
+        // `using spvMesh_t = mesh<V, P, ...>`: V is the vertex the mesh
+        // function sets with spvMesh.set_vertex(index, value).
+        static constexpr const char* kMeshType = "using spvMesh_t = mesh<";
+        const std::size_t meshType = msl.find(kMeshType);
+        if (meshType == std::string::npos) {
+            return false;
+        }
+        const std::size_t vertexBegin = meshType + std::strlen(kMeshType);
+        std::size_t vertexEnd = vertexBegin;
+        while (vertexEnd < msl.size() && isIdentifierChar(msl[vertexEnd])) {
+            ++vertexEnd;
+        }
+        std::string memberType;
+        std::string memberName;
+        if (vertexEnd == vertexBegin ||
+            !findPointSizeMember(msl,
+                                 msl.substr(vertexBegin, vertexEnd - vertexBegin),
+                                 memberType, memberName)) {
+            return false;
+        }
+        static constexpr const char* kSetVertex = "spvMesh.set_vertex(";
+        std::size_t scan = 0;
+        while ((scan = msl.find(kSetVertex, scan)) != std::string::npos) {
+            const std::size_t statement = scan;
+            scan += std::strlen(kSetVertex);
+            const std::size_t comma = msl.find(',', scan);
+            const std::size_t close = msl.find(')', scan);
+            if (comma == std::string::npos || close == std::string::npos ||
+                comma > close) {
+                continue;
+            }
+            std::size_t valueBegin = comma + 1;
+            while (valueBegin < close &&
+                   std::isspace(static_cast<unsigned char>(msl[valueBegin]))) {
+                ++valueBegin;
+            }
+            std::size_t valueEnd = valueBegin;
+            while (valueEnd < close && isIdentifierChar(msl[valueEnd])) {
+                ++valueEnd;
+            }
+            if (valueEnd == valueBegin || valueEnd != close ||
+                close + 1 >= msl.size() || msl[close + 1] != ';') {
+                unknownForm = true;
+                break;
+            }
+            addClamp(statement,
+                     msl.substr(valueBegin, valueEnd - valueBegin) + "." +
+                         memberName,
+                     memberType);
+        }
+    } else {
+        std::size_t paramEnd = 0;
+        std::size_t bodyOpen = 0;
+        std::size_t bodyClose = 0;
+        if (!findMain0Body(msl, paramEnd, bodyOpen, bodyClose)) {
+            return false;
+        }
+        // The entry `vertex <output type> main0(`, a post-tessellation one
+        // after its patch attribute.
+        const std::size_t mainPos = msl.rfind("main0(", paramEnd);
+        const std::size_t lineStart =
+            mainPos == std::string::npos ? std::string::npos
+                                         : msl.rfind('\n', mainPos);
+        const std::size_t lineBegin =
+            lineStart == std::string::npos ? 0 : lineStart + 1;
+        if (mainPos == std::string::npos) {
+            return false;
+        }
+        const std::string entryHead = msl.substr(lineBegin, mainPos - lineBegin);
+        const std::size_t vertexWord = entryHead.find("vertex ");
+        if (vertexWord == std::string::npos ||
+            (vertexWord > 0 && isIdentifierChar(entryHead[vertexWord - 1]))) {
+            return false;
+        }
+        std::size_t typeEnd = entryHead.size();
+        while (typeEnd > 0 &&
+               std::isspace(static_cast<unsigned char>(entryHead[typeEnd - 1]))) {
+            --typeEnd;
+        }
+        std::size_t typeBegin = typeEnd;
+        while (typeBegin > 0 && isIdentifierChar(entryHead[typeBegin - 1])) {
+            --typeBegin;
+        }
+        std::string memberType;
+        std::string memberName;
+        if (typeBegin == typeEnd ||
+            !findPointSizeMember(msl, entryHead.substr(typeBegin, typeEnd - typeBegin),
+                                 memberType, memberName)) {
+            return false;
+        }
+        std::size_t scan = bodyOpen + 1;
+        while ((scan = msl.find("return", scan)) != std::string::npos &&
+               scan < bodyClose) {
+            const std::size_t statement = scan;
+            scan += 6;
+            if ((statement > 0 && isIdentifierChar(msl[statement - 1])) ||
+                (scan < msl.size() && isIdentifierChar(msl[scan]))) {
+                continue;
+            }
+            std::size_t cursor = scan;
+            while (cursor < bodyClose &&
+                   std::isspace(static_cast<unsigned char>(msl[cursor]))) {
+                ++cursor;
+            }
+            const std::size_t nameBegin = cursor;
+            while (cursor < bodyClose && isIdentifierChar(msl[cursor])) {
+                ++cursor;
+            }
+            while (cursor < bodyClose &&
+                   std::isspace(static_cast<unsigned char>(msl[cursor]))) {
+                ++cursor;
+            }
+            if (cursor == nameBegin || cursor >= bodyClose ||
+                msl[cursor] != ';' ||
+                std::isdigit(static_cast<unsigned char>(msl[nameBegin]))) {
+                unknownForm = true;
+                break;
+            }
+            std::size_t nameEnd = nameBegin;
+            while (nameEnd < cursor && isIdentifierChar(msl[nameEnd])) {
+                ++nameEnd;
+            }
+            addClamp(statement,
+                     msl.substr(nameBegin, nameEnd - nameBegin) + "." + memberName,
+                     memberType);
+        }
+    }
+    if (unknownForm || insertions.empty()) {
+        return false;
+    }
+    for (auto it = insertions.rbegin(); it != insertions.rend(); ++it) {
+        msl.insert(it->pos, it->text);
+    }
+    return true;
+}
+
 // GL_EXT_mesh_shader: GL takes the value of a flat per-vertex output from the
 // provoking vertex of each line and triangle, the last vertex unless
 // glProvokingVertex selects the first (GL 4.6 section 13.6; the extension
@@ -16854,6 +17090,14 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // slot it takes is one no other argument of the function declares.
         if (execModel == spv::ExecutionModelMeshEXT) {
             (void)injectMeshProvokingVertexSwitch(msl);
+        }
+        // GL 4.6 core section 14.4: the point size a vertex or mesh
+        // function writes reaches the rasterizer clamped to the point size
+        // range (clampWrittenPointSize). After every other statement the
+        // translator adds before a return.
+        if (isVertex || execModel == spv::ExecutionModelMeshEXT) {
+            (void)clampWrittenPointSize(
+                msl, execModel == spv::ExecutionModelMeshEXT);
         }
         if (log != nullptr) {
             *log = "ok";

@@ -49,6 +49,18 @@ inline constexpr std::uint32_t kTextureReductionModeMask = 0x0000ffffu;
 // write can reach the geometry stage.
 inline constexpr int kMaxGeometryInputComponents = 128;
 
+// POINT_SIZE_RANGE and ALIASED_POINT_SIZE_RANGE: the point sizes the
+// implementation draws (GL 4.6 core section 14.4.1; Metal draws up to
+// 511). In program point size mode the size of a point is the
+// gl_PointSize the last vertex processing stage writes, clamped to this
+// range (section 14.4). The glGet table (GLCapabilities.mm) answers it, and
+// the functions that hand a written size to the rasterizer clamp to it: the
+// translator's vertex and mesh functions (spirvToMSL) and the vertex
+// function that replays emulated geometry or tessellation output
+// (synthesisePassThroughVertexMSL).
+inline constexpr float kPointSizeRangeMin = 1.0f;
+inline constexpr float kPointSizeRangeMax = 256.0f;
+
 // GL_EXT_shader_framebuffer_fetch: the front end reads the value a fragment
 // output declared inout holds on entry from an input attachment named this
 // prefix and the output's name, and the translator makes it a [[color(n)]]
