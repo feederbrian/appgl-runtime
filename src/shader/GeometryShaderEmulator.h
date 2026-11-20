@@ -1027,6 +1027,47 @@ bool carryReplayDoublesAsWords(EmulatedDraw& draw,
                                const std::string& fragmentMSL,
                                std::string* rewrittenFragment);
 
+// The raster interface between the replay's vertex and fragment functions
+// carries 124 components on the GPU families this runtime targets, while a
+// geometry or tessellation evaluation stage may write 128 (GL 4.6 core
+// table 23.62) and the fragment stage read them. The fragment function
+// itself takes part of that budget: a store to device memory or to a
+// texture, or a read of the layer or the viewport index, one component
+// each; the point coordinate, two. True when the inputs of `fragmentMSL`
+// (with the primitive-id input the replay adds for `draw`) and the
+// function's own components pass the budget.
+bool replayFragmentInputsPassRasterBudget(const EmulatedDraw& draw,
+                                          const std::string& fragmentMSL);
+
+// The packed vertex buffer of the replay holds every value the stage
+// wrote, so the inputs past the budget are read from it: the buffer is
+// bound to the fragment stage, the function takes the primitive's index,
+// and an input that leaves the raster interface takes the value of its
+// primitive's provoking vertex when it is flat, or of the point's one
+// vertex. Returns false and changes nothing when the inputs fit or a form
+// is not handled; otherwise `rewrittenVertex` and `rewrittenFragment`
+// receive the functions to bind and `packedBufferSlot` the fragment buffer
+// index whose contents replayPackedFragmentBuffer gives.
+bool readReplayInputsPastRasterBudget(const EmulatedDraw& draw,
+                                      const std::string& vertexMSL,
+                                      const std::string& fragmentMSL,
+                                      std::string* rewrittenVertex,
+                                      std::string* rewrittenFragment,
+                                      std::uint32_t* packedBufferSlot);
+
+// The fragment buffer index a function rewritten by
+// readReplayInputsPastRasterBudget reads the packed vertices at; false for
+// any other function.
+bool replayPackedFragmentBufferSlot(const std::string& fragmentMSL,
+                                    std::uint32_t* slot);
+
+// The contents of that buffer for one draw: one word naming the provoking
+// vertex of every primitive (its index among the primitive's vertices
+// under `provokingVertexMode`), then the packed vertices of `draw`.
+void replayPackedFragmentBuffer(const EmulatedDraw& draw,
+                                GLenum provokingVertexMode,
+                                std::vector<std::uint8_t>& out);
+
 // Walk a SPIR-V module's entry-point function body for
 // OpAccessChain instructions that reach any Uniform-storage
 // variable, and return a set of "stage-referenced uniform names"

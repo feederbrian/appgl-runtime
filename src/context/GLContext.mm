@@ -65060,7 +65060,14 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             break;
         }
     }
-    if (replayDraw.hasPrimitiveID || needsFp64StageInRewrite || replayDoubleWords) {
+    // Fragment inputs past the raster interface's budget are read from the
+    // replay's vertex buffer (appgl::readReplayInputsPastRasterBudget). A
+    // double crosses as words or floats, which that rewrite does not read.
+    const bool replayPastRasterBudget =
+        !needsFp64StageInRewrite && !replayDoubleWords &&
+        appgl::replayFragmentInputsPassRasterBudget(replayDraw, program.fragmentMSL);
+    if (replayDraw.hasPrimitiveID || needsFp64StageInRewrite || replayDoubleWords ||
+        replayPastRasterBudget) {
         if (program.gsPassThroughFragmentMSL.empty()
             || program.gsPassThroughFragmentMSLPrimIdLoc != replayDraw.primitiveIDLocation) {
             std::string rewrittenFragment =
@@ -65072,6 +65079,26 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             if (replayDraw.hasPrimitiveID) {
                 rewrittenFragment =
                     appgl::rewriteFragmentMSLForPrimitiveID(rewrittenFragment, replayDraw);
+            }
+            std::string pastBudgetVertex;
+            std::string pastBudgetFragment;
+            std::uint32_t pastBudgetSlot = 0;
+            if (replayPastRasterBudget &&
+                appgl::readReplayInputsPastRasterBudget(
+                    replayDraw, program.gsPassThroughVertexMSL, rewrittenFragment,
+                    &pastBudgetVertex, &pastBudgetFragment, &pastBudgetSlot)) {
+                rewrittenFragment = std::move(pastBudgetFragment);
+                if (pastBudgetVertex != program.gsPassThroughVertexMSL) {
+                    program.gsPassThroughVertexMSL = std::move(pastBudgetVertex);
+                    if (frameGraph) {
+                        frameGraph->invalidateMslHashMemoForStringObject(
+                            &program.gsPassThroughVertexMSL);
+                    }
+                    program.gsPassThroughVertexMslUsesArgumentBuffer =
+                        mslUsesArgumentBuffer(program.gsPassThroughVertexMSL);
+                    releaseRetainedMetalObject(program.gsPassThroughVertexFunction);
+                    program.gsPassThroughVertexFunction = nullptr;
+                }
             }
             program.gsPassThroughFragmentMSL = std::move(rewrittenFragment);
             // S25 state_resolve lever: the FS MSL content for this program just
@@ -65182,6 +65209,21 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             program, programName, 0, tdi, "gs-emul");
     resolveBindingConstructionForTranslatedDraw(
         program, tdi, bindingConstructionUniformPackUs);
+    // A fragment function that reads inputs past the raster budget reads
+    // them from this draw's packed vertices, the provoking vertex of the
+    // draw's convention in the buffer's first word.
+    std::uint32_t replayPackedSlot = 0;
+    if (tdi.fragmentMSL == &program.gsPassThroughFragmentMSL &&
+        appgl::replayPackedFragmentBufferSlot(program.gsPassThroughFragmentMSL,
+                                              &replayPackedSlot)) {
+        TranslatedDrawInfo::SSBOBinding packed;
+        packed.metalSlot = replayPackedSlot;
+        appgl::replayPackedFragmentBuffer(
+            replayDraw, state->provokingVertexMode(), packed.ownedData);
+        packed.size = packed.ownedData.size();
+        packed.isFragment = true;
+        tdi.ssboBindings.push_back(std::move(packed));
+    }
 
     if (preFboColTex != nullptr || preFboDSTex != nullptr ||
         preHasExtraFboColorTarget || preAttachmentlessFbo) {

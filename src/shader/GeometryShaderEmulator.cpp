@@ -19337,6 +19337,495 @@ std::string rewriteFragmentMSLForFp64StageIn(const std::string& fsMsl)
     return out;
 }
 
+namespace {
+
+// The components the raster interface carries from the replay's vertex
+// function to its fragment function on the GPU families this runtime
+// targets: the fragment input components of the Metal feature set tables.
+constexpr std::uint32_t kReplayRasterComponents = 124;
+// Components left unused when inputs move off the raster interface, for a
+// cost of the fragment function this file does not count.
+constexpr std::uint32_t kReplayRasterMargin = 2;
+// The names a rewritten function gives what it adds.
+constexpr const char* kReplayPackedName = "_appgl_replay_packed";
+constexpr const char* kReplayPrimitiveName = "_appgl_replay_primitive";
+constexpr const char* kReplayRasterInName = "_appgl_replay_raster_in";
+constexpr const char* kReplayInputsName = "_appgl_replay_inputs";
+// Fragment buffer indices the frame graph binds whatever the function
+// declares, or that the translator reserves for its own payloads.
+constexpr std::uint32_t kReplayReservedFragmentBuffers[] = {0, 15, 16, 21, 22, 24, 25, 29, 30};
+
+// Where the entry point of a fragment function lies in its text.
+struct ReplayFragmentEntry {
+    std::size_t paramsBegin = 0;  // the first character after "main0("
+    std::size_t paramsEnd = 0;    // the parameter list's closing ')'
+    std::size_t bodyOpen = 0;     // the body's '{'
+};
+
+bool findReplayFragmentEntry(const std::string& msl, ReplayFragmentEntry& entry) {
+    // The keyword begins its line, or follows the function's attributes.
+    std::size_t keyword = msl.find("fragment ");
+    while (keyword != std::string::npos && keyword != 0 && msl[keyword - 1] != '\n' &&
+           !(keyword >= 3 && msl.compare(keyword - 3, 3, "]] ") == 0)) {
+        keyword = msl.find("fragment ", keyword + 1);
+    }
+    if (keyword == std::string::npos) return false;
+    const std::size_t name = msl.find(" main0(", keyword);
+    if (name == std::string::npos || msl.find('\n', keyword) < name) return false;
+    entry.paramsBegin = name + std::strlen(" main0(");
+    std::size_t depth = 1;
+    std::size_t at = entry.paramsBegin;
+    for (; at < msl.size(); ++at) {
+        if (msl[at] == '(') ++depth;
+        if (msl[at] == ')' && --depth == 0) break;
+    }
+    if (at >= msl.size()) return false;
+    entry.paramsEnd = at;
+    std::size_t open = at + 1;
+    while (open < msl.size() && std::isspace(static_cast<unsigned char>(msl[open]))) ++open;
+    if (open >= msl.size() || msl[open] != '{') return false;
+    entry.bodyOpen = open;
+    return true;
+}
+
+// The parameters of a list, split at the commas outside brackets.
+std::vector<std::string> splitReplayParameters(const std::string& list) {
+    std::vector<std::string> out;
+    int depth = 0;
+    std::size_t start = 0;
+    for (std::size_t at = 0; at < list.size(); ++at) {
+        const char c = list[at];
+        if (c == '(' || c == '<' || c == '[') ++depth;
+        if (c == ')' || c == '>' || c == ']') --depth;
+        if (c == ',' && depth == 0) {
+            out.push_back(list.substr(start, at - start));
+            start = at + 1;
+        }
+    }
+    out.push_back(list.substr(start));
+    return out;
+}
+
+// The name a parameter or member declares: the identifier before its
+// attribute.
+std::string replayParameterName(const std::string& parameter) {
+    std::size_t end = parameter.find("[[");
+    if (end == std::string::npos) end = parameter.size();
+    while (end > 0 && std::isspace(static_cast<unsigned char>(parameter[end - 1]))) --end;
+    std::size_t begin = end;
+    while (begin > 0 && replayIdentChar(parameter[begin - 1])) --begin;
+    return parameter.substr(begin, end - begin);
+}
+
+// True when the text from `from` on stores through `name`: a statement whose
+// first assignment has the name on its left, or an atomic operation in a
+// statement naming it; for a texture, a write or an atomic operation on it.
+bool replayStatementsWriteThrough(const std::string& msl, std::size_t from,
+                                  const std::string& name, bool texture) {
+    if (name.empty()) return false;
+    for (std::size_t at = msl.find(name, from); at != std::string::npos;
+         at = msl.find(name, at + name.size())) {
+        if (at > 0 && (replayIdentChar(msl[at - 1]) || msl[at - 1] == '.')) continue;
+        const std::size_t after = at + name.size();
+        if (after < msl.size() && replayIdentChar(msl[after])) continue;
+        if (texture) {
+            if (msl.compare(after, 7, ".write(") == 0 ||
+                msl.compare(after, 8, ".atomic_") == 0) {
+                return true;
+            }
+            continue;
+        }
+        // The statement: from the last ';', '{' or '}' before the name to
+        // the first after it (an if's condition ends at its body's brace).
+        std::size_t begin = msl.find_last_of(";{}", at);
+        begin = (begin == std::string::npos) ? 0 : begin + 1;
+        const std::size_t end = msl.find_first_of(";{}", at);
+        if (end == std::string::npos) continue;
+        const std::string statement = msl.substr(begin, end - begin);
+        if (statement.find("atomic_") != std::string::npos) return true;
+        const std::size_t offset = at - begin;
+        for (std::size_t i = 0; i < statement.size(); ++i) {
+            if (statement[i] != '=') continue;
+            const char before = i > 0 ? statement[i - 1] : ' ';
+            if (i + 1 < statement.size() && statement[i + 1] == '=') {
+                ++i;
+                continue;
+            }
+            if (before == '=' || before == '!') continue;
+            if ((before == '<' || before == '>') && !(i > 1 && statement[i - 2] == before)) continue;
+            if (offset < i) return true;
+            break;
+        }
+    }
+    return false;
+}
+
+// The raster components a fragment function takes for itself, as Metal's
+// translator for the Apple GPU families counts them: a store to device
+// memory or a texture, the layer or the viewport index read, one each; the
+// point coordinate, two. Reads of buffers and textures, the position, the
+// primitive index, the sample index and mask, the facing and a discard take
+// none.
+std::uint32_t replayFragmentOwnComponents(const std::string& msl,
+                                          const ReplayFragmentEntry& entry) {
+    const std::string params =
+        msl.substr(entry.paramsBegin, entry.paramsEnd - entry.paramsBegin);
+    std::uint32_t own = 0;
+    if (params.find("[[point_coord]]") != std::string::npos) own += 2;
+    if (params.find("[[render_target_array_index]]") != std::string::npos) own += 1;
+    if (params.find("[[viewport_array_index]]") != std::string::npos) own += 1;
+    for (std::string parameter : splitReplayParameters(params)) {
+        const std::size_t first = parameter.find_first_not_of(" \t\n\r");
+        if (first == std::string::npos) continue;
+        parameter.erase(0, first);
+        const bool buffer = parameter.compare(0, 7, "device ") == 0 &&
+                            parameter.find("const ") == std::string::npos;
+        const bool texture = parameter.find("access::write") != std::string::npos ||
+                             parameter.find("access::read_write") != std::string::npos;
+        if (!buffer && !texture) continue;
+        if (replayStatementsWriteThrough(msl, entry.bodyOpen,
+                                         replayParameterName(parameter), texture)) {
+            own += 1;
+            break;
+        }
+    }
+    return own;
+}
+
+// The replay's slots as synthesisePassThroughVertexMSL lays them out in the
+// packed vertex and names them on the raster interface.
+struct ReplaySlotLayout {
+    std::vector<std::string> userNames;
+    std::vector<std::uint32_t> widths;
+    std::vector<std::uint32_t> floatOffsets;
+    std::vector<std::uint8_t> baseTypes;
+    std::vector<std::uint8_t> scalarBytes;
+    std::uint32_t strideFloats = 0;
+};
+
+bool layoutReplaySlots(const EmulatedDraw& draw, ReplaySlotLayout& layout) {
+    const bool perSlot = !draw.varyingStageSlotWidths.empty();
+    const auto& widths = perSlot ? draw.varyingStageSlotWidths : draw.varyingWidths;
+    const auto& locations = draw.varyingStageSlotLocations.empty()
+        ? draw.varyingLocations : draw.varyingStageSlotLocations;
+    const auto& baseTypes = draw.varyingStageSlotBaseType.empty()
+        ? draw.varyingBaseType : draw.varyingStageSlotBaseType;
+    const auto& scalarBytes = draw.varyingStageSlotScalarByteSize.empty()
+        ? draw.varyingScalarByteSize : draw.varyingStageSlotScalarByteSize;
+    if (locations.size() != widths.size() || baseTypes.size() != widths.size()) return false;
+    std::uint32_t total = 0;
+    for (std::uint32_t w : draw.varyingWidths) total += w;
+    std::uint32_t slotTotal = 0;
+    for (std::uint32_t w : widths) slotTotal += w;
+    if (slotTotal != total) return false;
+    layout = ReplaySlotLayout{};
+    std::uint32_t offset = 4;
+    for (std::size_t i = 0; i < widths.size(); ++i) {
+        std::string user;
+        if (i < draw.varyingStageSlotUserNames.size() &&
+            !draw.varyingStageSlotUserNames[i].empty()) {
+            user = draw.varyingStageSlotUserNames[i];
+        } else {
+            user = "locn" + std::to_string(locations[i]);
+            if (i < draw.varyingStageSlotComponents.size() &&
+                draw.varyingStageSlotComponents[i] != 0) {
+                user += "_" + std::to_string(draw.varyingStageSlotComponents[i]);
+            }
+        }
+        layout.userNames.push_back(std::move(user));
+        layout.widths.push_back(widths[i]);
+        layout.floatOffsets.push_back(offset);
+        layout.baseTypes.push_back(baseTypes[i]);
+        layout.scalarBytes.push_back(i < scalarBytes.size() ? scalarBytes[i] : 4u);
+        offset += widths[i];
+    }
+    layout.strideFloats = 4 + total + draw.clipDistanceLen + draw.cullDistanceLen +
+                          (draw.hasLayer ? 1u : 0u) + (draw.hasPointSize ? 1u : 0u) +
+                          (draw.hasPrimitiveID ? 1u : 0u) + (draw.hasViewportIndex ? 1u : 0u);
+    return layout.strideFloats == draw.floatsPerVertex;
+}
+
+// The scalar base type of an MSL scalar or vector type name, as the
+// emulator records it (0 float, 1 signed, 2 unsigned); -1 for others.
+int replayMslBaseType(const std::string& type) {
+    if (type.compare(0, 5, "float") == 0 || type.compare(0, 4, "half") == 0) return 0;
+    if (type.compare(0, 4, "uint") == 0 || type.compare(0, 6, "ushort") == 0) return 2;
+    if (type.compare(0, 3, "int") == 0 || type.compare(0, 5, "short") == 0) return 1;
+    return -1;
+}
+
+std::uint32_t replayVerticesPerPrimitive(GLenum topology) {
+    switch (topology) {
+        case GL_POINTS:    return 1;
+        case GL_LINES:     return 2;
+        case GL_TRIANGLES: return 3;
+        default:           return 0;
+    }
+}
+
+// What the rewrite needs of a fragment function, read once.
+struct ReplayFragmentInputs {
+    ReplayFragmentEntry entry;
+    std::vector<ReplayFragmentInput> inputs;
+    std::uint32_t components = 0;
+    std::uint32_t own = 0;
+};
+
+bool readReplayFragmentInputs(const std::string& msl, ReplayFragmentInputs& read) {
+    std::size_t bodyFrom = 0;
+    if (msl.find("spvDescriptorSet") != std::string::npos) return false;
+    if (!findReplayFragmentEntry(msl, read.entry)) return false;
+    if (!parseReplayFragmentInputs(msl, read.inputs, read.components, bodyFrom)) return false;
+    read.own = replayFragmentOwnComponents(msl, read.entry);
+    return true;
+}
+
+}  // namespace
+
+bool replayFragmentInputsPassRasterBudget(const EmulatedDraw& draw,
+                                          const std::string& fragmentMSL) {
+    if (replayVerticesPerPrimitive(draw.topology) == 0) return false;
+    // A function with fewer than 30 inputs cannot pass the budget: an input
+    // has at most four components and the function takes at most five.
+    std::size_t members = 0;
+    for (std::size_t at = fragmentMSL.find("[[user(");
+         at != std::string::npos && members < 30;
+         at = fragmentMSL.find("[[user(", at + 7)) {
+        ++members;
+    }
+    if (members < 30) return false;
+    ReplayFragmentInputs read;
+    if (!readReplayFragmentInputs(fragmentMSL, read)) return false;
+    // The primitive-id input the replay adds for a stage that wrote one.
+    const std::uint32_t added =
+        (draw.hasPrimitiveID && fragmentMSL.find("[[primitive_id]]") != std::string::npos) ? 1u : 0u;
+    return read.components + read.own + added > kReplayRasterComponents;
+}
+
+bool readReplayInputsPastRasterBudget(const EmulatedDraw& draw,
+                                      const std::string& vertexMSL,
+                                      const std::string& fragmentMSL,
+                                      std::string* rewrittenVertex,
+                                      std::string* rewrittenFragment,
+                                      std::uint32_t* packedBufferSlot) {
+    const bool trace = std::getenv("APPGL_TRACE_REPLAY_RASTER") != nullptr;
+    auto note = [&](const std::string& what) {
+        if (trace) std::fprintf(stderr, "[APPGL] replay raster budget: %s\n", what.c_str());
+    };
+    const std::uint32_t verticesPerPrimitive = replayVerticesPerPrimitive(draw.topology);
+    ReplayFragmentInputs read;
+    if (verticesPerPrimitive == 0 || !readReplayFragmentInputs(fragmentMSL, read)) {
+        note("declined: the topology or the fragment function's form is not handled");
+        return false;
+    }
+    if (read.components + read.own <= kReplayRasterComponents) return false;
+    ReplaySlotLayout layout;
+    if (!layoutReplaySlots(draw, layout)) {
+        note("declined: the replay's slot records do not describe the packed vertex");
+        return false;
+    }
+    const std::string params = fragmentMSL.substr(
+        read.entry.paramsBegin, read.entry.paramsEnd - read.entry.paramsBegin);
+    if (params.find("main0_in in [[stage_in]]") == std::string::npos) {
+        note("declined: the fragment function takes its inputs in another form");
+        return false;
+    }
+    // The primitive's index: the function's own, or one more parameter.
+    std::string primitive;
+    for (const std::string& parameter : splitReplayParameters(params)) {
+        if (parameter.find("[[primitive_id]]") != std::string::npos) {
+            primitive = replayParameterName(parameter);
+        }
+    }
+    // A fragment buffer index the function and the frame graph leave free.
+    std::vector<bool> used(31, false);
+    for (std::uint32_t reserved : kReplayReservedFragmentBuffers) used[reserved] = true;
+    for (std::size_t at = params.find("[[buffer("); at != std::string::npos;
+         at = params.find("[[buffer(", at + 9)) {
+        const unsigned long index = std::strtoul(params.c_str() + at + 9, nullptr, 10);
+        if (index < used.size()) used[index] = true;
+    }
+    std::uint32_t slot = 0;
+    while (slot < used.size() && used[slot]) ++slot;
+    if (slot >= used.size()) {
+        note("declined: no fragment buffer index is free");
+        return false;
+    }
+
+    // The inputs that can be read from the packed vertex: those of a slot of
+    // their own name, type and width; on lines and triangles the flat ones,
+    // which take the value of their primitive's provoking vertex; on points
+    // every one, which takes the value of the point's one vertex.
+    std::vector<int> slotOf(read.inputs.size(), -1);
+    for (std::size_t f = 0; f < read.inputs.size(); ++f) {
+        const ReplayFragmentInput& in = read.inputs[f];
+        const std::string declaration = fragmentMSL.substr(
+            in.lineBegin, in.lineEnd - in.lineBegin);
+        const int baseType = replayMslBaseType(in.type);
+        const bool flat = baseType != 0 || declaration.find(", flat]]") != std::string::npos;
+        if (verticesPerPrimitive != 1 && !flat) continue;
+        for (std::size_t s = 0; s < layout.userNames.size(); ++s) {
+            if (layout.userNames[s] != in.user) continue;
+            if (layout.widths[s] == in.width && layout.scalarBytes[s] == 4 &&
+                baseType >= 0 && layout.baseTypes[s] == static_cast<std::uint8_t>(baseType)) {
+                slotOf[f] = static_cast<int>(s);
+            }
+            break;
+        }
+    }
+    // A slot moves from the last input on. The primitive's index takes no
+    // component of the budget.
+    std::uint32_t kept = read.components;
+    std::vector<bool> moved(read.inputs.size(), false);
+    for (std::size_t f = read.inputs.size(); f-- > 0;) {
+        if (kept + read.own + kReplayRasterMargin <= kReplayRasterComponents) break;
+        if (slotOf[f] < 0) continue;
+        moved[f] = true;
+        kept -= read.inputs[f].width;
+    }
+    if (kept + read.own + kReplayRasterMargin > kReplayRasterComponents) {
+        note("declined: " + std::to_string(kept + read.own) +
+             " components stay on the raster interface");
+        return false;
+    }
+    if (primitive.empty()) primitive = kReplayPrimitiveName;
+
+    // The text: the stage-in structure `main0_in` holds the inputs that stay,
+    // so that what later rewrites of the structure do
+    // reaches the raster interface; the structure of every input takes
+    // another name and the body's own `in`, rebuilt at the top of the body
+    // from the stage-in and the packed vertex, the function's two new
+    // parameters. The structure's name may appear only where it is defined
+    // and where the stage-in parameter takes it.
+    const std::size_t structPos = fragmentMSL.find("struct main0_in");
+    const std::size_t structOpen = fragmentMSL.find('{', structPos);
+    const std::size_t structClose = fragmentMSL.find("};", structOpen);
+    if (structPos == std::string::npos || structOpen == std::string::npos ||
+        structClose == std::string::npos || structClose > read.entry.paramsBegin ||
+        replayCountWhole(fragmentMSL, "main0_in", 0) != 2) {
+        note("declined: the stage-in structure is not in the form the translator writes");
+        return false;
+    }
+    const std::string first = verticesPerPrimitive == 1
+        ? "uint(" + primitive + ")"
+        : "uint(" + primitive + ") * " + std::to_string(verticesPerPrimitive) + "u";
+    auto packedValue = [&](const ReplayFragmentInput& in, std::size_t s, const std::string& vertexIndex) {
+        std::string value = in.type + "(";
+        for (std::uint32_t c = 0; c < in.width; ++c) {
+            std::string word = std::string(kReplayPackedName) + "[1u + (" + vertexIndex + ") * " +
+                               std::to_string(layout.strideFloats) + "u + " +
+                               std::to_string(layout.floatOffsets[s] + c) + "u]";
+            if (layout.baseTypes[s] == 1) word = "as_type<int>(" + word + ")";
+            if (layout.baseTypes[s] == 2) word = "as_type<uint>(" + word + ")";
+            value += (c ? ", " : "") + word;
+        }
+        return value + ")";
+    };
+    std::string rasterStruct = "struct main0_in\n{\n";
+    std::string rebuild = std::string("\n    ") + kReplayInputsName + " in = {};\n" +
+                          "    const uint _appgl_replay_first = " + first + ";";
+    std::size_t keptMembers = 0;
+    std::size_t cursor = structOpen + 1;
+    while (cursor < structClose) {
+        const std::size_t semi = fragmentMSL.find(';', cursor);
+        if (semi == std::string::npos || semi > structClose) break;
+        std::size_t lineBegin = fragmentMSL.rfind('\n', semi);
+        lineBegin = (lineBegin == std::string::npos || lineBegin < cursor) ? cursor : lineBegin + 1;
+        cursor = semi + 1;
+        int input = -1;
+        for (std::size_t f = 0; f < read.inputs.size(); ++f) {
+            if (read.inputs[f].lineBegin == lineBegin) input = static_cast<int>(f);
+        }
+        if (input >= 0 && moved[static_cast<std::size_t>(input)]) {
+            const std::size_t f = static_cast<std::size_t>(input);
+            const ReplayFragmentInput& in = read.inputs[f];
+            const std::size_t s = static_cast<std::size_t>(slotOf[f]);
+            // The provoking vertex of the primitive: vertex k of its
+            // vertices, k the packed buffer's first word.
+            const std::string provoking = verticesPerPrimitive == 1
+                ? std::string("_appgl_replay_first")
+                : std::string("_appgl_replay_first + as_type<uint>(") + kReplayPackedName + "[0])";
+            rebuild += "\n    in." + in.name + " = " + packedValue(in, s, provoking) + ";";
+            continue;
+        }
+        const std::string declaration = fragmentMSL.substr(lineBegin, semi + 1 - lineBegin);
+        rasterStruct += declaration + "\n";
+        ++keptMembers;
+        const std::string member = replayParameterName(
+            declaration.substr(0, declaration.size() - 1));
+        rebuild += "\n    in." + member + " = " + kReplayRasterInName + "." + member + ";";
+    }
+    rasterStruct += "};\n\n";
+
+    std::string fs = fragmentMSL;
+    fs.insert(read.entry.bodyOpen + 1, rebuild);
+    std::string newParams = params;
+    const std::string stageIn = "main0_in in [[stage_in]]";
+    const std::size_t stageInAt = newParams.find(stageIn);
+    if (keptMembers > 0) {
+        newParams.replace(stageInAt, stageIn.size(),
+                          std::string("main0_in ") + kReplayRasterInName + " [[stage_in]]");
+    } else {
+        std::size_t eraseEnd = stageInAt + stageIn.size();
+        const std::size_t comma = newParams.find(',', eraseEnd);
+        if (comma != std::string::npos &&
+            newParams.find_first_not_of(" \t\n\r", eraseEnd) == comma) {
+            eraseEnd = comma + 1;
+        }
+        newParams.erase(stageInAt, eraseEnd - stageInAt);
+    }
+    const bool emptyAfter = newParams.find_first_not_of(" \t\n\r") == std::string::npos;
+    newParams += std::string(emptyAfter ? "" : ", ") + "const device float* " +
+                 kReplayPackedName + " [[buffer(" + std::to_string(slot) + ")]]";
+    if (primitive == kReplayPrimitiveName) {
+        newParams += std::string(", uint ") + kReplayPrimitiveName + " [[primitive_id]]";
+    }
+    fs.replace(read.entry.paramsBegin, read.entry.paramsEnd - read.entry.paramsBegin, newParams);
+    fs.replace(structPos, std::strlen("struct main0_in"), std::string("struct ") + kReplayInputsName);
+    if (keptMembers > 0) fs.insert(structPos, rasterStruct);
+
+    std::size_t movedCount = 0;
+    std::uint32_t movedComponents = 0;
+    for (std::size_t f = 0; f < moved.size(); ++f) {
+        if (!moved[f]) continue;
+        ++movedCount;
+        movedComponents += read.inputs[f].width;
+    }
+    note(std::to_string(movedCount) + " inputs (" + std::to_string(movedComponents) +
+         " components) read from the packed vertex at fragment buffer " + std::to_string(slot) +
+         "; " + std::to_string(kept) + " input components and " + std::to_string(read.own) +
+         " of the function's own on the raster interface");
+    *rewrittenVertex = vertexMSL;
+    *rewrittenFragment = std::move(fs);
+    *packedBufferSlot = slot;
+    return true;
+}
+
+bool replayPackedFragmentBufferSlot(const std::string& fragmentMSL, std::uint32_t* slot) {
+    const std::string needle = std::string("const device float* ") + kReplayPackedName + " [[buffer(";
+    const std::size_t at = fragmentMSL.find(needle);
+    if (at == std::string::npos) return false;
+    *slot = static_cast<std::uint32_t>(
+        std::strtoul(fragmentMSL.c_str() + at + needle.size(), nullptr, 10));
+    return true;
+}
+
+void replayPackedFragmentBuffer(const EmulatedDraw& draw, GLenum provokingVertexMode,
+                                std::vector<std::uint8_t>& out) {
+    // GL 4.6 core section 13.6: the provoking vertex of a line or a
+    // triangle is its last vertex under LAST_VERTEX_CONVENTION and its
+    // first under FIRST_VERTEX_CONVENTION.
+    const std::uint32_t n = replayVerticesPerPrimitive(draw.topology);
+    const std::uint32_t provoking =
+        (n == 0 || provokingVertexMode == GL_FIRST_VERTEX_CONVENTION) ? 0u : n - 1u;
+    const std::size_t bytes = draw.expandedVertexData.size() * sizeof(float);
+    out.resize(sizeof(std::uint32_t) + bytes);
+    std::memcpy(out.data(), &provoking, sizeof(provoking));
+    if (bytes != 0) {
+        std::memcpy(out.data() + sizeof(provoking), draw.expandedVertexData.data(), bytes);
+    }
+}
+
 std::unordered_set<std::string> scanStageReferencedUniforms(
     const std::vector<std::uint32_t>& spirv)
 {
