@@ -1061,6 +1061,18 @@ public:
         std::string* log,
         int sourceVersion = 0,
         int fragmentSourceVersion = 0) const;
+    // The same pair link for a fragment stage split across several
+    // compilation units as well; each stage's main may sit in any of its
+    // units. `fragmentSourceVersion` is the smallest version the fragment
+    // units declared.
+    LinkedStagePairSpirv compileGLSLStagePair(
+        const std::vector<std::string>& producerSources,
+        GLenum producerStage,
+        const std::vector<std::string>& fragmentSources,
+        int version,
+        std::string* log,
+        int sourceVersion = 0,
+        int fragmentSourceVersion = 0) const;
     // Link a producer stage with its consumer through the front end for
     // the verdict only: no IO mapping, no SPIR-V. Returns true when both
     // stages parse and the pair links. On a link failure `log` carries

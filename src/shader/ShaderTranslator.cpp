@@ -13157,6 +13157,16 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         fragmentSourceVersion);
 }
 
+LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
+    const std::vector<std::string>& producerSources, GLenum producerStage,
+    std::string_view fragmentSource, int version, std::string* log,
+    int sourceVersion, int fragmentSourceVersion) const {
+    return compileGLSLStagePair(
+        producerSources, producerStage,
+        std::vector<std::string>{std::string(fragmentSource)}, version, log,
+        sourceVersion, fragmentSourceVersion);
+}
+
 namespace {
 
 // GLSL 4.60 sections 4.4.1 and 4.4.2: the linker assigns a location to each
@@ -13616,12 +13626,18 @@ std::unordered_set<std::string> namesPlacedByBothStages(
 
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     const std::vector<std::string>& producerSources, GLenum producerStage,
-    std::string_view fragmentSource, int version, std::string* log,
-    int sourceVersion, int fragmentSourceVersion) const {
+    const std::vector<std::string>& fragmentSources, int version,
+    std::string* log, int sourceVersion, int fragmentSourceVersion) const {
     LinkedStagePairSpirv result;
     if (producerSources.empty()) {
         if (log != nullptr) {
             *log = "no producer sources supplied";
+        }
+        return result;
+    }
+    if (fragmentSources.empty()) {
+        if (log != nullptr) {
+            *log = "no fragment sources supplied";
         }
         return result;
     }
@@ -13641,7 +13657,8 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     }
     std::vector<std::unique_ptr<glslang::TShader>> producerShaders;
     producerShaders.reserve(producerSources.size());
-    glslang::TShader fsShader(EShLangFragment);
+    std::vector<std::unique_ptr<glslang::TShader>> fragmentShaders;
+    fragmentShaders.reserve(fragmentSources.size());
 
     // Configure both shaders identically to the per-stage `compileGLSL`
     // path so glslang sees the same dialect / target / global-uniform
@@ -13665,10 +13682,15 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     // or a source that parsed there fails here. The preamble strings are
     // dereferenced at parse() time and live in this frame.
     std::vector<std::string> producerPreambles(producerSources.size());
-    const char* fsSourcePtr = fragmentSource.data();
-    const int fsSourceLen = static_cast<int>(fragmentSource.size());
-    const std::string fsPreamble =
-        appglGlslangPreamble(fragmentSource, EShLangFragment);
+    std::vector<const char*> fsSourcePtrs(fragmentSources.size());
+    std::vector<int> fsSourceLens(fragmentSources.size());
+    std::vector<std::string> fsPreambles(fragmentSources.size());
+    for (std::size_t unit = 0; unit < fragmentSources.size(); ++unit) {
+        fsSourcePtrs[unit] = fragmentSources[unit].data();
+        fsSourceLens[unit] = static_cast<int>(fragmentSources[unit].size());
+        fsPreambles[unit] =
+            appglGlslangPreamble(fragmentSources[unit], EShLangFragment);
+    }
 
     for (std::size_t unit = 0; unit < producerSources.size(); ++unit) {
         producerSourcePtrs[unit] = producerSources[unit].data();
@@ -13704,24 +13726,29 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         producerShader->setGlobalUniformBinding(0);
         producerShaders.push_back(std::move(producerShader));
     }
-    fsShader.setStringsWithLengths(&fsSourcePtr, &fsSourceLen, 1);
-    if (!fsPreamble.empty()) {
-        fsShader.setPreamble(fsPreamble.c_str());
+    for (std::size_t unit = 0; unit < fragmentSources.size(); ++unit) {
+        auto fsShader = std::make_unique<glslang::TShader>(EShLangFragment);
+        fsShader->setStringsWithLengths(
+            &fsSourcePtrs[unit], &fsSourceLens[unit], 1);
+        if (!fsPreambles[unit].empty()) {
+            fsShader->setPreamble(fsPreambles[unit].c_str());
+        }
+        appglApplyExtensionSets(*fsShader, fragmentSources[unit]);
+        fsShader->setEnvInput(glslang::EShSourceGlsl, EShLangFragment,
+                              glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+        fsShader->setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+        fsShader->setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
+        fsShader->setEnvInputVulkanRulesRelaxed();
+        if (fragmentSourceVersion != 0) {
+            fsShader->setSourceVersion(fragmentSourceVersion);
+        }
+        fsShader->setAutoMapLocations(true);
+        fsShader->setAutoMapBindings(true);
+        fsShader->setGlobalUniformBlockName("_DefaultUniforms");
+        fsShader->setGlobalUniformSet(0);
+        fsShader->setGlobalUniformBinding(0);
+        fragmentShaders.push_back(std::move(fsShader));
     }
-    appglApplyExtensionSets(fsShader, fragmentSource);
-    fsShader.setEnvInput(glslang::EShSourceGlsl, EShLangFragment,
-                         glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
-    fsShader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
-    fsShader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
-    fsShader.setEnvInputVulkanRulesRelaxed();
-    if (fragmentSourceVersion != 0) {
-        fsShader.setSourceVersion(fragmentSourceVersion);
-    }
-    fsShader.setAutoMapLocations(true);
-    fsShader.setAutoMapBindings(true);
-    fsShader.setGlobalUniformBlockName("_DefaultUniforms");
-    fsShader.setGlobalUniformSet(0);
-    fsShader.setGlobalUniformBinding(0);
     // AppGL built-in-resource overrides: match the CPU-side caps
     // reported by GLCapabilities.mm so CTS limits tests (which
     // compare GLSL gl_Max* constants against glGetIntegerv) pass.
@@ -13741,18 +13768,27 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
             return result;
         }
     }
-    if (!fsShader.parse(resources, version, false, messages, includer)) {
-        if (log != nullptr) {
-            *log = std::string("fragment parse: ") + fsShader.getInfoLog();
+    for (std::size_t unit = 0; unit < fragmentShaders.size(); ++unit) {
+        if (!fragmentShaders[unit]->parse(resources, version, false, messages,
+                                          includer)) {
+            if (log != nullptr) {
+                *log = (fragmentShaders.size() == 1
+                            ? std::string("fragment parse: ")
+                            : std::string("fragment parse (unit ") +
+                                  std::to_string(unit) + "): ") +
+                       fragmentShaders[unit]->getInfoLog();
+            }
+            return result;
         }
-        return result;
     }
 
     glslang::TProgram program;
     for (auto& producerShader : producerShaders) {
         program.addShader(producerShader.get());
     }
-    program.addShader(&fsShader);
+    for (auto& fragmentShader : fragmentShaders) {
+        program.addShader(fragmentShader.get());
+    }
 
     if (!program.link(messages)) {
         const std::string linkLog = std::string("link: ") + program.getInfoLog();

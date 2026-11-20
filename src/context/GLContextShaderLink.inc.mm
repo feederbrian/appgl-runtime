@@ -12348,11 +12348,53 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         }
         case ProgramKind::FragmentOnly: {
             bool synthesizedCompatPipeline = false;
+            // The fragment shader objects of the program are linked together
+            // as its one fragment stage, and main may sit in any of them
+            // (GL 4.6 section 7.3; GLSL 1.10 section 6.1): the stage below is
+            // linked with every one, and reads what any of them reads. A
+            // program with a SPIR-V binary among them keeps the selected one.
+            std::vector<const GLShaderObject*> fragmentUnits;
+            for (const GLShaderObject* unit : fragmentShaderObjects) {
+                if (unit == nullptr || unit->isSpirvBinary) {
+                    fragmentUnits.clear();
+                    break;
+                }
+                fragmentUnits.push_back(unit);
+            }
+            if (fragmentUnits.empty()) {
+                fragmentUnits.push_back(fragmentShader);
+            }
             if (appglCompatProfileEnabled() &&
                 fragmentShader != nullptr &&
                 !fragmentShader->isSpirvBinary) {
-                CompatShaderRewriteResult fsRewrite =
-                    rewriteCompatShader(fragmentShader->source, GL_FRAGMENT_SHADER);
+                // Each unit is rewritten as the same-stage link rewrote it.
+                // The stage reads a built-in colour when any unit does, with
+                // the qualifier a unit redeclared it with (units that disagree
+                // there have failed the same-stage link already).
+                std::vector<CompatShaderRewriteResult> fsRewrites;
+                fsRewrites.reserve(fragmentUnits.size());
+                bool fragmentUsesColor = false;
+                bool fragmentUsesSecondaryColor = false;
+                std::string fragmentColorQualifier;
+                std::string fragmentSecondaryColorQualifier;
+                for (const GLShaderObject* unit : fragmentUnits) {
+                    fsRewrites.push_back(
+                        rewriteCompatShader(unit->source, GL_FRAGMENT_SHADER));
+                    const LegacyCompatUsage& legacy = fsRewrites.back().legacy;
+                    fragmentUsesColor =
+                        fragmentUsesColor || legacy.usesFragmentColor;
+                    fragmentUsesSecondaryColor =
+                        fragmentUsesSecondaryColor ||
+                        legacy.usesFragmentSecondaryColor;
+                    if (fragmentColorQualifier.empty()) {
+                        fragmentColorQualifier =
+                            legacy.fragmentColorInterpolationQualifier;
+                    }
+                    if (fragmentSecondaryColorQualifier.empty()) {
+                        fragmentSecondaryColorQualifier =
+                            legacy.fragmentSecondaryColorInterpolationQualifier;
+                    }
+                }
                 // Fragment-only compatibility programs are valid GL: fixed-function
                 // vertex processing feeds a user fragment shader. Synthesize the
                 // legacy immediate-mode vertex stage even when the fragment shader
@@ -12538,8 +12580,14 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 bool hasOneDArrayShadowSampler = false;
                 bool hasRectShadowSampler = false;
                 bool shadowLookupReadsRQ = false;
-                for (const auto& uniform : fragmentShader->declaredUniforms) {
-                    switch (uniform.type) {
+                std::vector<GLenum> fragmentUniformTypes;
+                for (const GLShaderObject* unit : fragmentUnits) {
+                    for (const auto& uniform : unit->declaredUniforms) {
+                        fragmentUniformTypes.push_back(uniform.type);
+                    }
+                }
+                for (const GLenum uniformType : fragmentUniformTypes) {
+                    switch (uniformType) {
                         case GL_SAMPLER_CUBE_MAP_ARRAY:
                         case GL_INT_SAMPLER_CUBE_MAP_ARRAY:
                         case GL_UNSIGNED_INT_SAMPLER_CUBE_MAP_ARRAY:
@@ -12547,7 +12595,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                             needsCubeArrayTexcoord = true;
                             hasShadowSampler =
                                 hasShadowSampler ||
-                                uniform.type ==
+                                uniformType ==
                                     GL_SAMPLER_CUBE_MAP_ARRAY_SHADOW;
                             break;
                         case GL_SAMPLER_1D_SHADOW:
@@ -12591,9 +12639,16 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 // level and gradients) and in the texel-offset forms. Such a
                 // program's stage therefore passes three components, and all
                 // four when its source names a projective lookup.
-                const bool namesProjectiveLookup =
-                    fragmentShader->source.find("Proj") !=
-                    std::string::npos;
+                bool namesProjectiveLookup = false;
+                std::uint32_t inferredTexcoordWidth = 2u;
+                for (const GLShaderObject* unit : fragmentUnits) {
+                    namesProjectiveLookup =
+                        namesProjectiveLookup ||
+                        unit->source.find("Proj") != std::string::npos;
+                    inferredTexcoordWidth =
+                        std::max(inferredTexcoordWidth,
+                                 inferredCompatTexcoordWidth(unit->source));
+                }
                 const std::uint32_t shadowReferenceWidth =
                     namesProjectiveLookup ? 4u : 3u;
                 std::uint32_t shadowCoordinateWidth = 0u;
@@ -12612,10 +12667,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                     ? 4u
                     : (shadowCoordinateWidth != 0u
                        ? shadowCoordinateWidth
-                       : (hasShadowSampler
-                          ? 2u
-                          : inferredCompatTexcoordWidth(
-                                fragmentShader->source)));
+                       : (hasShadowSampler ? 2u : inferredTexcoordWidth));
                 // The fixed-function vertex stage associates all four
                 // texture coordinates, s, t, r and q, with a vertex (GL 4.6
                 // compatibility section 12.1.1) and a fragment shader's
@@ -12670,8 +12722,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 // arrays with the current colour. The clamp follows the
                 // uniform that names the stage whose colour outputs clamp
                 // (1, the vertex stage, the only one here).
-                const bool fixedFunctionColorToFragment =
-                    fsRewrite.legacy.usesFragmentColor;
+                const bool fixedFunctionColorToFragment = fragmentUsesColor;
                 if (fixedFunctionColorToFragment) {
                     compatFragmentOnlyVertexSource +=
                         std::string(
@@ -12722,41 +12773,53 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 }
                 ensureCompatColorProducerOutputs(
                     compatFragmentOnlyVertexSource,
-                    fsRewrite.legacy.usesFragmentColor,
-                    fsRewrite.legacy.usesFragmentSecondaryColor,
-                    fsRewrite.legacy.fragmentColorInterpolationQualifier,
-                    fsRewrite.legacy.fragmentSecondaryColorInterpolationQualifier);
+                    fragmentUsesColor,
+                    fragmentUsesSecondaryColor,
+                    fragmentColorQualifier,
+                    fragmentSecondaryColorQualifier);
                 std::string vsLinkSource =
                     rewriteShaderDrawParametersForSpirv(
                         compatFragmentOnlyVertexSource, GL_VERTEX_SHADER);
-                std::string fsLinkSource =
-                    fsRewrite.didRewrite ? fsRewrite.source : fragmentShader->source;
-                fsLinkSource =
-                    rewriteShaderDrawParametersForSpirv(
-                        fsLinkSource, GL_FRAGMENT_SHADER);
                 vsLinkSource =
                     rewriteUnsizedUniformArrayInitializersForSpirv(vsLinkSource);
-                fsLinkSource =
-                    rewriteUnsizedUniformArrayInitializersForSpirv(fsLinkSource);
+                std::vector<std::string> fsLinkSources;
+                fsLinkSources.reserve(fragmentUnits.size());
+                int fragmentDeclaredVersion = 0;
+                for (std::size_t unit = 0; unit < fragmentUnits.size(); ++unit) {
+                    const int declared =
+                        glslDeclaredSourceVersion(fragmentUnits[unit]->source);
+                    fragmentDeclaredVersion = fragmentDeclaredVersion == 0
+                        ? declared : std::min(fragmentDeclaredVersion, declared);
+                    std::string fsLinkSource = fsRewrites[unit].didRewrite
+                        ? fsRewrites[unit].source
+                        : fragmentUnits[unit]->source;
+                    fsLinkSource =
+                        rewriteShaderDrawParametersForSpirv(
+                            fsLinkSource, GL_FRAGMENT_SHADER);
+                    fsLinkSources.push_back(
+                        rewriteUnsizedUniformArrayInitializersForSpirv(
+                            fsLinkSource));
+                }
 
                 std::string linkErrorLog;
                 // The synthesized vertex stage keeps no declared version.
-                LinkedProgramSpirv linked = translator.compileGLSLProgram(
-                    vsLinkSource, fsLinkSource, 330, &linkErrorLog, 0,
-                    glslDeclaredSourceVersion(fragmentShader->source));
+                LinkedStagePairSpirv linked = translator.compileGLSLStagePair(
+                    std::vector<std::string>{vsLinkSource}, GL_VERTEX_SHADER,
+                    fsLinkSources, 330, &linkErrorLog, 0,
+                    fragmentDeclaredVersion);
                 if (!linked.linkSucceeded) {
                     Runtime::shared().recordShaderTranslation({
                         programTag + "-fragmentonly-compat-link-spirv",
                         "link", "", "", linkFragmentHash,
                         linkErrorLog.empty()
-                            ? "compileGLSLProgram failed (no log)"
+                            ? "compileGLSLStagePair failed (no log)"
                             : linkErrorLog,
                         "", false
                     });
                 } else {
                     const bool forceRasterArgBuf =
-                        spirvNeedsArgumentBuffers(linked.vertexSpirv.data(),
-                                                linked.vertexSpirv.size()) ||
+                        spirvNeedsArgumentBuffers(linked.producerSpirv.data(),
+                                                linked.producerSpirv.size()) ||
                         spirvNeedsArgumentBuffers(linked.fragmentSpirv.data(),
                                                 linked.fragmentSpirv.size());
                     appgl::TranslatorOptions vsOptions;
@@ -12770,8 +12833,8 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                     fsOptions.forceArgumentBuffers = forceRasterArgBuf;
                     ShaderReflection vsRefl, fsRefl;
                     const bool vsOk = translateStage(
-                        "vertex", linked.vertexSpirv.data(),
-                        linked.vertexSpirv.size(), vsLinkSource,
+                        "vertex", linked.producerSpirv.data(),
+                        linked.producerSpirv.size(), vsLinkSource,
                         programObject->vertexMSL, vsRefl, vsOptions);
                     const bool fsOk = translateStage(
                         "fragment", linked.fragmentSpirv.data(),
@@ -12784,7 +12847,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                         }
                         programObject->vertexReflection = std::move(vsRefl);
                         programObject->fragmentReflection = std::move(fsRefl);
-                        programObject->vertexSpirv = std::move(linked.vertexSpirv);
+                        programObject->vertexSpirv = std::move(linked.producerSpirv);
                         programObject->vertexSpirvEntryPoint.clear();
                         programObject->vertexSpirvSpecializationConstants.clear();
                         fragmentOnlySyntheticVertexSourceForReflection =
