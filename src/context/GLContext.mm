@@ -5256,6 +5256,7 @@ struct Phase2PlanKeyMemoSignature {
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
     bool depthClampEnabled = false;
+    bool polygonModePoints = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     bool multisampleRasterizationEnabled = true;
     bool stencilTestEnabled = false;
@@ -5277,6 +5278,8 @@ struct Phase2PlanKeyMemoSignature {
     std::uint32_t polygonOffsetFactorBits = 0;
     std::uint32_t polygonOffsetUnitsBits = 0;
     std::uint32_t polygonOffsetClampBits = 0;
+    std::uint32_t fixedPointSizeBits = 0;
+    GLenum pointSpriteCoordOrigin = GL_UPPER_LEFT;
     bool rasterizerDiscard = false;
     bool sampleShadingEnabled = false;
     std::uint32_t minSampleShadingBits = 0;
@@ -5396,6 +5399,7 @@ struct Phase2PlanKeyMemoSignature {
                frontFace == other.frontFace &&
                wireframe == other.wireframe &&
                depthClampEnabled == other.depthClampEnabled &&
+               polygonModePoints == other.polygonModePoints &&
                sampleMask == other.sampleMask &&
                multisampleRasterizationEnabled ==
                    other.multisampleRasterizationEnabled &&
@@ -5418,6 +5422,8 @@ struct Phase2PlanKeyMemoSignature {
                polygonOffsetFactorBits == other.polygonOffsetFactorBits &&
                polygonOffsetUnitsBits == other.polygonOffsetUnitsBits &&
                polygonOffsetClampBits == other.polygonOffsetClampBits &&
+               fixedPointSizeBits == other.fixedPointSizeBits &&
+               pointSpriteCoordOrigin == other.pointSpriteCoordOrigin &&
                rasterizerDiscard == other.rasterizerDiscard &&
                sampleShadingEnabled == other.sampleShadingEnabled &&
                minSampleShadingBits == other.minSampleShadingBits &&
@@ -5709,6 +5715,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.frontFace = tdi.frontFace;
     out.wireframe = tdi.wireframe;
     out.depthClampEnabled = tdi.depthClampEnabled;
+    out.polygonModePoints = tdi.polygonModePoints;
     out.sampleMask = tdi.sampleMask;
     out.multisampleRasterizationEnabled = tdi.multisampleRasterizationEnabled;
     out.stencilTestEnabled = tdi.stencilTestEnabled;
@@ -5730,6 +5737,13 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.polygonOffsetFactorBits = phase2PlanFloatBits(tdi.polygonOffsetFactor);
     out.polygonOffsetUnitsBits = phase2PlanFloatBits(tdi.polygonOffsetUnits);
     out.polygonOffsetClampBits = phase2PlanFloatBits(tdi.polygonOffsetClamp);
+    // As the fixed-state segment of the key holds them: a GL_POINTS draw
+    // takes the fixed size into its vertex function and the point sprite
+    // coordinate origin into its fragment function.
+    out.fixedPointSizeBits = phase2PlanFloatBits(
+        tdi.mode == GL_POINTS ? tdi.fixedPointSize : 1.0f);
+    out.pointSpriteCoordOrigin =
+        tdi.mode == GL_POINTS ? tdi.pointSpriteCoordOrigin : GL_UPPER_LEFT;
     out.rasterizerDiscard = tdi.rasterizerDiscard;
     out.sampleShadingEnabled = tdi.sampleShadingEnabled;
     out.minSampleShadingBits = phase2PlanFloatBits(tdi.minSampleShading);

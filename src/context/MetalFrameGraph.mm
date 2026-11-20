@@ -13682,10 +13682,20 @@ struct MetalFrameGraph::Impl {
         }
         fragmentDepthCompare1DMipTextureSlot =
             depthCompare1DMipTextureSlot(info.fragmentMSL);
+        // A fragment variant taken for state that the plan key does not hold
+        // keeps no plan, as the depth clamp and two-sample border variants
+        // do: a later draw of the same key without that state would take the
+        // variant's pipeline from it.
+        const char* const unkeyedFragmentVariant =
+            alphaTestFragmentRewritten ? "alpha_test"
+            : coordReplaceFragmentRewritten ? "coord_replace"
+            : polygonStippleFragmentRewritten ? "polygon_stipple"
+            : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
             if (!useArgBuf && !forceArgBufEnv && !oncePerFragmentFS &&
-                !depthClampFragmentRewritten && !twoSampleBorderRewritten) {
+                !depthClampFragmentRewritten && !twoSampleBorderRewritten &&
+                unkeyedFragmentVariant == nullptr) {
                 info.translatedPlanOut->valid = true;
                 info.translatedPlanOut->pipelineCacheKey = pipelineCacheKey;
                 info.translatedPlanOut->colorFormat =
@@ -13723,8 +13733,9 @@ struct MetalFrameGraph::Impl {
                        info.translatedPlanRejectReasonOut->empty()) {
                 info.translatedPlanRejectReasonOut->assign(
                     forceArgBufEnv ? "argbuf_env"
-                                   : (useArgBuf ? "argbuf_plan"
-                                                : "once_per_fragment"));
+                    : useArgBuf ? "argbuf_plan"
+                    : unkeyedFragmentVariant != nullptr ? unkeyedFragmentVariant
+                    : "once_per_fragment");
             }
         }
         if (!info.submissionGroup.declared) {
