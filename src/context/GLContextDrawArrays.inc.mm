@@ -4289,9 +4289,14 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         !program->tessellationEmulated &&
         !program->tessellationInterpreted &&
         count > 0 && instancecount > 0) {
+        // A compatibility context captures from the default vertex array
+        // when none is bound, as drawArrays does.
         const GLuint vaoName = impl_->state->boundVertexArray();
         GLVertexArrayObject* vao = (vaoName != 0)
-            ? impl_->objects->vertexArrays().get(vaoName) : nullptr;
+            ? impl_->objects->vertexArrays().get(vaoName)
+            : (appglCompatProfileEnabled()
+                   ? impl_->currentVertexArrayOrDefault()
+                   : nullptr);
         if (vao != nullptr && !program->vertexSpirv.empty()) {
             std::vector<std::uint32_t> tfCaptureIndices;
             GLenum tfCaptureTopology = mode;
@@ -4361,9 +4366,16 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 &impl_->coldPathProfile,
                 ColdPathDiagnosticBucket::ProgramVaoFboFrontendVaoSource);
             vaoName = impl_->state->boundVertexArray();
+            // GL 4.6 compatibility section 10.3.1: with zero bound, the
+            // default vertex array object holds the arrays, and an
+            // instanced draw reads them as drawArrays and the instanced
+            // indexed draws do. Without it, arrays in buffer objects found
+            // no vertex array below, and the draw was dropped unreported.
             vao = (vaoName != 0)
                 ? impl_->objects->vertexArrays().get(vaoName)
-                : nullptr;
+                : (appglCompatProfileEnabled()
+                       ? impl_->currentVertexArrayOrDefault()
+                       : nullptr);
         }
         // Float client streams use the same translated instanced draw below.
         // Preserve logical vertex slots rather than rebasing packed data: first,
