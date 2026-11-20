@@ -3,8 +3,8 @@
 Regenerated from the vendored fork branches. These files are a publication and
 provenance artifact, not the source of truth and not a place to author changes.
 
-    glslang-####-<topic>.patch          git format-patch 5d525ee..appgl-reconcile-replay
-    glslang-ALL-vs-pinned.diff          git diff 5d525ee..appgl-reconcile-replay
+    glslang-####-<topic>.patch          git format-patch 5d525ee..appgl-main
+    glslang-ALL-vs-pinned.diff          git diff 5d525ee..appgl-main
     spirv-cross-####-<topic>.patch      git format-patch upstream/main..HEAD
     spirv-cross-ALL-vs-upstream.diff    git diff 57e4efcc8411..HEAD   (the fork's merge-base with upstream; see below)
 

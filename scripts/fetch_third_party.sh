@@ -72,14 +72,14 @@ GLSLANG_FORK_PIN="b40ab6a2c7ad3de8814c02cf599bb292c531fd3f"
 # files entirely, so a clean fetch produced a DIFFERENT tree from the one every
 # conformance number in this campaign was measured against.
 #
-#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-reconcile-linear
+#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-main
 #                at SPIRV_CROSS_PIN. History is
 #                linear on the fork's merge-base with upstream: one numbered
 #                patch per fork commit. The numbered patches replay in order onto
 #                that base and reproduce the tree, as spirv-cross-ALL-vs-upstream.diff
 #                does in one step.
 #
-#   glslang      fork branch appgl-reconcile-replay at GLSLANG_FORK_PIN, a linear series on
+#   glslang      fork branch appgl-main at GLSLANG_FORK_PIN, a linear series on
 #                base GLSLANG_PIN, one numbered patch per fork commit. The
 #                patches replay onto the base and reproduce the fork tip byte for
 #                byte; GLSLANG_EXPECT holds that tip's digests.
