@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 19 Nov 2026 22:39:24 -0800
+Subject: [PATCH 92/92] MSL: read an atomically updated word through a volatile
+ pointer
+
+A 32-bit scalar of a storage buffer that the shader also updates
+atomically is read as an atomic add of zero, so that the read takes
+part in the ordering of the atomics around it; a compare-exchange
+retry loop depends on it. From MSL 4.1 on the standard header declares
+non-volatile overloads of the atomic functions beside the volatile
+ones. A call through a non-volatile pointer selects those, and the
+compiler then reduces an add of zero to a plain load.
+
+Cast the word to a volatile atomic pointer at both places the read is
+written (the integer word and the float word read through its bits).
+Before 4.1 the header has volatile overloads only, so the generated
+code is the same there. A block that is volatile already has the
+qualifier in its address space and does not get it twice.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 9e1cdeaa..14a03345 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -14797,9 +14797,16 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 				    appgl_load_type.basetype == SPIRType::Float &&
+ 				    appgl_load_type.width == 32 && appgl_load_type.vecsize == 1 && appgl_load_type.columns == 1 &&
+ 				    appgl_load_type.array.empty() && !appgl_load_type.pointer;
++				// The pointer of the read is volatile. From MSL 4.1 on the header also declares non-volatile
++				// atomic overloads, and through those the compiler reduces an add of zero to a plain load,
++				// which is the read this rule exists to avoid. Before 4.1 every atomic overload is volatile and
++				// the qualifier changes nothing. A block that is volatile already carries it in its address space.
++				const std::string appgl_rmw_space =
++				    (appgl_rmw_load || appgl_rmw_float_load) ? get_variable_address_space(*ptr_var) : std::string();
++				const char *appgl_rmw_volatile = appgl_rmw_space.compare(0, 9, "volatile ") == 0 ? "" : "volatile ";
+ 				if (appgl_rmw_load)
+ 				{
+-					std::string exp = join("atomic_fetch_add_explicit((", get_variable_address_space(*ptr_var), " atomic_",
++					std::string exp = join("atomic_fetch_add_explicit((", appgl_rmw_volatile, appgl_rmw_space, " atomic_",
+ 					                       type_to_glsl(appgl_load_type), "*)", to_enclosed_pointer_expression(ptr),
+ 					                       ", 0, memory_order_relaxed)");
+ 					emit_op(ops[0], id, exp, false);
+@@ -14807,7 +14814,7 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 				}
+ 				else if (appgl_rmw_float_load)
+ 				{
+-					std::string exp = join("as_type<float>(atomic_fetch_add_explicit((", get_variable_address_space(*ptr_var),
++					std::string exp = join("as_type<float>(atomic_fetch_add_explicit((", appgl_rmw_volatile, appgl_rmw_space,
+ 					                       " atomic_uint*)", to_enclosed_pointer_expression(ptr),
+ 					                       ", 0u, memory_order_relaxed))");
+ 					emit_op(ops[0], id, exp, false);
+-- 
+2.54.0 (Apple Git-157)
+
