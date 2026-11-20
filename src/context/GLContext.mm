@@ -56377,6 +56377,11 @@ static bool tessEvalOutputsDisagreeWithFragmentInputs(
 static bool tessControlRecordsDisagreeWithEvalInputs(
     const std::string& tessControlMSL,
     const std::string& tessEvalMSL);
+static void tessControlEvalRecordStridesDisagree(
+    const std::string& tessControlMSL,
+    const std::string& tessEvalMSL,
+    bool& vertexRecords,
+    bool& patchRecords);
 
 namespace {
 bool programHasSamplerTypeConflict(const GLProgramObject& program);
@@ -60477,6 +60482,17 @@ GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(
                                                  synth->tessEvalMSL) ||
         tessControlRecordsDisagreeWithEvalInputs(synth->tessControlMSL,
                                                  synth->tessEvalAsComputeMSL);
+    // And whether it reads them at another size.
+    synth->tessControlEvalVertexStridesDisagree = false;
+    synth->tessControlEvalPatchStridesDisagree = false;
+    tessControlEvalRecordStridesDisagree(
+        synth->tessControlMSL, synth->tessEvalMSL,
+        synth->tessControlEvalVertexStridesDisagree,
+        synth->tessControlEvalPatchStridesDisagree);
+    tessControlEvalRecordStridesDisagree(
+        synth->tessControlMSL, synth->tessEvalAsComputeMSL,
+        synth->tessControlEvalVertexStridesDisagree,
+        synth->tessControlEvalPatchStridesDisagree);
     // And whether the control kernel reads the vertex kernel's records in
     // another layout.
     {
@@ -61414,6 +61430,53 @@ static bool tessControlRecordsDisagreeWithEvalInputs(
     return false;
 }
 
+// The same two record pairs, by size. The control kernel writes each record
+// at its own structure's size (output vertex k of patch p at spvOut[p *
+// vertices + k], patch p at spvPatchOut[p]) and the evaluation stage reads
+// record i of either buffer at the size of its own structure; neither size
+// reaches the other kernel. When a pair's sizes differ, only the first
+// record of the buffer starts where the control kernel wrote it. Sets
+// vertexRecords for the per-vertex pair (main0_out, main0_in) and
+// patchRecords for the per-patch pair (main0_patchOut, main0_patchIn) when
+// both stages declare the pair and its sizes differ; it never clears them.
+// When a record holds a member this file does not lay out, two records that
+// list the same member types in order have one size and any other pair is
+// taken to differ.
+static void tessControlEvalRecordStridesDisagree(
+    const std::string& tessControlMSL,
+    const std::string& tessEvalMSL,
+    bool& vertexRecords,
+    bool& patchRecords) {
+    static const char* const kRecords[][2] = {
+        {"main0_out", "main0_in"},
+        {"main0_patchOut", "main0_patchIn"},
+    };
+    for (std::size_t kind = 0; kind < 2; ++kind) {
+        std::vector<MslRecordMember> written;
+        std::vector<MslRecordMember> read;
+        if (!collectMslRecordMembers(tessEvalMSL, kRecords[kind][1], read) ||
+            !collectMslRecordMembers(tessControlMSL, kRecords[kind][0], written)) {
+            continue;
+        }
+        std::size_t writtenSize = 0;
+        std::size_t readSize = 0;
+        std::size_t alignment = 0;
+        bool sizesDiffer = false;
+        if (layOutMslRecord(tessControlMSL, written, writtenSize, alignment, 0) &&
+            layOutMslRecord(tessEvalMSL, read, readSize, alignment, 0)) {
+            sizesDiffer = writtenSize != readSize;
+        } else {
+            sizesDiffer = written.size() != read.size();
+            for (std::size_t i = 0; !sizesDiffer && i < read.size(); ++i) {
+                sizesDiffer = read[i].type != written[i].type;
+            }
+        }
+        if (sizesDiffer) {
+            (kind == 0 ? vertexRecords : patchRecords) = true;
+        }
+    }
+}
+
 bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                                                 GLuint programName,
                                                 GLenum mode,
@@ -61641,6 +61704,37 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                 "do not match the control inputs past the first of %lld\n",
                 static_cast<unsigned>(programName),
                 static_cast<long long>(patchCount) * pv);
+        }
+        return false;
+    }
+    // The control kernel writes patchCount * output-vertices per-vertex
+    // records and patchCount per-patch records, and the evaluation stage
+    // reads those of patch p (gl_PrimitiveID): per-vertex records p *
+    // output-vertices + k and per-patch record p. When the two stages'
+    // records of a kind have different sizes
+    // (tessControlEvalVertexStridesDisagree,
+    // tessControlEvalPatchStridesDisagree), only the first record of that
+    // kind starts where it was written, so a draw that holds more than one
+    // is declined when the emulated route can run the program.
+    const long long controlVertexRecords =
+        static_cast<long long>(patchCount) *
+        std::max<GLint>(program.tessControlOutputVertices, 1);
+    const bool controlVertexRecordsMisread =
+        program.tessControlEvalVertexStridesDisagree && controlVertexRecords > 1;
+    const bool controlPatchRecordsMisread =
+        program.tessControlEvalPatchStridesDisagree && patchCount > 1;
+    if ((controlVertexRecordsMisread || controlPatchRecordsMisread) &&
+        (program.tessellationEmulated || program.tessellationInterpreted)) {
+        if (std::getenv("APPGL_TRACE_TESS")) {
+            std::fprintf(stderr,
+                "[APPGL] tess-draw declined program=%u: the evaluation stage "
+                "reads the control stage's %s records at another size past "
+                "the first of %lld\n",
+                static_cast<unsigned>(programName),
+                controlVertexRecordsMisread ? "per-vertex" : "per-patch",
+                controlVertexRecordsMisread
+                    ? controlVertexRecords
+                    : static_cast<long long>(patchCount));
         }
         return false;
     }

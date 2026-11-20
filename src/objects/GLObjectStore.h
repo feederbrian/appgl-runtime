@@ -2136,6 +2136,13 @@ struct GLProgramObject {
     // from the control kernel's buffers is laid out differently from the
     // record the control kernel writes there.
     bool tessControlEvalRecordsDisagree = false;
+    // Set with it: the evaluation stage's per-vertex record and the control
+    // kernel's have different sizes (tessControlEvalVertexStridesDisagree),
+    // or its per-patch records do (tessControlEvalPatchStridesDisagree). Each
+    // side addresses the buffer at its own record size, so a draw reads
+    // right only while it holds a single record of that kind.
+    bool tessControlEvalVertexStridesDisagree = false;
+    bool tessControlEvalPatchStridesDisagree = false;
     // Set where tessVertexAsComputeMSL and tessControlMSL are translated
     // together (at link, and when a program pipeline's tessellation program
     // is composed), from MetalFrameGraph::tessVertexRecordFit: the control

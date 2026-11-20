@@ -2852,6 +2852,8 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         programObject->metalTessVertexNeedsDescriptor = false;
         programObject->tessEvalFragmentNumbersDisagree = false;
         programObject->tessControlEvalRecordsDisagree = false;
+        programObject->tessControlEvalVertexStridesDisagree = false;
+        programObject->tessControlEvalPatchStridesDisagree = false;
         programObject->tessVertexControlRecordsDisagree = false;
         programObject->tessVertexControlStridesDisagree = false;
         // Phase 3B [metal-tess-TF] groundwork: release the retained TES-as-
@@ -14409,6 +14411,18 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 tessControlRecordsDisagreeWithEvalInputs(
                     programObject->tessControlMSL,
                     programObject->tessEvalAsComputeMSL);
+            // And whether it reads them at another size (a draw of more
+            // than one record of that kind is then declined).
+            programObject->tessControlEvalVertexStridesDisagree = false;
+            programObject->tessControlEvalPatchStridesDisagree = false;
+            tessControlEvalRecordStridesDisagree(
+                programObject->tessControlMSL, programObject->tessEvalMSL,
+                programObject->tessControlEvalVertexStridesDisagree,
+                programObject->tessControlEvalPatchStridesDisagree);
+            tessControlEvalRecordStridesDisagree(
+                programObject->tessControlMSL, programObject->tessEvalAsComputeMSL,
+                programObject->tessControlEvalVertexStridesDisagree,
+                programObject->tessControlEvalPatchStridesDisagree);
             // And whether the control kernel reads the vertex kernel's
             // records in another layout (the vertex-for-tessellation text is
             // final since the rewrites above).
