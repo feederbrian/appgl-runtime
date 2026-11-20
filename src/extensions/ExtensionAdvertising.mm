@@ -882,7 +882,7 @@ bool extShaderFramebufferFetchNonCoherentRequested() {
 bool arbSampleLocationsRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-sample-locations", {},
-        {"APPGL_ADVERTISE_ARB_SAMPLE_LOCATIONS"}, false);
+        {"APPGL_ADVERTISE_ARB_SAMPLE_LOCATIONS"}, true);
     return enabled;
 }
 

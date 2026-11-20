@@ -372,7 +372,7 @@ bool extShaderFramebufferFetchNonCoherentRequested();
 // appglGetProcAddress resolves the three commands to null and each returns
 // at once if called through its exported symbol. The extension adds
 // nothing to the shading language.
-// False unless APPGL_ADVERTISE_ARB_SAMPLE_LOCATIONS=1.
+// True unless APPGL_ADVERTISE_ARB_SAMPLE_LOCATIONS=0.
 bool arbSampleLocationsRequested();
 
 // GL_EXT_texture_sRGB_decode: TEXTURE_SRGB_DECODE_EXT, a parameter of
