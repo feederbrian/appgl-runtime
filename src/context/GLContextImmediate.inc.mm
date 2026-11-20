@@ -11553,6 +11553,16 @@ void GLContext::callListCompat(GLuint list) {
                               "display-list draw command is illegal inside glBegin/glEnd");
                     break;
                 }
+                // Section 21.4: the elements the command read when it was
+                // compiled, unless the arrays bound now transfer the same.
+                if (command.drawCapture != nullptr &&
+                    !impl_->displayListDrawSourcesUnchanged(
+                        *command.drawCapture, command.first, command.count,
+                        nullptr, 0, /*indicesKeptByList=*/false)) {
+                    impl_->drawDisplayListCapture(command.enumValue,
+                                                  *command.drawCapture);
+                    break;
+                }
                 drawArrays(command.enumValue, command.first, command.count, 0);
                 break;
             case Impl::DisplayListCommand::Kind::DrawElementsCall: {
@@ -11565,6 +11575,15 @@ void GLContext::callListCompat(GLuint list) {
                 const void* indexPtr = command.drawIndices.empty()
                     ? reinterpret_cast<const void*>(command.indexOffset)
                     : command.drawIndices.data();
+                if (command.drawCapture != nullptr &&
+                    !impl_->displayListDrawSourcesUnchanged(
+                        *command.drawCapture, 0, command.count, indexPtr,
+                        command.enumValue2,
+                        /*indicesKeptByList=*/!command.drawIndices.empty())) {
+                    impl_->drawDisplayListCapture(command.enumValue,
+                                                  *command.drawCapture);
+                    break;
+                }
                 drawElements(command.enumValue, command.count,
                              command.enumValue2, indexPtr, 0);
                 break;
@@ -12661,10 +12680,11 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                     return false;
             }
 
-            const GLuint vaoName = impl_->state->boundVertexArray();
-            const GLVertexArrayObject* vao = vaoName != 0
-                ? impl_->objects->vertexArrays().get(vaoName)
-                : nullptr;
+            // The element array buffer of the vertex array object the draw
+            // reads: with zero bound, the default object's (GL 4.6
+            // compatibility section 10.3.1), whose indices are an offset
+            // into that buffer and not a pointer to client memory.
+            const GLVertexArrayObject* vao = impl_->currentVertexArrayOrDefault();
             const GLuint elementBufferName =
                 vao != nullptr ? vao->elementArrayBuffer : 0;
             if (elementBufferName != 0) {
@@ -12678,6 +12698,33 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                     static_cast<std::size_t>(count) * indexSize;
                 replayCommand.drawIndices.resize(byteCount);
                 std::memcpy(replayCommand.drawIndices.data(), indices, byteCount);
+            }
+        }
+
+        // Section 21.4: the command keeps the elements it transfers from
+        // its generic arrays, read now; its call draws them where the arrays
+        // it then finds would transfer others. A patch keeps the replay with
+        // the arrays bound at the call.
+        if (mode != GL_PATCHES) {
+            auto capture = std::make_shared<Impl::DisplayListDrawCapture>();
+            const bool kept =
+                impl_->captureDisplayListDraw(first, count, indices, indexType,
+                                              /*readClientArrays=*/true,
+                                              /*readClientIndices=*/true,
+                                              *capture) &&
+                !capture->arrays.empty();
+            if (std::getenv("APPGL_TRACE_DISPLAY_LISTS") != nullptr) {
+                std::fprintf(stderr,
+                             "[APPGL_DISPLAY_LISTS] compile %s kept=%d "
+                             "vertices=%zu arrays=%zu client=%d\n",
+                             debugLabel ? debugLabel : "draw", kept ? 1 : 0,
+                             kept ? capture->vertexCount : 0u,
+                             kept ? capture->arrays.size() : 0u,
+                             kept && capture->readClientMemory ? 1 : 0);
+                std::fflush(stderr);
+            }
+            if (kept) {
+                replayCommand.drawCapture = std::move(capture);
             }
         }
 

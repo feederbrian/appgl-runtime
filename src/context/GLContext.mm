@@ -43815,6 +43815,52 @@ fragment float4 appgl_bptc_readback_fs(
     };
     std::vector<CompatClientAttribSnapshot> compatClientAttribStack;
 
+    // GL 4.6 compatibility section 21.4: "Vertex array pointers are
+    // dereferenced when the commands ArrayElement, DrawArrays, DrawElements,
+    // or DrawRangeElements are accumulated into a display list", and section
+    // 21.4.1: a command that sources data from a buffer object dereferences
+    // that data at display list compile time. A DrawArrays or DrawElements
+    // placed in a list keeps here the elements it transfers from its generic
+    // arrays, read when it is compiled: for each enabled array, one element
+    // per vertex in the order the command transfers them, in the format the
+    // array gave them.
+    struct DisplayListArrayCapture {
+        GLuint index = 0;
+        GLint size = 4;
+        GLenum type = GL_FLOAT;
+        GLboolean normalized = GL_FALSE;
+        std::size_t elementBytes = 0;
+        std::vector<std::uint8_t> bytes;
+    };
+    struct DisplayListDrawCapture {
+        std::vector<DisplayListArrayCapture> arrays;
+        std::size_t vertexCount = 0;
+        // The vertex count at which each primitive that a primitive restart
+        // index ends stops (section 10.3.6).
+        std::vector<std::size_t> primitiveEnds;
+        // An array was read from client memory, whose contents only the
+        // list keeps.
+        bool readClientMemory = false;
+    };
+    // The elements a DrawArrays (indexType 0) or a DrawElements would
+    // transfer now from the generic arrays. False when the command would
+    // transfer a fixed-function array, an integer or double array, or an
+    // element that cannot be read. Client memory is read only where the
+    // flags allow it; a buffer object is read as GetBufferSubData reads it.
+    bool captureDisplayListDraw(GLint first, GLsizei count,
+                                const void* indices, GLenum indexType,
+                                bool readClientArrays, bool readClientIndices,
+                                DisplayListDrawCapture& out);
+    // Whether the arrays a compiled command finds when its list is called
+    // would transfer exactly the elements it kept.
+    bool displayListDrawSourcesUnchanged(const DisplayListDrawCapture& capture,
+                                         GLint first, GLsizei count,
+                                         const void* indices, GLenum indexType,
+                                         bool indicesKeptByList);
+    // Draws the elements a compiled command kept.
+    void drawDisplayListCapture(GLenum mode,
+                                const DisplayListDrawCapture& capture);
+
     struct DisplayListCommand {
         enum class Kind {
             Clear,
@@ -43889,6 +43935,9 @@ fragment float4 appgl_bptc_readback_fs(
         bool uniformSigned64 = false;
         std::vector<ImmediateModeVertex> drawVertices;
         std::function<void(GLContext&)> callback;
+        // A DrawArraysCall or DrawElementsCall: the elements it read from
+        // its generic arrays when it was compiled.
+        std::shared_ptr<const DisplayListDrawCapture> drawCapture;
     };
     struct DisplayListObject {
         std::vector<DisplayListCommand> commands;
@@ -59024,6 +59073,399 @@ static void populateSolidColorFboTargetAndMaskDepthStencil(ImplT& impl,
 }
 
 }  // namespace
+
+bool GLContext::Impl::captureDisplayListDraw(GLint first,
+                                             GLsizei count,
+                                             const void* indices,
+                                             GLenum indexType,
+                                             bool readClientArrays,
+                                             bool readClientIndices,
+                                             DisplayListDrawCapture& out)
+{
+    out = DisplayListDrawCapture{};
+    if (!appglCompatProfileEnabled() || objects == nullptr ||
+        state == nullptr || count <= 0 || first < 0) {
+        return false;
+    }
+    // A command that transfers a fixed-function array keeps the route it
+    // has (the fixed-function capture or the replay with the arrays bound
+    // at the call). The colour index array has no effect on an RGBA
+    // framebuffer.
+    if (legacyVertexArray.enabled || legacyColorArray.enabled ||
+        legacySecondaryColorArray.enabled || legacyEdgeFlagArray.enabled ||
+        legacyNormalArray.enabled || legacyFogCoordArray.enabled) {
+        return false;
+    }
+    for (const auto& array : legacyTexCoordArrays) {
+        if (array.enabled) {
+            return false;
+        }
+    }
+    GLVertexArrayObject* vao = currentVertexArrayOrDefault();
+    if (vao == nullptr) {
+        return false;
+    }
+    // A command that transfers no generic array has nothing to keep. No
+    // more is kept than the client-array route the replay takes copies for
+    // one draw: a 16-byte record of each array for each vertex, 16 MiB in
+    // all.
+    constexpr std::size_t kMaxReplayRecordBytes = 16u * 1024u * 1024u;
+    std::size_t enabledArrays = 0;
+    for (const auto& attribute : vao->attributes) {
+        if (attribute.enabled) {
+            ++enabledArrays;
+        }
+    }
+    if (enabledArrays == 0 ||
+        static_cast<std::size_t>(count) >
+            kMaxReplayRecordBytes / (16u * enabledArrays)) {
+        return false;
+    }
+
+    // The bytes of a buffer object's data store over a range, read as
+    // GetBufferSubData reads them: once any GPU write pending into the store
+    // has landed. A store mapped without MAP_PERSISTENT_BIT is not read
+    // (section 6.3.2).
+    auto readBufferBytes = [&](GLuint name, std::size_t offset,
+                               std::size_t length,
+                               std::vector<std::uint8_t>& bytes) -> bool {
+        GLBufferObject* buffer = objects->buffers().get(name);
+        if (buffer == nullptr || buffer->size <= 0) {
+            return false;
+        }
+        // A store with no Metal storage yet is read from its shadow alone.
+        const std::size_t storeBytes = buffer->metalBuffer != nullptr
+            ? static_cast<std::size_t>(buffer->size)
+            : std::min(static_cast<std::size_t>(buffer->size),
+                       buffer->shadowBytes.size());
+        if (offset > storeBytes || length > storeBytes - offset) {
+            return false;
+        }
+        if (buffer->mapped &&
+            (buffer->mapAccessFlags & GL_MAP_PERSISTENT_BIT) == 0) {
+            return false;
+        }
+        bytes.resize(length);
+        return length == 0 ||
+            readBufferRange(*buffer, static_cast<GLintptr>(offset),
+                            static_cast<GLsizeiptr>(length), bytes.data());
+    };
+
+    // The element numbers the command transfers, in order; an element
+    // equal to the primitive restart index transfers no vertex and ends the
+    // primitive (section 10.3.6).
+    std::vector<GLuint> elements;
+    elements.reserve(static_cast<std::size_t>(count));
+    if (indexType == 0) {
+        if (static_cast<std::uint64_t>(first) + static_cast<std::uint64_t>(count) >
+            std::numeric_limits<GLuint>::max()) {
+            return false;
+        }
+        for (GLsizei i = 0; i < count; ++i) {
+            elements.push_back(static_cast<GLuint>(first) +
+                               static_cast<GLuint>(i));
+        }
+    } else {
+        std::size_t indexBytes = 0;
+        switch (indexType) {
+            case GL_UNSIGNED_BYTE:
+                indexBytes = sizeof(GLubyte);
+                break;
+            case GL_UNSIGNED_SHORT:
+                indexBytes = sizeof(GLushort);
+                break;
+            case GL_UNSIGNED_INT:
+                indexBytes = sizeof(GLuint);
+                break;
+            default:
+                return false;
+        }
+        const std::size_t indexLength =
+            static_cast<std::size_t>(count) * indexBytes;
+        std::vector<std::uint8_t> bufferIndices;
+        const std::uint8_t* indexBase = nullptr;
+        if (vao->elementArrayBuffer != 0) {
+            if (!readBufferBytes(vao->elementArrayBuffer,
+                                 reinterpret_cast<std::uintptr_t>(indices),
+                                 indexLength, bufferIndices)) {
+                return false;
+            }
+            indexBase = bufferIndices.data();
+        } else {
+            if (indices == nullptr || !readClientIndices) {
+                return false;
+            }
+            indexBase = static_cast<const std::uint8_t*>(indices);
+        }
+        std::uint32_t restartValue = 0;
+        const bool restartApplies =
+            primitiveRestartValueForIndexedDraw(*state, indexType, restartValue);
+        for (GLsizei i = 0; i < count; ++i) {
+            const std::uint8_t* source =
+                indexBase + static_cast<std::size_t>(i) * indexBytes;
+            GLuint element = 0;
+            if (indexBytes == sizeof(GLubyte)) {
+                element = *source;
+            } else if (indexBytes == sizeof(GLushort)) {
+                GLushort value = 0;
+                std::memcpy(&value, source, sizeof(value));
+                element = value;
+            } else {
+                std::memcpy(&element, source, sizeof(element));
+            }
+            if (restartApplies && element == restartValue) {
+                out.primitiveEnds.push_back(elements.size());
+                continue;
+            }
+            elements.push_back(element);
+        }
+    }
+    if (elements.empty()) {
+        return false;
+    }
+    GLuint lowest = elements.front();
+    GLuint highest = elements.front();
+    for (const GLuint element : elements) {
+        lowest = std::min(lowest, element);
+        highest = std::max(highest, element);
+    }
+
+    for (std::size_t index = 0; index < vao->attributes.size(); ++index) {
+        const GLVertexAttributeState& attribute = vao->attributes[index];
+        if (!attribute.enabled) {
+            continue;
+        }
+        // The replay draws the elements as client arrays, which the drawing
+        // commands convert to floating point; they have no integer or
+        // double form.
+        if (attribute.integer || attribute.longData) {
+            return false;
+        }
+        const std::size_t elementBytes =
+            appglLegacyClientArrayElementSize(attribute.type, attribute.size);
+        if (elementBytes == 0) {
+            return false;
+        }
+        const ResolvedVertexAttrib resolved =
+            resolveVertexAttrib(attribute, *vao);
+        const std::size_t stride = resolved.stride;
+        // An instanced array gives every vertex of a draw that is not
+        // instanced its element baseinstance, zero here (section 10.4).
+        const bool perInstance =
+            effectiveVertexAttribDivisor(attribute, *vao) != 0;
+        const GLuint low = perInstance ? 0u : lowest;
+        const GLuint high = perInstance ? 0u : highest;
+        if (stride == 0 ||
+            static_cast<std::size_t>(high) >
+                (std::numeric_limits<std::size_t>::max() - elementBytes) /
+                    stride) {
+            return false;
+        }
+        const std::size_t spanBytes =
+            static_cast<std::size_t>(high - low) * stride + elementBytes;
+        std::vector<std::uint8_t> span;
+        const std::uint8_t* base = nullptr;
+        if (resolved.bufferName != 0) {
+            const std::size_t lowOffset = static_cast<std::size_t>(low) * stride;
+            if (resolved.offset >
+                std::numeric_limits<std::size_t>::max() - lowOffset ||
+                !readBufferBytes(resolved.bufferName,
+                                 resolved.offset + lowOffset, spanBytes,
+                                 span)) {
+                return false;
+            }
+            base = span.data();
+        } else {
+            // A client array is a bare pointer: only the address arithmetic
+            // of the elements read is checked, as the drawing commands do.
+            if (!readClientArrays || attribute.useSeparatedFormat ||
+                resolved.offset == 0 ||
+                static_cast<std::size_t>(high) * stride + elementBytes >
+                    std::numeric_limits<std::uintptr_t>::max() -
+                        static_cast<std::uintptr_t>(resolved.offset)) {
+                return false;
+            }
+            out.readClientMemory = true;
+            base = reinterpret_cast<const std::uint8_t*>(resolved.offset) +
+                static_cast<std::size_t>(low) * stride;
+        }
+        DisplayListArrayCapture array;
+        array.index = static_cast<GLuint>(index);
+        array.size = attribute.size;
+        array.type = attribute.type;
+        array.normalized = attribute.normalized;
+        array.elementBytes = elementBytes;
+        array.bytes.resize(elements.size() * elementBytes);
+        for (std::size_t vertex = 0; vertex < elements.size(); ++vertex) {
+            const GLuint element = perInstance ? 0u : elements[vertex];
+            std::memcpy(array.bytes.data() + vertex * elementBytes,
+                        base + static_cast<std::size_t>(element - low) * stride,
+                        elementBytes);
+        }
+        out.arrays.push_back(std::move(array));
+    }
+    out.vertexCount = elements.size();
+    return true;
+}
+
+bool GLContext::Impl::displayListDrawSourcesUnchanged(
+    const DisplayListDrawCapture& capture,
+    GLint first,
+    GLsizei count,
+    const void* indices,
+    GLenum indexType,
+    bool indicesKeptByList)
+{
+    // Client memory is read when the list is compiled and never again: the
+    // list holds the only copy the GL may rely on.
+    if (capture.readClientMemory) {
+        return false;
+    }
+    DisplayListDrawCapture live;
+    if (!captureDisplayListDraw(first, count, indices, indexType,
+                                /*readClientArrays=*/false,
+                                /*readClientIndices=*/indicesKeptByList,
+                                live) ||
+        live.vertexCount != capture.vertexCount ||
+        live.primitiveEnds != capture.primitiveEnds ||
+        live.arrays.size() != capture.arrays.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < live.arrays.size(); ++i) {
+        const DisplayListArrayCapture& now = live.arrays[i];
+        const DisplayListArrayCapture& kept = capture.arrays[i];
+        if (now.index != kept.index || now.size != kept.size ||
+            now.type != kept.type || now.normalized != kept.normalized ||
+            now.elementBytes != kept.elementBytes || now.bytes != kept.bytes) {
+            return false;
+        }
+    }
+    if (std::getenv("APPGL_TRACE_DISPLAY_LISTS") != nullptr) {
+        std::fprintf(stderr,
+                     "[APPGL_DISPLAY_LISTS] call draws the bound arrays, which "
+                     "hold the kept elements vertices=%zu arrays=%zu\n",
+                     capture.vertexCount, capture.arrays.size());
+        std::fflush(stderr);
+    }
+    return true;
+}
+
+// GL 4.6 compatibility section 21.4: CallList executes a compiled DrawArrays
+// or DrawElements as if it were issued then, with the vertex data it read
+// when it was compiled. That data is drawn as DrawArrays draws client
+// arrays: for the one draw, the default vertex array object holds the
+// list's copy of each array the command transferred, and every other
+// generic and fixed-function array is disabled; the vertex array state is
+// restored afterwards. The current vertex attributes are left as they are
+// (section 10.4). With APPGL_TRACE_DISPLAY_LISTS set, each such draw is
+// printed.
+void GLContext::Impl::drawDisplayListCapture(GLenum mode,
+                                             const DisplayListDrawCapture& capture)
+{
+    if (owner == nullptr || state == nullptr || capture.vertexCount == 0) {
+        return;
+    }
+    if (std::getenv("APPGL_TRACE_DISPLAY_LISTS") != nullptr) {
+        std::fprintf(stderr,
+                     "[APPGL_DISPLAY_LISTS] call draws the kept arrays "
+                     "mode=0x%04x vertices=%zu arrays=%zu primitives=%zu\n",
+                     mode, capture.vertexCount, capture.arrays.size(),
+                     capture.primitiveEnds.size() + 1u);
+        std::fflush(stderr);
+    }
+    const GLuint boundVertexArrayName = state->boundVertexArray();
+    if (boundVertexArrayName != 0) {
+        (void)owner->bindVertexArray(0);
+    }
+    GLVertexArrayObject* vao = currentVertexArrayOrDefault();
+    if (vao == nullptr) {
+        if (boundVertexArrayName != 0) {
+            (void)owner->bindVertexArray(boundVertexArrayName);
+        }
+        return;
+    }
+    const std::vector<GLVertexAttributeState> savedAttributes = vao->attributes;
+    const std::vector<GLVertexBindingPoint> savedBindingPoints = vao->bindingPoints;
+    const LegacyClientArray savedVertexArray = legacyVertexArray;
+    const LegacyClientArray savedColorArray = legacyColorArray;
+    const LegacyClientArray savedSecondaryColorArray = legacySecondaryColorArray;
+    const LegacyClientArray savedEdgeFlagArray = legacyEdgeFlagArray;
+    const LegacyClientArray savedIndexArray = legacyIndexArray;
+    const LegacyClientArray savedNormalArray = legacyNormalArray;
+    const LegacyClientArray savedFogCoordArray = legacyFogCoordArray;
+    const LegacyClientArray savedTexCoordArray = legacyTexCoordArray;
+    const auto savedTexCoordArrays = legacyTexCoordArrays;
+    for (LegacyClientArray* array :
+         {&legacyVertexArray, &legacyColorArray, &legacySecondaryColorArray,
+          &legacyEdgeFlagArray, &legacyIndexArray, &legacyNormalArray,
+          &legacyFogCoordArray, &legacyTexCoordArray}) {
+        array->enabled = false;
+    }
+    for (auto& array : legacyTexCoordArrays) {
+        array.enabled = false;
+    }
+    for (auto& attribute : vao->attributes) {
+        attribute.enabled = false;
+    }
+    for (const DisplayListArrayCapture& array : capture.arrays) {
+        if (array.index >= vao->attributes.size()) {
+            continue;
+        }
+        GLVertexAttributeState& attribute = vao->attributes[array.index];
+        attribute.enabled = true;
+        attribute.size = array.size;
+        attribute.type = array.type;
+        attribute.normalized = array.normalized;
+        attribute.stride = static_cast<GLsizei>(array.elementBytes);
+        attribute.pointer = reinterpret_cast<std::uintptr_t>(array.bytes.data());
+        attribute.buffer = 0;
+        attribute.divisor = 0;
+        attribute.integer = false;
+        attribute.longData = false;
+        attribute.bindingIndex = array.index;
+        attribute.relativeOffset = 0;
+        attribute.useSeparatedFormat = false;
+        if (array.index < vao->bindingPoints.size()) {
+            GLVertexBindingPoint& binding = vao->bindingPoints[array.index];
+            binding.buffer = 0;
+            binding.offset = static_cast<GLintptr>(attribute.pointer);
+            binding.stride = attribute.stride;
+            binding.divisor = 0;
+        }
+    }
+    markVertexDescriptorDirty(*vao);
+    state->markDirty(DirtyBit::VertexInput);
+
+    std::size_t start = 0;
+    auto drawUpTo = [&](std::size_t end) {
+        if (end > start) {
+            (void)owner->drawArrays(mode, static_cast<GLint>(start),
+                                    static_cast<GLsizei>(end - start), 0);
+        }
+        start = std::max(start, end);
+    };
+    for (const std::size_t end : capture.primitiveEnds) {
+        drawUpTo(std::min(end, capture.vertexCount));
+    }
+    drawUpTo(capture.vertexCount);
+
+    vao->attributes = savedAttributes;
+    vao->bindingPoints = savedBindingPoints;
+    legacyVertexArray = savedVertexArray;
+    legacyColorArray = savedColorArray;
+    legacySecondaryColorArray = savedSecondaryColorArray;
+    legacyEdgeFlagArray = savedEdgeFlagArray;
+    legacyIndexArray = savedIndexArray;
+    legacyNormalArray = savedNormalArray;
+    legacyFogCoordArray = savedFogCoordArray;
+    legacyTexCoordArray = savedTexCoordArray;
+    legacyTexCoordArrays = savedTexCoordArrays;
+    markVertexDescriptorDirty(*vao);
+    state->markDirty(DirtyBit::VertexInput);
+    if (boundVertexArrayName != 0) {
+        (void)owner->bindVertexArray(boundVertexArrayName);
+    }
+}
 
 namespace {
 // GL 4.6 §11.3.1: when the program has a geometry shader, the draw
