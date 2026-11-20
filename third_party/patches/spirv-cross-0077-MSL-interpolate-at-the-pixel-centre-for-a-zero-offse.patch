@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 04:35:12 -0800
-Subject: [PATCH 77/90] MSL: interpolate at the pixel centre for a zero offset
+Subject: [PATCH 77/91] MSL: interpolate at the pixel centre for a zero offset
 
 GLSL 4.60 section 8.14.2: interpolateAtOffset samples the input at an
 offset from the centre of the pixel, and an offset of (0, 0)

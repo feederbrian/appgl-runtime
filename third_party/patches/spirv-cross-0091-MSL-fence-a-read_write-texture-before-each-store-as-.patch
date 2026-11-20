@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 19 Nov 2026 22:36:07 -0800
+Subject: [PATCH 91/91] MSL: fence a read_write texture before each store as
+ well
+
+With readwrite_texture_fences set, a fence is emitted before every
+read of an image the shader can also write. That orders a read after
+the stores before it. Nothing ordered a later store after the read: a
+thread that reads a texel and then stores to the same texel, with no
+data flowing from the read into the store, could see its own store in
+the value it had read. Measured on Apple silicon GPUs with a fragment
+function that loads a texel, stores a constant to it and returns the
+loaded value.
+
+Emit the same fence before each store to an image the shader also
+reads, under the same option. An image the shader only writes gets no
+fence, as before. A read whose value feeds the store is ordered by
+that data flow and is left as it is.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 82357e0e..9e1cdeaa 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -15740,6 +15740,15 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 			force_recompile();
+ 		}
+ 
++		// The fence OpImageRead emits orders a read after the writes before it. Nothing orders a later write after
++		// that read: a thread that reads a texel and then stores to it can see its own store in the read. A fence
++		// before the store, when the shader also reads the image, keeps the two in program order.
++		if (msl_options.readwrite_texture_fences && p_var && !has_decoration(p_var->self, DecorationNonReadable))
++		{
++			add_spv_func_and_recompile(SPVFuncImplImageFence);
++			statement("spvImageFence(", to_expression(img_id), ");");
++		}
++
+ 		bool forward = false;
+ 		uint32_t bias = 0;
+ 		uint32_t lod = 0;
+-- 
+2.54.0 (Apple Git-157)
+
