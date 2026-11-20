@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 9 Nov 2026 12:39:33 -0800
-Subject: [PATCH 81/96] MSL: add ldexp for emulated doubles on their binary64
+Subject: [PATCH 81/97] MSL: add ldexp for emulated doubles on their binary64
  bits
 
 GLSLstd450Ldexp on a double is emitted as ldexp(x, e), and the helpers

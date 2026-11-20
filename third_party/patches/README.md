@@ -14,7 +14,7 @@ provenance artifact, not the source of truth and not a place to author changes.
 and were verified to reproduce the fork tree exactly (identical tree object).
 
 `SPIRV-Cross` history is linear on its merge-base with upstream, so its
-96 numbered patches replay in order onto that base and were verified to reproduce the fork
+97 numbered patches replay in order onto that base and were verified to reproduce the fork
 tree exactly (identical tree object), as `spirv-cross-ALL-vs-upstream.diff` does in
 one step.
 
