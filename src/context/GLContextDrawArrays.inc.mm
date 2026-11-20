@@ -3480,10 +3480,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             // GL 4.6 compatibility section 10.4: the draw transfers elements
             // first through first + count - 1 of every enabled array, which
             // may live in client memory at any generic attribute. When no
-            // buffer object holds the arrays, float client arrays read by
-            // float inputs are copied into one record per vertex number, as
-            // the instanced draw does; the vertex numbers stay those of the
-            // draw.
+            // buffer object holds the arrays, the client arrays read by float
+            // inputs are copied into one record per vertex number, as the
+            // instanced draw does, each converted to floating point by its
+            // type (table 10.3), and an instanced array into a buffer stepped
+            // per instance; the vertex numbers stay those of the draw.
             AppGLGenericClientSnapshot clientSnapshot;
             const bool useClientSnapshot =
                 vbo == nullptr &&
@@ -3497,7 +3498,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     *program, *vao,
                     impl_->immediateDoubleAttribs.data(),
                     impl_->immediateDoubleAttribs.size(),
-                    first, count, nullptr, 0, clientSnapshot);
+                    first, count, nullptr, 0, clientSnapshot,
+                    /*instanceCount=*/1, /*baseInstance=*/0,
+                    /*convertAndInstanceArrays=*/true);
             if (vbo == nullptr && !useClientSnapshot) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::NullVBO, "drawArrays",
@@ -3602,8 +3605,16 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     drawProfile.mark(GLDrawProfileBucket::ShaderState);
 
                     if (useClientSnapshot) {
+                        appglTraceGenericClientSnapshotDraw(
+                            "glDrawArrays", clientSnapshot);
                         tdi.vertexAttributeLayouts =
                             std::move(clientSnapshot.layouts);
+                        for (auto& buffer : clientSnapshot.instancedBuffers) {
+                            tdi.extraVertexBuffers.push_back(std::move(buffer));
+                        }
+                        if (!clientSnapshot.instancedBuffers.empty()) {
+                            phase2PlanInvalidateVaoLayoutSegmentHash(tdi);
+                        }
                     } else {
                         applyCachedVertexArrayLayout(
                             vaoLayout, *impl_->objects, tdi, first,

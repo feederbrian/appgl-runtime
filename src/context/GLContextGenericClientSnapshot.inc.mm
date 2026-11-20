@@ -13,83 +13,26 @@ struct AppGLGenericClientSnapshot {
     // floor(instance / divisor) + baseinstance (GL 4.6 compatibility section
     // 10.4) as it does for the arrays of a vertex array object.
     std::vector<TranslatedDrawInfo::ExtraVertexBuffer> instancedBuffers;
+    // What the snapshot read, for the route trace: arrays converted from
+    // another type, arrays stepped per instance.
+    std::size_t convertedArrays = 0;
+    std::size_t instancedArrays = 0;
 };
 
-// GL 4.6 compatibility section 10.2.1 and equations 2.1 and 2.2: a signed or
-// unsigned integer component given through VertexAttribPointer (not a pure
-// integer) feeds a floating-point input normalized to [-1, 1] or [0, 1] when
-// normalized is TRUE and cast directly when it is FALSE.
-static std::size_t appglClientArrayComponentBytes(GLenum type)
+// With APPGL_TRACE_CLIENT_ARRAYS set, a draw whose generic arrays are read
+// through a snapshot prints the drawing command and what the snapshot holds.
+static void appglTraceGenericClientSnapshotDraw(
+    const char* command, const AppGLGenericClientSnapshot& snapshot)
 {
-    switch (type) {
-        case GL_BYTE:
-        case GL_UNSIGNED_BYTE:
-            return 1;
-        case GL_SHORT:
-        case GL_UNSIGNED_SHORT:
-            return 2;
-        case GL_INT:
-        case GL_UNSIGNED_INT:
-        case GL_FLOAT:
-            return 4;
-        default:
-            return 0;
+    if (std::getenv("APPGL_TRACE_CLIENT_ARRAYS") == nullptr) {
+        return;
     }
-}
-
-static GLfloat appglClientArrayComponentAsFloat(const std::uint8_t* source,
-                                                GLenum type,
-                                                bool normalized)
-{
-    switch (type) {
-        case GL_BYTE: {
-            std::int8_t v = 0;
-            std::memcpy(&v, source, sizeof(v));
-            return normalized
-                ? std::max(static_cast<GLfloat>(v) / 127.0f, -1.0f)
-                : static_cast<GLfloat>(v);
-        }
-        case GL_UNSIGNED_BYTE: {
-            std::uint8_t v = 0;
-            std::memcpy(&v, source, sizeof(v));
-            return normalized ? static_cast<GLfloat>(v) / 255.0f
-                              : static_cast<GLfloat>(v);
-        }
-        case GL_SHORT: {
-            std::int16_t v = 0;
-            std::memcpy(&v, source, sizeof(v));
-            return normalized
-                ? std::max(static_cast<GLfloat>(v) / 32767.0f, -1.0f)
-                : static_cast<GLfloat>(v);
-        }
-        case GL_UNSIGNED_SHORT: {
-            std::uint16_t v = 0;
-            std::memcpy(&v, source, sizeof(v));
-            return normalized ? static_cast<GLfloat>(v) / 65535.0f
-                              : static_cast<GLfloat>(v);
-        }
-        case GL_INT: {
-            std::int32_t v = 0;
-            std::memcpy(&v, source, sizeof(v));
-            return normalized
-                ? std::max(static_cast<GLfloat>(
-                               static_cast<double>(v) / 2147483647.0),
-                           -1.0f)
-                : static_cast<GLfloat>(v);
-        }
-        case GL_UNSIGNED_INT: {
-            std::uint32_t v = 0;
-            std::memcpy(&v, source, sizeof(v));
-            return normalized
-                ? static_cast<GLfloat>(static_cast<double>(v) / 4294967295.0)
-                : static_cast<GLfloat>(v);
-        }
-        default: {
-            GLfloat v = 0.0f;
-            std::memcpy(&v, source, sizeof(v));
-            return v;
-        }
-    }
+    std::fprintf(stderr,
+                 "[APPGL_CLIENT_ARRAYS] command=%s route=snapshot inputs=%zu "
+                 "converted=%zu instanced=%zu\n",
+                 command, snapshot.layouts.size() + snapshot.instancedArrays,
+                 snapshot.convertedArrays, snapshot.instancedArrays);
+    std::fflush(stderr);
 }
 
 static bool appglBuildGenericClientSnapshot(
@@ -159,7 +102,6 @@ static bool appglBuildGenericClientSnapshot(
         bool converted = false;
         GLenum type = GL_FLOAT;
         bool normalized = false;
-        std::size_t componentBytes = sizeof(GLfloat);
         GLuint divisor = 0;
         GLuint location = 0;
     };
@@ -184,14 +126,21 @@ static bool appglBuildGenericClientSnapshot(
         if (state.enabled) {
             // A coherent first domain: all enabled shader inputs are float
             // client arrays with per-vertex stepping. VBO authority stays with
-            // the existing paths; a caller that admits them also takes integer
-            // arrays converted for float inputs and instanced arrays.
+            // the existing paths; a caller that admits them also takes arrays
+            // of the other types converted for float inputs and instanced
+            // arrays.
             const GLuint divisor = effectiveVertexAttribDivisor(state, vao);
             const bool floatArray =
                 state.type == GL_FLOAT && state.normalized == GL_FALSE;
+            // An array of another type VertexAttribPointer takes is converted
+            // to floating point by its integer handling (table 10.3: cast, or
+            // normalized when the flag is TRUE), BGRA and the packed words as
+            // section 10.3.2 lays them out: the bytes of one element, zero for
+            // a type the reader cannot decode.
             const std::size_t convertedBytes =
-                convertAndInstanceArrays && state.type != GL_FLOAT
-                    ? appglClientArrayComponentBytes(state.type) : 0u;
+                convertAndInstanceArrays && !floatArray
+                    ? appglLegacyClientArrayElementSize(state.type, state.size)
+                    : 0u;
             if (state.useSeparatedFormat || state.buffer != 0 ||
                 state.pointer == 0 || (!floatArray && convertedBytes == 0) ||
                 state.integer || state.longData ||
@@ -204,18 +153,21 @@ static bool appglBuildGenericClientSnapshot(
             attribute.converted = !floatArray;
             attribute.type = state.type;
             attribute.normalized = state.normalized != GL_FALSE;
-            attribute.componentBytes =
-                floatArray ? sizeof(GLfloat) : convertedBytes;
             attribute.divisor = divisor;
-            attribute.sourceBytes =
-                static_cast<std::size_t>(
-                    appglVertexArrayComponentCount(state.size)) *
-                attribute.componentBytes;
+            attribute.sourceBytes = floatArray
+                ? static_cast<std::size_t>(
+                      appglVertexArrayComponentCount(state.size)) *
+                      sizeof(GLfloat)
+                : convertedBytes;
+            if (attribute.converted) {
+                ++candidate.convertedArrays;
+            }
             attribute.sourceStride = state.stride != 0
                 ? static_cast<std::size_t>(state.stride) : attribute.sourceBytes;
             hasClientArray = true;
             if (divisor != 0) {
                 instanced.push_back(attribute);
+                ++candidate.instancedArrays;
                 continue;
             }
         } else {
@@ -290,15 +242,13 @@ static bool appglBuildGenericClientSnapshot(
             std::memcpy(value.data(), source, attribute.sourceBytes);
             return value;
         }
-        // BGRA: the first value is the third in memory, the third the first.
-        const bool bgra = appglVertexArraySizeIsBgra(attribute.state->size);
-        const GLint values = appglVertexArrayComponentCount(attribute.state->size);
-        for (GLint c = 0; c < values; ++c) {
-            const GLint slot = (bgra && (c == 0 || c == 2)) ? 2 - c : c;
-            value[static_cast<std::size_t>(slot)] = appglClientArrayComponentAsFloat(
-                source + static_cast<std::size_t>(c) * attribute.componentBytes,
-                attribute.type, attribute.normalized);
-        }
+        // The components the array does not supply keep (0, 0, 0, 1); for
+        // BGRA the first value is the third in memory, the third the first.
+        float converted[4] = {};
+        (void)appglLegacyClientArrayReadFloatVector(
+            source, attribute.sourceBytes, 0, 0, attribute.state->size,
+            attribute.type, attribute.normalized, value.data(), converted);
+        std::memcpy(value.data(), converted, sizeof(converted));
         return value;
     };
     if (candidate.vertexStride != 0) {

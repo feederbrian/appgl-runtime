@@ -1363,7 +1363,9 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     impl_->immediateDoubleAttribs.data(),
                     impl_->immediateDoubleAttribs.size(),
                     0, drawElementsCount, drawElementsIndexPtr,
-                    drawElementsIndexType, clientSnapshot);
+                    drawElementsIndexType, clientSnapshot,
+                    /*instanceCount=*/1, /*baseInstance=*/0,
+                    /*convertAndInstanceArrays=*/true);
             if (vbo == nullptr && !useClientSnapshot) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::NullVBO, "drawElements",
@@ -1468,8 +1470,16 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     drawProfile.mark(GLDrawProfileBucket::ShaderState);
 
                     if (useClientSnapshot) {
+                        appglTraceGenericClientSnapshotDraw(
+                            "glDrawElements", clientSnapshot);
                         tdi.vertexAttributeLayouts =
                             std::move(clientSnapshot.layouts);
+                        for (auto& buffer : clientSnapshot.instancedBuffers) {
+                            tdi.extraVertexBuffers.push_back(std::move(buffer));
+                        }
+                        if (!clientSnapshot.instancedBuffers.empty()) {
+                            phase2PlanInvalidateVaoLayoutSegmentHash(tdi);
+                        }
                     } else {
                         applyCachedVertexArrayLayout(
                             vaoLayout, *impl_->objects, tdi, 0,
