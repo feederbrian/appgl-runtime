@@ -14344,11 +14344,102 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                     compiler.add_msl_shader_input(sib);
                     ++wired;
                 }
+                // The per-patch record. The control stage writes its patch
+                // outputs into one record per patch and this stage reads that
+                // record, but each translation lays out its own side: sorted by
+                // location, and a patch variable without one (an unqualified
+                // `patch out` / `patch in`) at location 0, in the order of its
+                // own module (for a GLSL shader, the order in which the shader
+                // first uses its patch variables). Two shaders that use them in
+                // different orders read each other's members at the wrong
+                // offsets. When the two orders differ, register the control
+                // stage's patch outputs in the order its record holds them, so
+                // that this record takes that order
+                // (input_emission_in_call_order). The synthetic locations keep
+                // them out of the input map, as their names are this stage's
+                // own inputs: only the order is used. A record with a block or
+                // an unnamed variable, or with an input the control stage does
+                // not write, is left as it is.
+                struct PatchVariable {
+                    spirv_cross::ID id;
+                    std::string name;
+                    std::uint32_t location;
+                    std::uint32_t component;
+                };
+                auto patchRecordOrder = [](const spirv_cross::Compiler& stage,
+                                           const auto& vars, bool& unmatchable) {
+                    std::vector<PatchVariable> record;
+                    for (const auto& var : vars) {
+                        const bool block = stage.has_decoration(var.base_type_id, spv::DecorationBlock);
+                        if (!stage.has_decoration(var.id, spv::DecorationPatch) &&
+                            !(block && stage.has_member_decoration(var.base_type_id, 0, spv::DecorationPatch))) {
+                            continue;
+                        }
+                        if (block || var.name.empty()) {
+                            unmatchable = true;
+                            continue;
+                        }
+                        record.push_back({var.id, var.name,
+                                          stage.get_decoration(var.id, spv::DecorationLocation),
+                                          stage.get_decoration(var.id, spv::DecorationComponent)});
+                    }
+                    std::stable_sort(record.begin(), record.end(),
+                        [](const PatchVariable& a, const PatchVariable& b) {
+                            return a.location != b.location ? a.location < b.location
+                                                            : a.component < b.component;
+                        });
+                    return record;
+                };
+                bool tcsPatchUnmatchable = false;
+                bool tesPatchUnmatchable = false;
+                const auto tcsPatchRecord = patchRecordOrder(
+                    tcsSibling, tcsSibling.get_shader_resources().stage_outputs, tcsPatchUnmatchable);
+                const auto tesPatchRecord = patchRecordOrder(
+                    compiler, compiler.get_shader_resources().stage_inputs, tesPatchUnmatchable);
+                std::vector<const PatchVariable*> patchWritten;
+                for (const auto& out : tcsPatchRecord) {
+                    for (const auto& in : tesPatchRecord) {
+                        if (in.name == out.name) {
+                            patchWritten.push_back(&out);
+                            break;
+                        }
+                    }
+                }
+                const char* patchRecord = "none";
+                std::size_t wiredPatch = 0;
+                if (tesPatchRecord.empty() && !tesPatchUnmatchable) {
+                    // This stage reads no patch variable.
+                } else if (tcsPatchUnmatchable || tesPatchUnmatchable ||
+                           patchWritten.size() != tesPatchRecord.size()) {
+                    patchRecord = "unmatched";
+                } else if (std::equal(patchWritten.begin(), patchWritten.end(), tesPatchRecord.begin(),
+                                      [](const PatchVariable* out, const PatchVariable& in) {
+                                          return out->name == in.name;
+                                      })) {
+                    patchRecord = "same";
+                } else {
+                    patchRecord = "reordered";
+                    for (const PatchVariable* out : patchWritten) {
+                        const auto& varType = tcsSibling.get_type_from_variable(out->id);
+                        spirv_cross::MSLShaderInterfaceVariable sib;
+                        sib.location = 0xE0000000u + (std::uint32_t)out->id;
+                        sib.component = 0;
+                        sib.format = spirv_cross::MSL_SHADER_VARIABLE_FORMAT_OTHER;
+                        sib.builtin = spv::BuiltInMax;
+                        sib.vecsize = varType.vecsize > 0 ? varType.vecsize : 1;
+                        sib.rate = spirv_cross::MSL_SHADER_VARIABLE_RATE_PER_PATCH;
+                        sib.name = out->name;
+                        compiler.add_msl_shader_input(sib);
+                        ++wiredPatch;
+                    }
+                }
                 if (std::getenv("APPGL_DETECTOR_TF") || std::getenv("APPGL_TRACE_TESS")) {
                     std::fprintf(stderr,
                         "APPGL_DETECTOR lift_xstage stage=tes sibling=tcs-output "
-                        "active=%zu wired=%zu skipped_builtin=%zu skipped_patch=%zu skipped_existing=%zu\n",
-                        activeIds.size(), wired, skippedBuiltin, skippedPatch, skippedExisting);
+                        "active=%zu wired=%zu skipped_builtin=%zu skipped_patch=%zu skipped_existing=%zu "
+                        "patch_record=%s wired_patch=%zu\n",
+                        activeIds.size(), wired, skippedBuiltin, skippedPatch, skippedExisting,
+                        patchRecord, wiredPatch);
                 }
             } catch (const std::exception& e) {
                 if (std::getenv("APPGL_TRACE_TESS")) {
