@@ -11935,10 +11935,11 @@ struct GLContext::Impl {
     // copy of a combined depth-stencil texture drawn with a lower-left
     // origin. resolveSwizzledTexture keeps either in metalSwizzledView and
     // makes it again only when swizzleDirty is set. A clear of the texture
-    // as a framebuffer attachment changes the contents the copy was made
-    // from, and a lookup issued after the clear returns the cleared values
-    // (OpenGL 4.6 core profile, sections 2.1 and 17.4.3.1), so the clear
-    // marks the copy to be made again at the next lookup.
+    // as a framebuffer attachment, and a draw into it, change the contents
+    // the copy was made from, and a lookup issued after them returns the
+    // values they stored (OpenGL 4.6 core profile, sections 2.1, 17.3.3,
+    // 17.3.4 and 17.4.3.1), so each marks the copy to be made again at the
+    // next lookup.
     void markDepthStencilSamplingCopyStale(GLTextureObject& texture,
                                            GLuint textureName,
                                            const char* writer) const {
@@ -12082,6 +12083,10 @@ struct GLContext::Impl {
                 texture->depthStencilShadowAuthoritative = false;
                 maybeDropStaleDepth32FRgba8ShadowForAttachment(
                     *texture, attachment);
+                // The draw changed the contents a cached sampling copy of
+                // the texture was made from, as a clear does.
+                markDepthStencilSamplingCopyStale(
+                    *texture, attachment.object, "fixed-function-draw");
             }
         }
         GpuResourceWriteSet writes;
@@ -67074,11 +67079,14 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         tex->depthStencilShadowAuthoritative = false;
                         maybeDropStaleDepth32FRgba8ShadowForAttachment(
                             *tex, it->second);
+                        // Under either clip origin the draw changed the
+                        // contents a cached sampling copy was made from.
+                        markDepthStencilSamplingCopyStale(
+                            *tex, it->second.object, "draw");
                         if (tdi.clipOrigin == GL_LOWER_LEFT ||
                             clipControlShaderYFixup) {
                             tex->wasFramebufferRenderedTo = true;
                             tex->wasViewportRenderedTo = true;
-                            tex->swizzleDirty = true;
                         }
                     }
                 };
