@@ -155,8 +155,8 @@ bool nvPrimitiveRestartAvailable();
 
 // GL_MESA_pack_invert: the pixel-storage parameter PACK_INVERT_MESA, with
 // which an image is packed in top-to-bottom order (ReadPixels, the
-// texture image queries and GetPolygonStipple), in either profile. False
-// unless APPGL_ADVERTISE_MESA_PACK_INVERT=1: while it is false the name is
+// texture image queries and GetPolygonStipple), in either profile. True
+// unless APPGL_ADVERTISE_MESA_PACK_INVERT=0: while it is false the name is
 // not advertised and its shading-language macro is undefined, PixelStore
 // and the Get commands refuse PACK_INVERT_MESA with INVALID_ENUM, and every
 // image is packed bottom to top.
