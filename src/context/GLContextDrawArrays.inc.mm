@@ -169,7 +169,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         // generic arrays the program reads beside the fixed-function record;
         // the fixed-function encoder draws the arrays without the program.
         // Every input must read an enabled generic array or a location the
-        // record feeds, as on the instanced route. A transform feedback
+        // record feeds, or be a generic input whose array is disabled, which
+        // takes its current value, as on the instanced route. A transform feedback
         // that is active, a program pipeline, a geometry or tessellation
         // stage, a polygon mode other than FILL and a gl_DrawID read past
         // the first draw of a multi-draw keep the routes they had.
@@ -196,7 +197,10 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     sourceLocation == 3 || sourceLocation == 4 ||
                     sourceLocation == 8;
                 if (input.containsFp64 ||
-                    (!readsGenericArray && !recordLocation)) {
+                    (!readsGenericArray && !recordLocation &&
+                     !appglLegacyRouteInputTakesCurrentValue(
+                         "glDrawArrays", *program, input, currentVao,
+                         impl_->kMaxImmediateDoubleAttribs))) {
                     inputsFed = false;
                     break;
                 }
@@ -4100,7 +4104,10 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                     location == 4 || location == 8 ||
                     sourceLocation == 0 || sourceLocation == 1 ||
                     sourceLocation == 3 || sourceLocation == 4 ||
-                    sourceLocation == 8;
+                    sourceLocation == 8 ||
+                    appglLegacyRouteInputTakesCurrentValue(
+                        "glDrawArraysInstanced", *legacyProgram, input,
+                        currentVao, impl_->kMaxImmediateDoubleAttribs);
                 if (input.containsFp64 || !supportedLocation) {
                     return false;
                 }

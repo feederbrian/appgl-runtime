@@ -77,6 +77,39 @@ static bool appglInputIsConventionalRewrite(const ShaderReflection::VertexInput&
     return name.rfind("appgl_", 0) == 0;
 }
 
+// The translated client-array route of the fixed-function arrays feeds a
+// program that reads an enabled generic array: the fixed-function record at
+// the locations it holds, the enabled generic arrays the program reads, and an
+// input whose generic array is disabled its current value (GL 4.6
+// compatibility section 10.4), which the encode's current-value step gives it
+// as on the other client-array routes. The inputs the compatibility rewrite
+// gives the conventional attributes are not generic inputs and keep the routes
+// they had. With APPGL_TRACE_CLIENT_ARRAYS set, an input the route takes for
+// its current value is printed.
+static bool appglLegacyRouteInputTakesCurrentValue(
+    const char* command,
+    const GLProgramObject& program,
+    const ShaderReflection::VertexInput& input,
+    const GLVertexArrayObject* vao,
+    std::size_t currentValueCount)
+{
+    const bool takes = vao != nullptr && !input.containsFp64 &&
+        input.sourceLocation < vao->attributes.size() &&
+        input.sourceLocation < currentValueCount &&
+        !vao->attributes[input.sourceLocation].enabled &&
+        !appglInputIsConventionalRewrite(input) &&
+        appglProgramReadsEnabledGenericArray(program, vao);
+    if (takes && std::getenv("APPGL_TRACE_CLIENT_ARRAYS") != nullptr) {
+        std::fprintf(stderr,
+                     "[APPGL_CLIENT_ARRAYS] command=%s route=fixed-function-arrays "
+                     "current-value input=%s location=%u\n",
+                     command, input.name.c_str(),
+                     static_cast<unsigned>(input.location));
+        std::fflush(stderr);
+    }
+    return takes;
+}
+
 // With APPGL_TRACE_CLIENT_ARRAYS set, a draw whose generic arrays are read
 // through a snapshot prints the drawing command and what the snapshot holds.
 static void appglTraceGenericClientSnapshotDraw(
