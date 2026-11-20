@@ -61426,9 +61426,27 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                                                 std::size_t clientVertexDataByteCount,
                                                 GLuint clientVertexBufferSentinel)
 {
-    (void)first;
     if (mode != GL_PATCHES) return false;
     if (program.metalTessControlPipelineState == nullptr) return false;
+    // The vertex kernel of Phase 3 fetches the draw's vertex i from element
+    // i of each vertex buffer (its stage-input descriptor steps by the thread
+    // position, and the buffers are bound at offset 0), so a draw from the
+    // vertex `first` would read the vertices [0, count) where GL reads
+    // [first, first + count) (GL 4.6 section 10.4). The emulated route reads
+    // the draw's own vertices; the draw takes it when it can run the program.
+    // A client vertex array has been copied from `first` on and arrives here
+    // with `first` 0.
+    if (first != 0 &&
+        program.metalTessTier == GLProgramObject::MetalTessTier::Phase3 &&
+        (program.tessellationEmulated || program.tessellationInterpreted)) {
+        if (std::getenv("APPGL_TRACE_TESS")) {
+            std::fprintf(stderr,
+                "[APPGL] tess-draw declined program=%u: the draw starts at "
+                "vertex %d\n",
+                static_cast<unsigned>(programName), static_cast<int>(first));
+        }
+        return false;
+    }
     // Widened post-isolines-compute-bypass (SPIRV-Cross 095c99c): allow
     // empty `tessEvalMSL` (conventional render-vertex form) when the
     // as-compute form is present. Isolines TES emits valid kernel MSL
