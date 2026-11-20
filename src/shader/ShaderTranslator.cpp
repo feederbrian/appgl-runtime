@@ -12085,18 +12085,43 @@ const std::vector<std::string>& appglPreambleInjectedExtensions() {
 
 // Extensions glslang REGISTERS (so a directive naming one is honoured and the
 // derivation below counts it as known) but whose macro its own preamble never
-// #defines, unlike the other desktop extensions it registers. A GL driver
-// defines the macro for every extension it advertises, and the piglit
-// preprocessor rows check exactly that, so the advertised names in this gap
-// get their `#define` from AppGL's preamble. The full gap is 59 names
-// (Versions.cpp extensionBehavior minus getPreamble's desktop block); only
-// the advertised ones matter, and only this one is exercised by a test today.
+// #defines when it generates SPIR-V, unlike the other desktop extensions it
+// registers. A GL driver defines the macro for every extension it advertises
+// (most extension specifications add "#define <name> 1" to the shading
+// language), so the advertised names in this gap get their `#define` from
+// AppGL's preamble. The gap is Versions.cpp extensionBehavior minus
+// getPreamble's desktop block; only its advertised names matter, and each of
+// them is listed here or, when the front end declares its features only from
+// a later version, in the list below.
 const std::vector<std::string>& appglGlslangKnownWithoutMacro() {
     static const std::vector<std::string> names = {
         "GL_ARB_shader_atomic_counter_ops",
         // Registered, and given its macro only for a target that is not SPIR-V; advertised while the launch flag
         // requests it (extensions::bindlessTextureRequested), which the front end then honours.
         "GL_ARB_bindless_texture",
+        // #include and the named-string tree. The extension's own text adds no
+        // #define; the name is defined as every other advertised name is.
+        "GL_ARB_shading_language_include",
+        // The level-of-detail lookups of the shadow sampler types.
+        "GL_EXT_texture_shadow_lod",
+    };
+    return names;
+}
+
+// Names of the same gap whose shading-language features the front end
+// declares only from a later version: the macro is defined for a desktop
+// source declared at that version or later, while the name is advertised, so
+// that a shader testing it never takes a branch the front end cannot compile.
+struct AppGLMacroFromVersion {
+    const char* name;
+    int firstVersion;
+};
+const std::vector<AppGLMacroFromVersion>& appglGlslangKnownWithoutMacroFromVersion() {
+    static const std::vector<AppGLMacroFromVersion> names = {
+        // gl_Layer and gl_ViewportIndex of the vertex and tessellation
+        // evaluation stages, declared from GLSL 4.10 (the extension requires
+        // OpenGL 4.1).
+        {"GL_ARB_shader_viewport_layer_array", 410},
     };
     return names;
 }
@@ -12110,6 +12135,8 @@ struct AppGLExtensionSets {
     std::vector<std::string> unadvertised;       // known to glslang, not advertised
     std::vector<std::string> advertisedUnknown;  // advertised, unknown to glslang
     std::string preambleDirectives;              // #undef / #define lines
+    // #define lines for a source declared at the version or later
+    std::vector<std::pair<int, std::string>> directivesFromVersion;
 };
 
 // Extensions AppGL implements but does not yet advertise. A user directive
@@ -12198,6 +12225,12 @@ const AppGLExtensionSets& appglExtensionSets() {
                 s.preambleDirectives += "#define " + name + " 1\n";
             }
         }
+        for (const AppGLMacroFromVersion& entry : appglGlslangKnownWithoutMacroFromVersion()) {
+            if (advertised.count(entry.name) != 0) {
+                s.directivesFromVersion.emplace_back(entry.firstVersion,
+                                                     std::string("#define ") + entry.name + " 1\n");
+            }
+        }
         return s;
     }();
     return sets;
@@ -12211,7 +12244,8 @@ const AppGLExtensionSets& appglExtensionSets() {
 // An ES-profile source is compiled through the ES compatibility extensions,
 // whose extension surface GL_EXTENSIONS does not describe: the OES names such
 // a source may require (image atomics, sample variables) are implemented
-// behind ARB_ES3_1_compatibility. glslang's own table answers for it.
+// behind ARB_ES3_1_compatibility. glslang's own table answers for it, but for
+// the names of reading the framebuffer (kEsFramebufferFetchExtensions).
 bool appglSourceIsEsProfile(std::string_view source) {
     std::size_t pos = 0;
     while (pos < source.size()) {
@@ -12233,6 +12267,32 @@ bool appglSourceIsEsProfile(std::string_view source) {
         pos = eol + 1;
     }
     return false;
+}
+
+// The front end registers the names of reading the framebuffer in a
+// fragment shader for ES-profile sources too, but its ES preamble defines
+// none of their macros. For an ES-profile source each of them the extension
+// list holds gets its macro here (OpenGL ES Shading Language 3.20 section
+// 3.4: the macro "is always defined in an implementation that supports the
+// extension"); each it does not hold is refused there as in desktop GLSL
+// (appglEsUnadvertisedExtensions below).
+constexpr const char* kEsFramebufferFetchExtensions[] = {
+    "GL_EXT_shader_framebuffer_fetch",
+    "GL_EXT_shader_framebuffer_fetch_non_coherent",
+    "GL_ARM_shader_framebuffer_fetch_depth_stencil",
+};
+
+const std::string& appglEsPreambleDirectives() {
+    static const std::string directives = [] {
+        std::string defines;
+        for (const char* name : kEsFramebufferFetchExtensions) {
+            if (extensions::ExtensionRegistry::isExtensionActive(name)) {
+                defines += std::string("#define ") + name + " 1\n";
+            }
+        }
+        return defines;
+    }();
+    return directives;
 }
 
 std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) {
@@ -12258,8 +12318,16 @@ std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) 
         source.find('{') != std::string_view::npos;
 
     std::string preamble = appglSourceIsEsProfile(source)
-        ? std::string()
+        ? appglEsPreambleDirectives()
         : appglExtensionSets().preambleDirectives;
+    if (!appglExtensionSets().directivesFromVersion.empty() && !appglSourceIsEsProfile(source)) {
+        const int declaredVersion = glslDeclaredSourceVersion(source);
+        for (const auto& [firstVersion, directive] : appglExtensionSets().directivesFromVersion) {
+            if (declaredVersion >= firstVersion) {
+                preamble += directive;
+            }
+        }
+    }
     if (usesAtomicCounters) {
         // glslang's Vulkan path gates the GL 4.2/4.6 atomic-counter built-ins
         // more strictly than desktop GL drivers. CTS supplies #version 420/450
@@ -12303,16 +12371,13 @@ std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) 
     return preamble;
 }
 
-// The front end registers the names of reading the framebuffer in a
-// fragment shader for ES-profile sources too: those the extension list does
-// not hold (the depth and stencil read's name is never listed) are refused
-// there as in desktop GLSL.
+// The names of reading the framebuffer (kEsFramebufferFetchExtensions) the
+// extension list does not hold (the depth and stencil read's name is never
+// listed) are refused for an ES-profile source as in desktop GLSL.
 const std::vector<std::string>& appglEsUnadvertisedExtensions() {
     static const std::vector<std::string> names = [] {
         std::vector<std::string> unlisted;
-        for (const char* name : {"GL_EXT_shader_framebuffer_fetch",
-                                 "GL_EXT_shader_framebuffer_fetch_non_coherent",
-                                 "GL_ARM_shader_framebuffer_fetch_depth_stencil"}) {
+        for (const char* name : kEsFramebufferFetchExtensions) {
             if (!extensions::ExtensionRegistry::isExtensionActive(name)) {
                 unlisted.push_back(name);
             }

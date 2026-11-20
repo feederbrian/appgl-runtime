@@ -6,9 +6,10 @@
    derivation uses -- a name missing here makes glslang refuse AppGL's own preamble on
    every shader, so this check has both arms: the lists must be EQUAL as sets.
 3. The preamble is built in exactly one place: one literal of the fragment sample directive.
-6. ES-profile sources bypass the preamble directives, and the setters give them only the names of
-   reading the framebuffer the extension list does not hold (glslang's table answers for the rest);
-   every front-end shader compiled under the relaxed rules gets the sets.
+6. ES-profile sources get none of the desktop preamble directives, only the #define of each name of
+   reading the framebuffer the extension list holds, and the setters give them only the names of that
+   one list the extension list does not hold (glslang's table answers for the rest); every front-end
+   shader compiled under the relaxed rules gets the sets.
 5. The implemented-but-unadvertised list (user directives honoured until advertised) names only
    extensions glslang registers and none the preamble already injects.
 4. The compat rewriter still strips GL_ARB_cull_distance and bumps the version: glslang declares
@@ -53,12 +54,16 @@ def main() -> int:
     lenient = set(re.findall(r'"(GL_\w+)"', m2.group(1))) if m2 else set()
     ok &= report("implemented-unadvertised-known-and-distinct", bool(lenient) and lenient <= set(names) and not (lenient & exempt),
                  f"lenient={len(lenient)} unknown-to-glslang={sorted(lenient - set(names))} also-injected={sorted(lenient & exempt)}")
-    # The known-without-macro list must name extensions glslang registers whose macro its desktop
-    # preamble does NOT define; the positive control proves the preamble parse sees the macros it does.
+    # The known-without-macro lists (the second for names defined from a declared version on) must name
+    # extensions glslang registers whose macro its desktop preamble does NOT define; the positive control
+    # proves the preamble parse sees the macros it does.
     # A define made only under `if (spvVersion.spv == 0)` is absent when SPIR-V is generated, which the
     # runtime always does, so it does not count as defined (GL_ARB_bindless_texture).
     m3 = re.search(r'appglGlslangKnownWithoutMacro\(\)\s*\{.*?static const std::vector<std::string> names = \{(.*?)\};', src, re.S)
     gap = set(re.findall(r'"(GL_\w+)"', m3.group(1))) if m3 else set()
+    m4 = re.search(r'appglGlslangKnownWithoutMacroFromVersion\(\)\s*\{.*?static const std::vector<AppGLMacroFromVersion> names = \{(.*?)\};', src, re.S)
+    gap_from_version = set(re.findall(r'\{"(GL_\w+)", \d+\}', m4.group(1))) if m4 else set()
+    gap |= gap_from_version
     versions_cpp = (ROOT / "third_party" / "glslang" / "glslang" / "MachineIndependent" / "Versions.cpp").read_text()
     desktop = versions_cpp[versions_cpp.find("} else { // !isEsProfile()"):]
     desktop = desktop[:desktop.find("if (spvVersion.vulkan")] if "if (spvVersion.vulkan" in desktop else desktop
@@ -67,8 +72,14 @@ def main() -> int:
     preamble_macros = set(re.findall(r'#define (GL_\w+) 1', re.sub(non_spirv_only, "", desktop, flags=re.S)))
     ok &= report("known-without-macro-list-correct",
                  bool(gap) and gap <= set(names) and not (gap & preamble_macros) and "GL_ARB_shader_atomic_counters" in preamble_macros,
-                 f"gap={sorted(gap)} unknown-to-glslang={sorted(gap - set(names))} already-defined={sorted(gap & preamble_macros)} preamble-macros={len(preamble_macros)} non-spirv-only={sorted(non_spirv_macros)}")
-    bypass_preamble = "appglSourceIsEsProfile(source)\n        ? std::string()" in src
+                 f"gap={sorted(gap)} from-version={sorted(gap_from_version)} unknown-to-glslang={sorted(gap - set(names))} already-defined={sorted(gap & preamble_macros)} preamble-macros={len(preamble_macros)} non-spirv-only={sorted(non_spirv_macros)}")
+    # The ES branch of the preamble is the framebuffer-fetch builder alone, which writes only #define
+    # lines; it and the ES setter's list iterate the one list of names.
+    es_builder = re.search(r'const std::string& appglEsPreambleDirectives\(\)\s*\{(.*?)\n\}\n', src, re.S)
+    es_directives = re.findall(r'"#(\w+) ', es_builder.group(1)) if es_builder else []
+    bypass_preamble = ("appglSourceIsEsProfile(source)\n        ? appglEsPreambleDirectives()" in src
+                       and es_directives == ["define"]
+                       and src.count("for (const char* name : kEsFramebufferFetchExtensions)") == 2)
     # The ES branch of the setters sets only appglEsUnadvertisedExtensions() and returns before the
     # desktop sets; the call sites are the front-end shaders compiled under the relaxed rules.
     setter = re.search(r'void appglApplyExtensionSets\(.*?\n\}\n', src, re.S)
@@ -78,7 +89,7 @@ def main() -> int:
     call_sites = src.count("appglApplyExtensionSets(") - 1
     relaxed_shaders = src.count("setEnvInputVulkanRulesRelaxed()")
     ok &= report("es-profile-answered-by-glslang", bypass_preamble and bypass_setters and call_sites > 0 and call_sites == relaxed_shaders,
-                 f"preamble bypass {bypass_preamble}, setter bypass {bypass_setters}, call sites {call_sites}, relaxed front-end shaders {relaxed_shaders}")
+                 f"preamble bypass {bypass_preamble} (ES directives {es_directives}), setter bypass {bypass_setters}, call sites {call_sites}, relaxed front-end shaders {relaxed_shaders}")
     ok &= report("single-preamble-builder", src.count("#extension GL_ARB_sample_shading : enable") == 1,
                  f"literal count {src.count('#extension GL_ARB_sample_shading : enable')}")
     # glslang declares gl_CullDistance only from GLSL 4.50, so a shader that requires the
