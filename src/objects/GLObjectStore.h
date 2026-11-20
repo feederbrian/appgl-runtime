@@ -2136,6 +2136,16 @@ struct GLProgramObject {
     // from the control kernel's buffers is laid out differently from the
     // record the control kernel writes there.
     bool tessControlEvalRecordsDisagree = false;
+    // Set where tessVertexAsComputeMSL and tessControlMSL are translated
+    // together (at link, and when a program pipeline's tessellation program
+    // is composed), from MetalFrameGraph::tessVertexRecordFit: the control
+    // kernel reads a member of the vertex kernel's records where the vertex
+    // kernel did not write it (Misplaced)...
+    bool tessVertexControlRecordsDisagree = false;
+    // ...or reads every member in place but the two records' strides differ,
+    // so a draw reads right only while it holds a single vertex record
+    // (FirstRecordOnly).
+    bool tessVertexControlStridesDisagree = false;
 
     // Sprint 3 [metal-mesh-GS]: which GS execution path the link
     // probe has cleared this program for. Set at link time after

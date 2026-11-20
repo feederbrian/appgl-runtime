@@ -5977,6 +5977,142 @@ static std::size_t appglEstimateMslStructStrideBytes(const std::string* msl,
     return sawMember ? appglAlignUp(offset, maxAlign) : 0;
 }
 
+// The members of `struct <structName>` in an MSL text, in declaration order:
+// each declaration with its attributes dropped, split into its type (an
+// array suffix included) and its name. Empty when the text declares no such
+// struct.
+struct AppGLMslRecordMember {
+    std::string type;
+    std::string name;
+    std::string declaration;  // attributes dropped, as appglMslMemberLayout reads it
+};
+
+static std::vector<AppGLMslRecordMember> appglMslRecordMembers(const std::string& msl,
+                                                               const char* structName) {
+    std::vector<AppGLMslRecordMember> members;
+    const std::size_t structPos = msl.find(std::string("struct ") + structName);
+    if (structPos == std::string::npos) {
+        return members;
+    }
+    const std::size_t bodyBegin = msl.find('{', structPos);
+    const std::size_t bodyEnd = msl.find("};", bodyBegin);
+    if (bodyBegin == std::string::npos || bodyEnd == std::string::npos) {
+        return members;
+    }
+    std::size_t cursor = bodyBegin + 1;
+    while (cursor < bodyEnd) {
+        const std::size_t semi = msl.find(';', cursor);
+        if (semi == std::string::npos || semi > bodyEnd) {
+            break;
+        }
+        std::string decl = msl.substr(cursor, semi - cursor);
+        cursor = semi + 1;
+        for (std::size_t open = decl.find("[["); open != std::string::npos;
+             open = decl.find("[[")) {
+            const std::size_t close = decl.find("]]", open);
+            if (close == std::string::npos) {
+                break;
+            }
+            decl.erase(open, close + 2 - open);
+        }
+        std::string head = appglTrimCopy(decl);
+        std::string arraySuffix;
+        while (!head.empty() && head.back() == ']') {
+            const std::size_t open = head.rfind('[');
+            if (open == std::string::npos) {
+                break;
+            }
+            arraySuffix = head.substr(open) + arraySuffix;
+            head = appglTrimCopy(head.substr(0, open));
+        }
+        const std::size_t nameBegin = head.find_last_of(" \t");
+        if (nameBegin == std::string::npos) {
+            continue;
+        }
+        AppGLMslRecordMember member;
+        member.type = appglTrimCopy(head.substr(0, nameBegin)) + arraySuffix;
+        member.name = head.substr(nameBegin + 1);
+        member.declaration = decl;
+        members.push_back(std::move(member));
+    }
+    return members;
+}
+
+// The byte offset of each member of a record and the record's stride, laid
+// out as appglEstimateMslStructStrideBytes lays it out. False when a member's
+// type is one appglMslMemberLayout does not lay out.
+static bool appglMslRecordLayout(const std::vector<AppGLMslRecordMember>& members,
+                                 std::vector<std::size_t>& offsets,
+                                 std::size_t& stride) {
+    offsets.clear();
+    std::size_t offset = 0;
+    std::size_t maxAlign = 1;
+    for (const AppGLMslRecordMember& member : members) {
+        std::size_t size = 0;
+        std::size_t alignment = 0;
+        if (!appglMslMemberLayout(member.declaration, size, alignment)) {
+            return false;
+        }
+        offset = appglAlignUp(offset, alignment);
+        offsets.push_back(offset);
+        offset += size;
+        maxAlign = std::max(maxAlign, alignment);
+    }
+    stride = appglAlignUp(offset, maxAlign);
+    return true;
+}
+
+// The members of a control kernel's input record (main0_in) that its text
+// reads: `gl_in[<index>].<member>` reads one member. `gl_in[<index>]` used
+// whole, or the input buffer `spvIn[` indexed anywhere but where gl_in is
+// defined, reads all of them (readsAll).
+static void appglMslControlInputReads(const std::string& msl,
+                                      std::vector<std::string>& names,
+                                      bool& readsAll) {
+    names.clear();
+    readsAll = false;
+    auto isIdentifierChar = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+    };
+    const std::string access = "gl_in[";
+    for (std::size_t pos = msl.find(access); pos != std::string::npos;
+         pos = msl.find(access, pos + 1)) {
+        if (pos > 0 && isIdentifierChar(msl[pos - 1])) {
+            continue;
+        }
+        std::size_t cursor = pos + access.size();
+        int depth = 1;
+        while (cursor < msl.size() && depth > 0) {
+            if (msl[cursor] == '[') {
+                ++depth;
+            } else if (msl[cursor] == ']') {
+                --depth;
+            }
+            ++cursor;
+        }
+        if (cursor >= msl.size() || msl[cursor] != '.') {
+            readsAll = true;
+            return;
+        }
+        std::size_t nameEnd = cursor + 1;
+        while (nameEnd < msl.size() && isIdentifierChar(msl[nameEnd])) {
+            ++nameEnd;
+        }
+        names.push_back(msl.substr(cursor + 1, nameEnd - cursor - 1));
+    }
+    const std::string buffer = "spvIn[";
+    const std::string definition = "gl_in = &spvIn[";
+    const std::size_t lead = definition.size() - buffer.size();
+    for (std::size_t pos = msl.find(buffer); pos != std::string::npos;
+         pos = msl.find(buffer, pos + 1)) {
+        if (pos >= lead && msl.compare(pos - lead, definition.size(), definition) == 0) {
+            continue;
+        }
+        readsAll = true;
+        return;
+    }
+}
+
 // Phase 4A [metal-tess-TF] — MSL source for the CPU-exact domain-gen
 // port. Shared between the production path (`ensureTessDomainPortLibrary`
 // on `Impl`) and the validation probe (`phaseAProbeTessDomainPort`).
@@ -44409,6 +44545,61 @@ MetalFrameGraph::TessPipelineProbeResult MetalFrameGraph::probeTessellationPipel
 
 bool MetalFrameGraph::encodeMetalTessellationDraw(MetalTessDrawInfo& info) {
     return impl_->encodeMetalTessellationDraw(info);
+}
+
+MetalFrameGraph::TessVertexRecordFit MetalFrameGraph::tessVertexRecordFit(
+    const std::string& vsComputeMSL,
+    const std::string& tcsMSL) {
+    const std::vector<AppGLMslRecordMember> written =
+        appglMslRecordMembers(vsComputeMSL, "main0_out");
+    const std::vector<AppGLMslRecordMember> read =
+        appglMslRecordMembers(tcsMSL, "main0_in");
+    if (written.empty() || read.empty()) {
+        return TessVertexRecordFit::Fits;
+    }
+    std::vector<std::string> readNames;
+    bool readsAll = false;
+    appglMslControlInputReads(tcsMSL, readNames, readsAll);
+    if (!readsAll && readNames.empty()) {
+        return TessVertexRecordFit::Fits;
+    }
+    auto isBuiltIn = [](const AppGLMslRecordMember& member) {
+        return member.name.compare(0, 3, "gl_") == 0;
+    };
+    auto sameMember = [&](const AppGLMslRecordMember& w, const AppGLMslRecordMember& r) {
+        return w.type == r.type &&
+               (!(isBuiltIn(w) || isBuiltIn(r)) || w.name == r.name);
+    };
+    std::vector<std::size_t> writtenOffsets;
+    std::vector<std::size_t> readOffsets;
+    std::size_t writtenStride = 0;
+    std::size_t readStride = 0;
+    if (!appglMslRecordLayout(written, writtenOffsets, writtenStride) ||
+        !appglMslRecordLayout(read, readOffsets, readStride)) {
+        // A member this layout does not know: only the same record will do.
+        if (written.size() != read.size()) {
+            return TessVertexRecordFit::Misplaced;
+        }
+        for (std::size_t i = 0; i < read.size(); ++i) {
+            if (!sameMember(written[i], read[i])) {
+                return TessVertexRecordFit::Misplaced;
+            }
+        }
+        return TessVertexRecordFit::Fits;
+    }
+    for (std::size_t i = 0; i < read.size(); ++i) {
+        if (!readsAll &&
+            std::find(readNames.begin(), readNames.end(), read[i].name) == readNames.end()) {
+            continue;
+        }
+        const auto at = std::find(writtenOffsets.begin(), writtenOffsets.end(), readOffsets[i]);
+        if (at == writtenOffsets.end() ||
+            !sameMember(written[static_cast<std::size_t>(at - writtenOffsets.begin())], read[i])) {
+            return TessVertexRecordFit::Misplaced;
+        }
+    }
+    return writtenStride == readStride ? TessVertexRecordFit::Fits
+                                       : TessVertexRecordFit::FirstRecordOnly;
 }
 
 bool MetalFrameGraph::encodeMetalMeshGSDraw(MetalMeshGSDrawInfo& info) {

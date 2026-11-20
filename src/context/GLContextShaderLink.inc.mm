@@ -2852,6 +2852,8 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         programObject->metalTessVertexNeedsDescriptor = false;
         programObject->tessEvalFragmentNumbersDisagree = false;
         programObject->tessControlEvalRecordsDisagree = false;
+        programObject->tessVertexControlRecordsDisagree = false;
+        programObject->tessVertexControlStridesDisagree = false;
         // Phase 3B [metal-tess-TF] groundwork: release the retained TES-as-
         // compute PSO (populated once the SPIRV-Cross fork patch lands).
         releaseRetainedMetalObject(programObject->metalTessEvalComputePipelineState);
@@ -14407,6 +14409,19 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 tessControlRecordsDisagreeWithEvalInputs(
                     programObject->tessControlMSL,
                     programObject->tessEvalAsComputeMSL);
+            // And whether the control kernel reads the vertex kernel's
+            // records in another layout (the vertex-for-tessellation text is
+            // final since the rewrites above).
+            {
+                const MetalFrameGraph::TessVertexRecordFit fit =
+                    MetalFrameGraph::tessVertexRecordFit(
+                        programObject->tessVertexAsComputeMSL,
+                        programObject->tessControlMSL);
+                programObject->tessVertexControlRecordsDisagree =
+                    fit == MetalFrameGraph::TessVertexRecordFit::Misplaced;
+                programObject->tessVertexControlStridesDisagree =
+                    fit == MetalFrameGraph::TessVertexRecordFit::FirstRecordOnly;
+            }
             // Phase 3B.5 [metal-tess-TF]: reflect the TES output
             // struct layout under the same translator options so the
             // TF-capture encoder can locate each GL-declared TF

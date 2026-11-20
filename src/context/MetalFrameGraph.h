@@ -2062,6 +2062,27 @@ public:
     // diagnostic is recorded via `recordShaderTranslation`.
     bool encodeMetalTessellationDraw(MetalTessDrawInfo& info);
 
+    // Phase 3 hands each record the vertex kernel writes (`main0_out` of
+    // `vsComputeMSL`) to the control kernel, which reads it through its own
+    // input struct (`main0_in` of `tcsMSL`) at that struct's stride; nothing
+    // converts one layout into the other. The members the control kernel
+    // reads are its text's `gl_in[i].m`; `gl_in[i]` used whole, or `spvIn[`
+    // indexed, reads all of them. A member read is in place when the vertex
+    // record has, at its offset, a member of its type that is, when either
+    // is a built-in, the same built-in.
+    //   Fits: either text declares no such struct, the control text reads
+    //     no member, or every member read is in place and the two strides
+    //     are equal.
+    //   FirstRecordOnly: every member read is in place but the strides
+    //     differ, so only the first record (offset 0 in both) reads right.
+    //   Misplaced: a member read is not in place. With a member type the
+    //     layout does not know, only two structs listing the same members in
+    //     order fit.
+    // Reads the two texts only.
+    enum class TessVertexRecordFit { Fits, FirstRecordOnly, Misplaced };
+    static TessVertexRecordFit tessVertexRecordFit(const std::string& vsComputeMSL,
+                                                   const std::string& tcsMSL);
+
     // -------------------------------------------------------------
     // Sprint 3 [metal-mesh-GS] — DESIGN PRIMER (no impl yet)
     // -------------------------------------------------------------

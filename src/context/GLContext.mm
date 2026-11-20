@@ -60477,6 +60477,17 @@ GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(
                                                  synth->tessEvalMSL) ||
         tessControlRecordsDisagreeWithEvalInputs(synth->tessControlMSL,
                                                  synth->tessEvalAsComputeMSL);
+    // And whether the control kernel reads the vertex kernel's records in
+    // another layout.
+    {
+        const MetalFrameGraph::TessVertexRecordFit fit =
+            MetalFrameGraph::tessVertexRecordFit(synth->tessVertexAsComputeMSL,
+                                                 synth->tessControlMSL);
+        synth->tessVertexControlRecordsDisagree =
+            fit == MetalFrameGraph::TessVertexRecordFit::Misplaced;
+        synth->tessVertexControlStridesDisagree =
+            fit == MetalFrameGraph::TessVertexRecordFit::FirstRecordOnly;
+    }
 
     // 5) FS + VS render-form MSL — copy from separable programs (already
     //    translated at separable-link time). Mirror the resolveDrawProgram
@@ -61452,6 +61463,27 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         }
         return false;
     }
+    // The control kernel reads the records the vertex kernel writes through
+    // its own input struct; nothing on this route converts one layout into
+    // the other, so the two must agree (tessVertexControlRecordsDisagree,
+    // recorded with the texts). A compatibility vertex shader that writes
+    // gl_ClipVertex also writes a copy of it for every stage that may follow
+    // and the distances to the enabled clip planes, which makes its record
+    // wider than that of a control shader reading one copy: the control
+    // kernel would read gl_Position from another member. The emulated route
+    // pairs each input with the output that feeds it (GL 4.6 section 7.4.1);
+    // the draw takes it when it can run the program.
+    if (program.metalTessTier == GLProgramObject::MetalTessTier::Phase3 &&
+        program.tessVertexControlRecordsDisagree &&
+        (program.tessellationEmulated || program.tessellationInterpreted)) {
+        if (std::getenv("APPGL_TRACE_TESS")) {
+            std::fprintf(stderr,
+                "[APPGL] tess-draw declined program=%u: the vertex records "
+                "do not match the control inputs\n",
+                static_cast<unsigned>(programName));
+        }
+        return false;
+    }
     if (transformFeedbackActive &&
         (program.gsPresent || !program.geometrySpirv.empty())) {
         return false;
@@ -61575,6 +61607,25 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     if (pv <= 0 || count < pv) return false;
     const GLsizei patchCount = count / pv;
     if (patchCount <= 0) return false;
+    // The draw's complete patches hold patchCount * pv vertex records, and
+    // the control kernel reads record p * pv + j for patch p, vertex j. When
+    // the members it reads are in place but the two records' strides differ
+    // (tessVertexControlStridesDisagree), only record 0 starts where the
+    // vertex kernel put it, so a draw of more than one record is declined
+    // when the emulated route can run the program.
+    if (program.metalTessTier == GLProgramObject::MetalTessTier::Phase3 &&
+        program.tessVertexControlStridesDisagree &&
+        (program.tessellationEmulated || program.tessellationInterpreted) &&
+        static_cast<long long>(patchCount) * pv > 1) {
+        if (std::getenv("APPGL_TRACE_TESS")) {
+            std::fprintf(stderr,
+                "[APPGL] tess-draw declined program=%u: the vertex records "
+                "do not match the control inputs past the first of %lld\n",
+                static_cast<unsigned>(programName),
+                static_cast<long long>(patchCount) * pv);
+        }
+        return false;
+    }
 
     MetalTessDrawInfo info;
     std::vector<GLuint> tessVertexBufferNames;
