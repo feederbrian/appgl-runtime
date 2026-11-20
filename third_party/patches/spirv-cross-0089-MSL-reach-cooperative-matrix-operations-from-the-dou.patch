@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 19 Nov 2026 15:15:26 -0800
-Subject: [PATCH 89/94] MSL: reach cooperative matrix operations from the
+Subject: [PATCH 89/95] MSL: reach cooperative matrix operations from the
  double emulation cases
 
 The emulated-double cases of emit_instruction for OpFConvert, OpFDiv,

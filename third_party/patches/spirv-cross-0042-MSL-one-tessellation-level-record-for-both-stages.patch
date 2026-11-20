@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 21 Sep 2026 22:06:23 -0700
-Subject: [PATCH 42/94] MSL: one tessellation-level record for both stages
+Subject: [PATCH 42/95] MSL: one tessellation-level record for both stages
 
 The full-precision tessellation-level buffer is written by the control
 kernel and read by the evaluation stage. The control stage is translated

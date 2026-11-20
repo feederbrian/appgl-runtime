@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 13:10:13 -0800
-Subject: [PATCH 71/94] Do not take a local array stored twice for a lookup
+Subject: [PATCH 71/95] Do not take a local array stored twice for a lookup
  table
 
 A function-local array that is stored once with a constant in the

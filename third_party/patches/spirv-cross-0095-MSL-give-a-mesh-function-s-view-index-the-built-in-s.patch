@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 20 Nov 2026 04:18:09 -0800
+Subject: [PATCH 95/95] MSL: give a mesh function's view index the built-in's
+ type
+
+A mesh function passes the input built-ins it uses by reference to
+the shader's own main function. Since "MSL: Use builtin types for
+mesh shader input arguments" each of those parameters has the
+built-in's own type, as in every other stage, so the view index
+parameter is a uint reference. The local that holds the view index
+in a mesh function was still declared with the type the module gives
+the variable. A module that declares the view index as a signed
+integer (gl_ViewIndex of GL_EXT_multiview) therefore got an int local
+passed to a uint reference, and Metal refused the mesh function: "no
+matching function for call".
+
+The local now takes the built-in's type, as the emulated draw index
+does. A module that declares the view index unsigned (gl_ViewID_OVR)
+gets the text it got before. The uses in the shader's body already
+convert to the variable's type.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 17 +++++++++--------
+ 1 file changed, 9 insertions(+), 8 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index c8eea132..16910a39 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -23812,20 +23812,21 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+ 				{
+ 					// [appgl-local] A mesh function passes the built-ins it uses by reference
+ 					// to the shader's own main function (emit_mesh_entry_point), whose
+-					// parameter has the variable's type: the view index is a mutable local
+-					// of that type here, as the emulated draw index is. Its value is the
+-					// one the forms below give a const local: 0 without multiview, the
+-					// device index, or the first word of the view mask when the views are
+-					// drawn one at a time.
++					// parameter has the built-in's own type, as an input built-in has in
++					// every other stage (argument_decl): the view index is a mutable local
++					// of that type here, as the emulated draw index is, whatever type the
++					// module declares the variable with. Its value is the one the forms
++					// below give a const local: 0 without multiview, the device index, or
++					// the first word of the view mask when the views are drawn one at a
++					// time.
+ 					entry_func.fixup_hooks_in.push_back([=]() {
+-						auto &view_type = get_variable_data_type(get<SPIRVariable>(var_id));
++						const std::string view_type = builtin_type_decl(BuiltInViewIndex, var_id);
+ 						std::string value = "0";
+ 						if (msl_options.multiview && msl_options.view_index_from_device_index)
+ 							value = convert_to_string(msl_options.device_index);
+ 						else if (msl_options.multiview)
+ 							value = join(to_expression(view_mask_buffer_id), "[0]");
+-						statement(type_to_glsl(view_type), " ", to_expression(var_id), " = ",
+-						          type_to_glsl(view_type), "(", value, ");");
++						statement(view_type, " ", to_expression(var_id), " = ", view_type, "(", value, ");");
+ 					});
+ 				}
+ 				else if (!msl_options.multiview)
+-- 
+2.54.0 (Apple Git-157)
+
