@@ -6,7 +6,9 @@
    derivation uses -- a name missing here makes glslang refuse AppGL's own preamble on
    every shader, so this check has both arms: the lists must be EQUAL as sets.
 3. The preamble is built in exactly one place: one literal of the fragment sample directive.
-6. ES-profile sources bypass both the preamble directives and the setters (glslang's table answers).
+6. ES-profile sources bypass the preamble directives, and the setters give them only the names of
+   reading the framebuffer the extension list does not hold (glslang's table answers for the rest);
+   every front-end shader compiled under the relaxed rules gets the sets.
 5. The implemented-but-unadvertised list (user directives honoured until advertised) names only
    extensions glslang registers and none the preamble already injects.
 4. The compat rewriter still strips GL_ARB_cull_distance and bumps the version: glslang declares
@@ -53,18 +55,30 @@ def main() -> int:
                  f"lenient={len(lenient)} unknown-to-glslang={sorted(lenient - set(names))} also-injected={sorted(lenient & exempt)}")
     # The known-without-macro list must name extensions glslang registers whose macro its desktop
     # preamble does NOT define; the positive control proves the preamble parse sees the macros it does.
+    # A define made only under `if (spvVersion.spv == 0)` is absent when SPIR-V is generated, which the
+    # runtime always does, so it does not count as defined (GL_ARB_bindless_texture).
     m3 = re.search(r'appglGlslangKnownWithoutMacro\(\)\s*\{.*?static const std::vector<std::string> names = \{(.*?)\};', src, re.S)
     gap = set(re.findall(r'"(GL_\w+)"', m3.group(1))) if m3 else set()
     versions_cpp = (ROOT / "third_party" / "glslang" / "glslang" / "MachineIndependent" / "Versions.cpp").read_text()
     desktop = versions_cpp[versions_cpp.find("} else { // !isEsProfile()"):]
-    preamble_macros = set(re.findall(r'#define (GL_\w+) 1', desktop[:desktop.find("if (spvVersion.vulkan")] if "if (spvVersion.vulkan" in desktop else desktop))
+    desktop = desktop[:desktop.find("if (spvVersion.vulkan")] if "if (spvVersion.vulkan" in desktop else desktop
+    non_spirv_only = r'if \(spvVersion\.spv == 0\) \{.*?\}'
+    non_spirv_macros = set(re.findall(r'#define (GL_\w+) 1', "".join(re.findall(non_spirv_only, desktop, re.S))))
+    preamble_macros = set(re.findall(r'#define (GL_\w+) 1', re.sub(non_spirv_only, "", desktop, flags=re.S)))
     ok &= report("known-without-macro-list-correct",
                  bool(gap) and gap <= set(names) and not (gap & preamble_macros) and "GL_ARB_shader_atomic_counters" in preamble_macros,
-                 f"gap={sorted(gap)} unknown-to-glslang={sorted(gap - set(names))} already-defined={sorted(gap & preamble_macros)} preamble-macros={len(preamble_macros)}")
+                 f"gap={sorted(gap)} unknown-to-glslang={sorted(gap - set(names))} already-defined={sorted(gap & preamble_macros)} preamble-macros={len(preamble_macros)} non-spirv-only={sorted(non_spirv_macros)}")
     bypass_preamble = "appglSourceIsEsProfile(source)\n        ? std::string()" in src
-    bypass_setters = "if (appglSourceIsEsProfile(source)) {\n        return;" in src
-    ok &= report("es-profile-answered-by-glslang", bypass_preamble and bypass_setters and src.count("appglApplyExtensionSets(") == 3,
-                 f"preamble bypass {bypass_preamble}, setter bypass {bypass_setters}, call sites {src.count('appglApplyExtensionSets(') - 1}")
+    # The ES branch of the setters sets only appglEsUnadvertisedExtensions() and returns before the
+    # desktop sets; the call sites are the front-end shaders compiled under the relaxed rules.
+    setter = re.search(r'void appglApplyExtensionSets\(.*?\n\}\n', src, re.S)
+    es_branch = re.search(r'if \(appglSourceIsEsProfile\(source\)\) \{(.*?)\n    \}', setter.group(0), re.S) if setter else None
+    es_code = re.sub(r'//[^\n]*', "", es_branch.group(1)).split() if es_branch else []
+    bypass_setters = es_code == ["shader.setAppGLUnadvertisedExtensions(appglEsUnadvertisedExtensions());", "return;"]
+    call_sites = src.count("appglApplyExtensionSets(") - 1
+    relaxed_shaders = src.count("setEnvInputVulkanRulesRelaxed()")
+    ok &= report("es-profile-answered-by-glslang", bypass_preamble and bypass_setters and call_sites > 0 and call_sites == relaxed_shaders,
+                 f"preamble bypass {bypass_preamble}, setter bypass {bypass_setters}, call sites {call_sites}, relaxed front-end shaders {relaxed_shaders}")
     ok &= report("single-preamble-builder", src.count("#extension GL_ARB_sample_shading : enable") == 1,
                  f"literal count {src.count('#extension GL_ARB_sample_shading : enable')}")
     # glslang declares gl_CullDistance only from GLSL 4.50, so a shader that requires the
