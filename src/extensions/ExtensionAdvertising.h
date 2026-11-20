@@ -141,8 +141,8 @@ bool intelBlackholeRenderRequested();
 // TEXTURE_COMPARE_MODE with COMPARE_R_TO_TEXTURE and the eight functions
 // of TEXTURE_COMPARE_FUNC, in a context of the compatibility profile;
 // GL_EXT_shadow_funcs requires GL_ARB_shadow. The extensions add nothing
-// to the shading language. False unless APPGL_ADVERTISE_ARB_SHADOW=1 (and
-// APPGL_ADVERTISE_EXT_SHADOW_FUNCS=1 for the second): while one is false
+// to the shading language. True unless APPGL_ADVERTISE_ARB_SHADOW=0 (and
+// APPGL_ADVERTISE_EXT_SHADOW_FUNCS=0 for the second): while one is false
 // its name is not advertised and its shading-language macro is undefined;
 // the state is core and is accepted either way.
 bool arbShadowRequested();
