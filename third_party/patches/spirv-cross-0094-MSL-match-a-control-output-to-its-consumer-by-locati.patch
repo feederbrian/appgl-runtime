@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 20 Nov 2026 03:01:37 -0800
+Subject: [PATCH 94/94] MSL: match a control output to its consumer by location
+ as well
+
+The option split_tcs_outputs_by_consumption keeps in the per-control-
+point record only the control outputs the evaluation stage reads and
+moves the others to threadgroup memory. Whether an output is read was
+decided by name alone: an output stayed only when an evaluation input
+passed to add_msl_shader_output carried its name.
+
+An output and an input that both have a location match by that
+location whatever their names, and a SPIR-V module's interface matches
+by location only (GL 4.6 sections 7.4.1 and 7.4.2). A control shader
+writing `layout(location = 0) out vec4 color_out[]` for an evaluation
+shader reading `layout(location = 0) in vec4 color_in[]` therefore lost
+color_out to threadgroup memory: the record the control kernel writes
+had no color while the evaluation function's record began with one, so
+the evaluation stage read every member, gl_Position included, from the
+wrong offset. The consumer entry also made a padding variable for
+location 0, which was masked in turn and declared as a 65536-element
+threadgroup array per patch.
+
+When no consumer input carries an output's name, keep the output if a
+consumer entry that no output claims by name sits at its location and
+component. Outputs matched by name, and outputs without a location, are
+classified as before.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index db74e546..c8eea132 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -28009,8 +28009,9 @@ void CompilerMSL::analyze_sampled_image_usage()
+ //
+ // Walks the SPIR-V module's TCS user-varying outputs and partitions them
+ // into two classes:
+-//  * TES-consumed — at least one location in `outputs_by_location` (or
+-//    builtin in `outputs_by_builtin`) matches. Left untouched; will land
++//  * TES-consumed — an entry of `outputs_by_location` (or
++//    `outputs_by_builtin`) carries its name, or, when no output claims an
++//    entry by name, sits at its location. Left untouched; will land
+ //    in main0_out / the per-CP device buffer.
+ //  * TCS-internal — no match in the API-set maps. Marked masked via
+ //    `mask_stage_output_by_location`. The existing
+@@ -28107,6 +28108,17 @@ void CompilerMSL::classify_tcs_outputs_by_consumption()
+ 		if (consumed_names.count(name))
+ 			return; // TES-consumed, leave in main0_out.
+ 
++		// An output and an input that both have a location match by that
++		// location, whatever their names (a SPIR-V module's interface
++		// matches by location alone), so a consumer input named otherwise
++		// still reads this output. The entries the dedup above leaves are
++		// the consumer inputs no output of this shader claims by name; one
++		// at this output's location and component consumes it.
++		if (has_decoration(var.self, DecorationLocation) &&
++		    outputs_by_location.count({ get_decoration(var.self, DecorationLocation),
++		                                get_decoration(var.self, DecorationComponent) }))
++			return; // TES-consumed by location, leave in main0_out.
++
+ 		// TCS-internal: assign a synthetic Location decoration (high
+ 		// range, won't collide with natural varying locations) and add
+ 		// to masked_output_locations via mask_stage_output_by_location.
+-- 
+2.54.0 (Apple Git-157)
+

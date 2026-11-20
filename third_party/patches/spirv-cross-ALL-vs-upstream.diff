@@ -2154,7 +2154,7 @@ index 5803b58f..3827478b 100644
  	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
  	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 2d555f8b..db74e546 100644
+index 2d555f8b..c8eea132 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -26,6 +26,8 @@
@@ -13373,7 +13373,7 @@ index 2d555f8b..db74e546 100644
  			return (type.width / 8) * (vecsize == 3 ? 4 : vecsize);
  		}
  	}
-@@ -19359,6 +28004,138 @@ void CompilerMSL::analyze_sampled_image_usage()
+@@ -19359,6 +28004,150 @@ void CompilerMSL::analyze_sampled_image_usage()
  	}
  }
  
@@ -13382,8 +13382,9 @@ index 2d555f8b..db74e546 100644
 +//
 +// Walks the SPIR-V module's TCS user-varying outputs and partitions them
 +// into two classes:
-+//  * TES-consumed — at least one location in `outputs_by_location` (or
-+//    builtin in `outputs_by_builtin`) matches. Left untouched; will land
++//  * TES-consumed — an entry of `outputs_by_location` (or
++//    `outputs_by_builtin`) carries its name, or, when no output claims an
++//    entry by name, sits at its location. Left untouched; will land
 +//    in main0_out / the per-CP device buffer.
 +//  * TCS-internal — no match in the API-set maps. Marked masked via
 +//    `mask_stage_output_by_location`. The existing
@@ -13480,6 +13481,17 @@ index 2d555f8b..db74e546 100644
 +		if (consumed_names.count(name))
 +			return; // TES-consumed, leave in main0_out.
 +
++		// An output and an input that both have a location match by that
++		// location, whatever their names (a SPIR-V module's interface
++		// matches by location alone), so a consumer input named otherwise
++		// still reads this output. The entries the dedup above leaves are
++		// the consumer inputs no output of this shader claims by name; one
++		// at this output's location and component consumes it.
++		if (has_decoration(var.self, DecorationLocation) &&
++		    outputs_by_location.count({ get_decoration(var.self, DecorationLocation),
++		                                get_decoration(var.self, DecorationComponent) }))
++			return; // TES-consumed by location, leave in main0_out.
++
 +		// TCS-internal: assign a synthetic Location decoration (high
 +		// range, won't collide with natural varying locations) and add
 +		// to masked_output_locations via mask_stage_output_by_location.
@@ -13512,7 +13524,7 @@ index 2d555f8b..db74e546 100644
  void CompilerMSL::analyze_workgroup_variables()
  {
  	ir.for_each_typed_id<SPIRVariable>([&](uint32_t, SPIRVariable &var) {
-@@ -19450,6 +28227,33 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19450,6 +28239,33 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		suppress_missing_prototypes = true;
  		break;
  
@@ -13546,7 +13558,7 @@ index 2d555f8b..db74e546 100644
  	case OpDemoteToHelperInvocationEXT:
  		uses_discard = true;
  		break;
-@@ -19473,7 +28277,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19473,7 +28289,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		check_resource_write(args[0]);
  		break;
  
@@ -13555,7 +13567,7 @@ index 2d555f8b..db74e546 100644
  	case OpAtomicExchange:
  	case OpAtomicCompareExchange:
  	case OpAtomicCompareExchangeWeak:
-@@ -19489,6 +28293,8 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19489,6 +28305,8 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  	case OpAtomicAnd:
  	case OpAtomicOr:
  	case OpAtomicXor:
@@ -13564,7 +13576,7 @@ index 2d555f8b..db74e546 100644
  	{
  		uses_atomics = true;
  		auto it = image_pointers_emulated.find(args[2]);
-@@ -19498,13 +28304,19 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19498,13 +28316,19 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  			self.atomic_image_vars_emulated.insert(it->second);
  		}
  		else
@@ -13584,7 +13596,7 @@ index 2d555f8b..db74e546 100644
  		auto it = image_pointers_emulated.find(args[0]);
  		if (it != image_pointers_emulated.end())
  		{
-@@ -19554,6 +28366,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19554,6 +28378,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		}
  		break;
  
@@ -13607,7 +13619,7 @@ index 2d555f8b..db74e546 100644
  	case OpGroupNonUniformFAdd:
  	case OpGroupNonUniformFMul:
  	case OpGroupNonUniformFMin:
-@@ -19750,6 +28578,33 @@ void CompilerMSL::OpCodePreprocessor::check_resource_write(uint32_t var_id)
+@@ -19750,6 +28590,33 @@ void CompilerMSL::OpCodePreprocessor::check_resource_write(uint32_t var_id)
  // Returns an enumeration of a SPIR-V function that needs to be output for certain Op codes.
  CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op opcode, const uint32_t *args, uint32_t length)
  {
@@ -13641,7 +13653,7 @@ index 2d555f8b..db74e546 100644
  	switch (opcode)
  	{
  	case OpSMod:
-@@ -19798,6 +28653,8 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19798,6 +28665,8 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  	case OpAtomicAnd:
  	case OpAtomicOr:
  	case OpAtomicXor:
@@ -13650,7 +13662,7 @@ index 2d555f8b..db74e546 100644
  	case OpAtomicLoad:
  	case OpAtomicStore:
  	{
-@@ -19805,8 +28662,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19805,8 +28674,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  		if (it != image_pointers_emulated.end())
  		{
  			uint32_t tid = get<SPIRVariable>(it->second).basetype;
@@ -13665,7 +13677,7 @@ index 2d555f8b..db74e546 100644
  		}
  		break;
  	}
-@@ -19842,6 +28703,16 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19842,6 +28715,16 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  				return SPVFuncImplFindUMsb;
  			case GLSLstd450SSign:
  				return SPVFuncImplSSign;
@@ -13682,7 +13694,7 @@ index 2d555f8b..db74e546 100644
  			case GLSLstd450Reflect:
  			{
  				auto &type = get<SPIRType>(args[0]);
-@@ -20029,6 +28900,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
+@@ -20029,6 +28912,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
  		else
  			return mbr_meta1.location < mbr_meta2.location;
  	}
@@ -13731,7 +13743,7 @@ index 2d555f8b..db74e546 100644
  	else
  		return mbr_meta1.offset < mbr_meta2.offset;
  }
-@@ -21143,10 +30056,732 @@ void CompilerMSL::emit_mesh_entry_point()
+@@ -21143,10 +30068,732 @@ void CompilerMSL::emit_mesh_entry_point()
  	ir.default_entry_point = func_id;
  }
  
@@ -14464,7 +14476,7 @@ index 2d555f8b..db74e546 100644
  	// predefined thread count or zero, if specialization constant is in use
  	uint32_t num_invocations = 0;
  	if (mode.workgroup_size.id_x == 0 && mode.workgroup_size.id_y == 0 && mode.workgroup_size.id_z == 0)
-@@ -21157,7 +30792,11 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21157,7 +30804,11 @@ void CompilerMSL::emit_mesh_outputs()
  	begin_scope();
  	statement("return;");
  	end_scope();
@@ -14477,7 +14489,7 @@ index 2d555f8b..db74e546 100644
  
  	statement("const uint spvThreadCount [[maybe_unused]] = (gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);");
  
-@@ -21187,6 +30826,15 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21187,6 +30838,15 @@ void CompilerMSL::emit_mesh_outputs()
  			if (orig_var == 0 && orig_id == (~0u))
  				continue;
  
@@ -14493,7 +14505,7 @@ index 2d555f8b..db74e546 100644
  			auto &orig = get<SPIRVariable>(orig_var);
  			auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -21226,21 +30874,35 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21226,21 +30886,35 @@ void CompilerMSL::emit_mesh_outputs()
  					// Declare the Clip/CullDistance as [[user(clip/cullN)]].
  					const uint32_t orig_index = get_member_decoration(type_vert.self, index, DecorationIndex);
  					access += "[" + to_string(orig_index) + "]";
@@ -14532,7 +14544,7 @@ index 2d555f8b..db74e546 100644
  			if (options.vertex.flip_vert_y && builtin == BuiltInPosition)
  			{
  				statement("spvV.", to_member_name(type_vert, index), ".y = -(", "spvV.",
-@@ -21253,7 +30915,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21253,7 +30927,17 @@ void CompilerMSL::emit_mesh_outputs()
  
  	if (mesh_out_per_primitive != 0 || builtin_mesh_primitive_indices_id != 0)
  	{
@@ -14551,7 +14563,7 @@ index 2d555f8b..db74e546 100644
  		{
  			statement("for (uint spvPI = gl_LocalInvocationIndex; spvPI < spvMeshSizes.y; spvPI += spvThreadCount)");
  		}
-@@ -21267,7 +30939,7 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21267,7 +30951,7 @@ void CompilerMSL::emit_mesh_outputs()
  
  		begin_scope();
  
@@ -14560,7 +14572,7 @@ index 2d555f8b..db74e546 100644
  		{
  			if (mode.flags.get(ExecutionModeOutputTrianglesEXT))
  			{
-@@ -21296,6 +30968,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21296,6 +30980,17 @@ void CompilerMSL::emit_mesh_outputs()
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
  				uint32_t orig_id =
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
@@ -14578,7 +14590,7 @@ index 2d555f8b..db74e546 100644
  				auto &orig = get<SPIRVariable>(orig_var);
  				auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -21325,19 +31008,54 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21325,19 +31020,54 @@ void CompilerMSL::emit_mesh_outputs()
  				}
  				auto &elem_type = get_variable_element_type(orig);
  				uint32_t part = get_member_decoration(type_prim.self, index, DecorationIndex);
