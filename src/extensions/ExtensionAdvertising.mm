@@ -988,6 +988,21 @@ bool intelBlackholeRenderRequested() {
     return enabled;
 }
 
+bool arbShadowRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-shadow", {},
+        {"APPGL_ADVERTISE_ARB_SHADOW"}, false);
+    return enabled;
+}
+
+bool extShadowFuncsRequested() {
+    static const bool enabled = arbShadowRequested() &&
+        feature_flags::isBooleanFlagEnabled(
+            "advertise-ext-shadow-funcs", {},
+            {"APPGL_ADVERTISE_EXT_SHADOW_FUNCS"}, false);
+    return enabled;
+}
+
 bool nvPrimitiveRestartRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-primitive-restart", {},

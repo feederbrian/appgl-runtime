@@ -136,6 +136,18 @@ bool arbVertexType10f11f11fRevRequested();
 // INVALID_ENUM.
 bool intelBlackholeRenderRequested();
 
+// GL_ARB_shadow and GL_EXT_shadow_funcs: the depth texture comparison of
+// fixed-function texture lookups (GL 4.6 compatibility section 8.23.1),
+// TEXTURE_COMPARE_MODE with COMPARE_R_TO_TEXTURE and the eight functions
+// of TEXTURE_COMPARE_FUNC, in a context of the compatibility profile;
+// GL_EXT_shadow_funcs requires GL_ARB_shadow. The extensions add nothing
+// to the shading language. False unless APPGL_ADVERTISE_ARB_SHADOW=1 (and
+// APPGL_ADVERTISE_EXT_SHADOW_FUNCS=1 for the second): while one is false
+// its name is not advertised and its shading-language macro is undefined;
+// the state is core and is accepted either way.
+bool arbShadowRequested();
+bool extShadowFuncsRequested();
+
 // GL_NV_primitive_restart: PrimitiveRestartNV between Begin and End,
 // PrimitiveRestartIndexNV, and PRIMITIVE_RESTART_NV as client state
 // (Enable / DisableClientState, IsEnabled, the Get commands), all over

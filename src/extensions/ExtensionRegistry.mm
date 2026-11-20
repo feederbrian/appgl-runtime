@@ -498,6 +498,15 @@ void seedBaseExtensions(RegistryState& state) {
         if (extTextureLodBiasRequested()) {
             state.activeExtensions.push_back("GL_EXT_texture_lod_bias");
         }
+        // GL_ARB_shadow and GL_EXT_shadow_funcs, each while its flag is on:
+        // the depth texture comparison of the fixed-function texture
+        // lookups (compatibility section 8.23.1).
+        if (arbShadowRequested()) {
+            state.activeExtensions.push_back("GL_ARB_shadow");
+        }
+        if (extShadowFuncsRequested()) {
+            state.activeExtensions.push_back("GL_EXT_shadow_funcs");
+        }
         // GL_NV_primitive_restart, while its flag is on: its enable is
         // client vertex-array state and its restart command works between
         // Begin and End, both of the compatibility profile.
