@@ -249,6 +249,208 @@ static bool appglBuildBaseVertexGenericClientDraw(
     return true;
 }
 
+// GL 4.6 compatibility sections 10.3.9, 10.3.10 and 10.4: the base-vertex
+// element draws (DrawElementsBaseVertex, DrawRangeElements and its base-vertex
+// form, MultiDrawElementsBaseVertex and the instanced element draws) source
+// the generic arrays of a compatibility context from client memory, or from
+// any combination of client memory and buffer objects, as DrawElements does.
+// When the program reads a client array, every array it reads is copied, each
+// from its own source, into a snapshot of the vertex records the draw's
+// elements name: element plus basevertex, the vertex number gl_VertexID reads.
+// An element is compared with the primitive restart index before basevertex
+// is added (section 10.3.6): the elements of each segment are drawn as
+// glDrawElements draws them. The draw is encoded from the snapshot; a draw
+// the snapshot refuses keeps the routes it had (false). True when the draw is
+// encoded or has no primitive to draw.
+template <typename ContextT, typename ImplT>
+static bool appglDrawBaseVertexElementsFromClientSnapshot(
+    ContextT& context,
+    ImplT& impl,
+    GLProgramObject& program,
+    GLuint programName,
+    GLuint drawID,
+    GLenum mode,
+    GLenum type,
+    GLenum effectiveType,
+    const void* effectivePtr,
+    GLsizei count,
+    GLint basevertex,
+    GLsizei instanceCount,
+    GLuint baseInstance,
+    GLuint vaoName,
+    GLVertexArrayObject& vao,
+    const char* label)
+{
+    if (!appglCompatProfileEnabled() || effectivePtr == nullptr || count <= 0 ||
+        program.gsPresent || program.hasTessellation ||
+        program.geometryEmulated || program.tessellationEmulated ||
+        program.tessellationInterpreted || program.needsCullDistancePrepass ||
+        context.isTransformFeedbackActive() ||
+        !appglProgramReadsEnabledClientArray(program, vao)) {
+        return false;
+    }
+    std::vector<std::uint32_t> restartExpanded;
+    GLenum drawMode = mode;
+    const bool useRestartExpansion = buildPrimitiveRestartExpandedElements(
+        mode, type, effectiveType, effectivePtr, count, *impl.state,
+        restartExpanded, drawMode);
+    if (useRestartExpansion && restartExpanded.empty()) {
+        return true;
+    }
+    std::uint32_t restartValue = 0;
+    const bool restartEnabled = !useRestartExpansion &&
+        primitiveRestartValueForIndexedDraw(*impl.state, type, restartValue);
+    const GLsizei elementCount = useRestartExpansion
+        ? static_cast<GLsizei>(restartExpanded.size()) : count;
+    std::vector<std::uint32_t> vertexNumbers(
+        static_cast<std::size_t>(elementCount));
+    for (GLsizei i = 0; i < elementCount; ++i) {
+        const std::uint32_t element = useRestartExpansion
+            ? restartExpanded[static_cast<std::size_t>(i)]
+            : readElementIndexU32(effectivePtr, effectiveType, i);
+        // A restart index the expansion left (a topology it does not
+        // segment) is never fetched as a vertex.
+        if (restartEnabled && element == restartValue) {
+            return false;
+        }
+        const std::int64_t vertexNumber = static_cast<std::int64_t>(element) +
+            static_cast<std::int64_t>(basevertex);
+        if (vertexNumber < 0 ||
+            vertexNumber > static_cast<std::int64_t>(
+                std::numeric_limits<std::uint32_t>::max())) {
+            return false;
+        }
+        vertexNumbers[static_cast<std::size_t>(i)] =
+            static_cast<std::uint32_t>(vertexNumber);
+    }
+    const AppGLGenericArraySources arraySources =
+        appglGenericArraySourcesOf(impl);
+    AppGLGenericClientSnapshot snapshot;
+    if (!appglBuildGenericClientSnapshot(
+            program, vao, impl.immediateDoubleAttribs.data(),
+            impl.immediateDoubleAttribs.size(), 0, elementCount,
+            vertexNumbers.data(), GL_UNSIGNED_INT, snapshot,
+            instanceCount, baseInstance,
+            /*convertAndInstanceArrays=*/true, &arraySources)) {
+        return false;
+    }
+    appglTraceGenericClientSnapshotDraw(label, snapshot);
+
+    // The draw overwrites the reusable draw record the draw-preparation memo
+    // keeps.
+    impl.drawPrepMemo.valid = false;
+    TranslatedDrawInfo& tdi = reusableTranslatedDrawInfo();
+    tdi.mode = drawMode;
+    tdi.vertexCount = elementCount;
+    tdi.baseVertex = 0;
+    tdi.shaderBaseVertex = basevertex;
+    tdi.instanceCount = instanceCount;
+    tdi.baseInstance = baseInstance;
+    tdi.vertexData = snapshot.vertexBytes.empty()
+        ? nullptr : snapshot.vertexBytes.data();
+    tdi.vertexDataByteCount = snapshot.vertexBytes.size();
+    tdi.vertexStride = snapshot.vertexStride;
+    tdi.metalVertexBuffer = nullptr;
+    tdi.metalVertexBufferOffset = 0;
+    tdi.glVertexBuffer = 0;
+    tdi.indices = vertexNumbers.data();
+    tdi.indexCount = elementCount;
+    tdi.indexType = GL_UNSIGNED_INT;
+    tdi.glIndexBuffer = 0;
+    tdi.metalIndexBuffer = nullptr;
+    tdi.metalIndexBufferOffset = 0;
+    tdi.vertexAttributeLayouts = std::move(snapshot.layouts);
+    for (auto& buffer : snapshot.instancedBuffers) {
+        tdi.extraVertexBuffers.push_back(std::move(buffer));
+    }
+    phase2PlanInvalidateVaoLayoutSegmentHash(tdi);
+
+    populateTranslatedDrawFixedFunctionState(
+        tdi, *impl.state,
+        effectiveFragmentShadingRateForProgram(context, &program),
+        &context);
+    assignTranslatedDrawProgramMsl(tdi, program);
+    tdi.vertexReflection = &program.vertexReflection;
+    tdi.fragmentReflection = &program.fragmentReflection;
+    tdi.pipelineStateOut = &program.metalPipelineState;
+    tdi.pipelineColorFormatOut = &program.metalPipelineColorFormat;
+    tdi.pipelineStateCacheOut = &program.metalPipelineStateCache;
+    tdi.pipelineStateCacheLastUseOut = &program.metalPipelineStateCacheLastUse;
+    tdi.pipelineStateCacheHighWaterOut =
+        &program.metalPipelineStateCacheHighWater;
+    tdi.pipelineStateCacheHitsOut = &program.metalPipelineStateCacheHits;
+    tdi.pipelineStateCacheMissesOut = &program.metalPipelineStateCacheMisses;
+    tdi.pipelineStateCacheEvictionsOut =
+        &program.metalPipelineStateCacheEvictions;
+    tdi.metalVertexFunction = program.metalVertexFunction;
+    tdi.metalFragmentFunction = program.metalFragmentFunction;
+    tdi.metalVertexFunctionOut = &program.metalVertexFunction;
+    tdi.metalFragmentFunctionOut = &program.metalFragmentFunction;
+    applyShadeModelFlatColorsVariant(tdi, program, impl.fixedFunctionShadeModel);
+    tdi.program = programName;
+    tdi.pipelineEmulationFragmentProgram =
+        program.pipelineEmulationFragmentProgram;
+
+    logStateResolveCostClass(label, programName, vaoName, tdi,
+                             vao.attributes.size());
+    const double bindingConstructionUniformPackUs =
+        impl.prepareBindingConstructionUniformBuffers(
+            program, programName, drawID, tdi, label);
+    impl.resolveBindingConstructionForTranslatedDraw(
+        program, tdi, bindingConstructionUniformPackUs);
+    {
+        GLsizei fboW = 0, fboH = 0;
+        void* fboDSTex = nullptr;
+        std::uint32_t fboArrayLen = 0;
+        std::uint32_t fboDSSlice = 0;
+        std::uint32_t fboDSLevel = 0;
+        std::array<void*, 7> extraColTex = {};
+        std::array<std::uint32_t, 8> colSlices = {};
+        std::array<std::uint32_t, 8> colLevels = {};
+        std::array<TranslatedDrawInfo::FboColorAlphaMode, 8> colAlphaModes = {};
+        void* fboColTex = impl.resolveFBOColorTarget(
+            fboW, fboH, fboDSTex, &fboArrayLen,
+            &extraColTex, &colSlices, &colLevels,
+            &colAlphaModes,
+            &fboDSSlice, &fboDSLevel);
+        if (fboColTex != nullptr || fboDSTex != nullptr ||
+            std::any_of(extraColTex.begin(), extraColTex.end(),
+                        [](void* tex) { return tex != nullptr; })) {
+            tdi.fboColorTexture = fboColTex;
+            tdi.fboAdditionalColorTextures = extraColTex;
+            tdi.fboColorSlices = colSlices;
+            tdi.fboColorLevels = colLevels;
+            tdi.fboColorAlphaModes = colAlphaModes;
+            tdi.fboColorArrayLength = fboArrayLen;
+            tdi.fboDepthStencilTexture = fboDSTex;
+            tdi.fboStencilTexture = impl.resolveFBOSeparateStencilTarget(
+                &tdi.fboStencilSlice, &tdi.fboStencilLevel);
+            tdi.fboDepthStencilSlice = fboDSSlice;
+            tdi.fboDepthStencilLevel = fboDSLevel;
+            tdi.fboWidth = fboW;
+            tdi.fboHeight = fboH;
+        }
+    }
+    thread_local std::string pipelineBuildError;
+    pipelineBuildError.clear();
+    tdi.pipelineBuildErrorOut = &pipelineBuildError;
+    // The snapshot holds every input the program reads, its disabled ones at
+    // their current values.
+    const TranslatedDrawPreflightSnapshot preflight =
+        makeTranslatedDrawPreflightSnapshot(
+            vaoName, &vao, /*genericVertexAttributesPrepared=*/true);
+    if (impl.encodeTranslatedDrawAndMarkFbo(tdi, &preflight)) {
+        return true;
+    }
+    if (reportTranslatedFallbackOnce(&program, programName,
+            TranslatedFallbackGate::EncodeFailed, label, vaoName,
+            vao.attributes.size(), 0, snapshot.vertexBytes.size())) {
+        recordPipelineBuildFailureOnce(&program, programName,
+                                       pipelineBuildError);
+    }
+    return false;
+}
+
 bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const void* indices, GLint basevertex, GLuint drawID, bool forceDrawPrepReset) {
     AssemblyDrawScope assemblyScope(*this, "glDrawElementsBaseVertex");
     if (!assemblyScope.proceed()) {
@@ -756,6 +958,15 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
             GLBufferObject* vbo = (vaoLayout.primaryBufferName != 0)
                 ? impl_->objects->buffers().get(vaoLayout.primaryBufferName)
                 : nullptr;
+            // A program that reads a client array draws from the generic
+            // client snapshot, every array from its own source.
+            if (appglDrawBaseVertexElementsFromClientSnapshot(
+                    *this, *impl_, *program, programName, drawID, mode, type,
+                    effectiveType, effectivePtr, count, basevertex,
+                    /*instanceCount=*/1, /*baseInstance=*/0, vaoName, *vao,
+                    "drawElementsBaseVertex-client-snapshot")) {
+                return true;
+            }
             if (vbo == nullptr) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::NullVBO, "drawElementsBaseVertex",
@@ -1785,6 +1996,17 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                     recordPipelineBuildFailureOnce(
                         program, programName, pipelineBuildError);
                 }
+            }
+            // A client array the packed draw above does not take (another
+            // type, a buffer array beside it, a vertex number the program
+            // reads): the generic client snapshot, every array from its own
+            // source.
+            if (appglDrawBaseVertexElementsFromClientSnapshot(
+                    *this, *impl_, *program, programName, drawID, mode, type,
+                    effectiveType, effectivePtr, count, basevertex,
+                    instancecount, baseinstance, vaoName, *vao,
+                    "drawElementsInstancedBaseVertex-client-snapshot")) {
+                return true;
             }
             if (vbo == nullptr) {
                 reportTranslatedFallbackOnce(program, programName,
