@@ -370,6 +370,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (extVertexArrayBgraRequested()) {
         appendExtensionIfMissing(state, "GL_EXT_vertex_array_bgra");
     }
+    // GL_EXT_bgra, in either profile, while its flag is on: the BGR and
+    // BGRA pixel formats are core from GL 1.2.
+    if (extBgraRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_bgra");
+    }
     // GL_NV_compute_shader_derivatives, in either profile, while its flag is
     // on: the front end honours the directive and keeps the macro exactly
     // while the name is in this list.

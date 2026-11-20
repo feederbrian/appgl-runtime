@@ -283,6 +283,18 @@ bool arbVertexArrayBgraRequested();
 // True unless APPGL_ADVERTISE_EXT_VERTEX_ARRAY_BGRA=0.
 bool extVertexArrayBgraRequested();
 
+// GL_EXT_bgra: the pixel formats BGR and BGRA, whose groups hold blue, green
+// and red, and blue, green, red and alpha. The extension's text adds them to
+// DrawPixels, ReadPixels, TexImage1D, TexImage2D and GetTexImage; they are
+// core from GL 1.2, and GL 4.6 takes them in every command with a colour
+// format (core table 8.3, compatibility table 8.8). The name is listed in
+// either profile; DrawPixels is a command of the compatibility profile
+// only. The extension adds nothing to the shading language. While it is
+// false the name is not advertised and its shading-language macro is
+// undefined; the formats are accepted either way.
+// False unless APPGL_ADVERTISE_EXT_BGRA=1.
+bool extBgraRequested();
+
 // GL_NV_shader_atomic_int64: the atomic memory functions on 64-bit signed and
 // unsigned integers in buffer and shared variables. False unless
 // APPGL_ADVERTISE_NV_SHADER_ATOMIC_INT64=1: while it is false the name is not
