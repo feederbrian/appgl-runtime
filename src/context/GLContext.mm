@@ -63072,12 +63072,16 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
 // array of the draw uses: a buffer mapped for persistent writing is read
 // through the storage the mapping addresses, any other through its CPU copy.
 //
-// Float arrays read by float inputs are copied. Another array type, an
-// input at a location the fixed-function record already feeds, an input the
-// vertex function numbers apart from its attribute location, a copy above
-// the size limit or more vertex buffers than the slots below the uniform
-// buffers refuses the draw (false), and the caller keeps its other routes.
-// Inputs whose arrays are disabled are left to the current-value pass.
+// Float arrays read by float inputs are copied. An array of another type
+// VertexAttribPointer takes is converted for a float input to four floats an
+// element by its integer handling (table 10.3: cast, or normalized when the
+// flag is TRUE; BGRA and the packed words as section 10.3.2 lays them out),
+// the components it does not supply (0, 0, 0, 1). An integer array, an input
+// at a location the fixed-function record already feeds, an input the vertex
+// function numbers apart from its attribute location, a copy above the size
+// limit or more vertex buffers than the slots below the uniform buffers
+// refuses the draw (false), and the caller keeps its other routes. Inputs
+// whose arrays are disabled are left to the current-value pass.
 static bool appendEnabledGenericArrayBuffers(
     TranslatedDrawInfo& tdi,
     const GLProgramObject& program,
@@ -63099,6 +63103,12 @@ static bool appendEnabledGenericArrayBuffers(
         std::size_t stride = 0;
         const std::uint8_t* base = nullptr;
         std::size_t availableBytes = 0;
+        // An array of another type than float, converted as it is read:
+        // its type, its flag and the bytes of one element in its storage.
+        bool converted = false;
+        GLenum type = GL_FLOAT;
+        bool normalized = false;
+        std::size_t sourceBytes = 0;
     };
     std::vector<Source> sources;
     for (const auto& input : program.vertexReflection.vertexInputs) {
@@ -63113,10 +63123,16 @@ static bool appendEnabledGenericArrayBuffers(
         const bool floatInput =
             input.type == GL_FLOAT || input.type == GL_FLOAT_VEC2 ||
             input.type == GL_FLOAT_VEC3 || input.type == GL_FLOAT_VEC4;
+        const bool floatArray = attr.type == GL_FLOAT;
+        const std::size_t convertedBytes = floatArray
+            ? 0u : appglLegacyClientArrayElementSize(attr.type, attr.size);
         if (input.containsFp64 || !floatInput ||
             input.location != input.sourceLocation ||
-            attr.type != GL_FLOAT || attr.integer || attr.longData ||
-            attr.size < 1 || attr.size > 4 ||
+            (!floatArray && convertedBytes == 0) ||
+            attr.integer || attr.longData ||
+            (floatArray ? (attr.size < 1 || attr.size > 4)
+                        : ((attr.size < 1 || attr.size > 4) &&
+                           !appglVertexArraySizeIsBgra(attr.size))) ||
             translatedDrawHasVertexLayoutAt(tdi, input.location)) {
             return false;
         }
@@ -63133,8 +63149,13 @@ static bool appendEnabledGenericArrayBuffers(
         source.location = input.location;
         source.size = attr.size;
         source.divisor = effectiveVertexAttribDivisor(attr, vao);
-        source.elementBytes =
-            static_cast<std::size_t>(attr.size) * sizeof(GLfloat);
+        source.converted = !floatArray;
+        source.type = attr.type;
+        source.normalized = attr.normalized != GL_FALSE;
+        source.sourceBytes = convertedBytes;
+        source.elementBytes = floatArray
+            ? static_cast<std::size_t>(attr.size) * sizeof(GLfloat)
+            : 4u * sizeof(GLfloat);
         source.stride = resolved.stride;
         if (source.stride == 0) {
             return false;
@@ -63214,7 +63235,7 @@ static bool appendEnabledGenericArrayBuffers(
             layout.location = source.location;
             layout.offset = recordBytes;
             layout.glType = GL_FLOAT;
-            layout.glComponentCount = source.size;
+            layout.glComponentCount = source.converted ? 4 : source.size;
             layout.glNormalized = GL_FALSE;
             layout.glIsInteger = false;
             buffer.attributes.push_back(layout);
@@ -63241,6 +63262,23 @@ static bool appendEnabledGenericArrayBuffers(
                 static_cast<std::size_t>(index) * recordBytes;
             for (const auto& source : sources) {
                 if (source.divisor != divisor) {
+                    continue;
+                }
+                if (source.converted) {
+                    // The reader checks the element against the storage.
+                    static constexpr float kDefaults[4] = {
+                        0.0f, 0.0f, 0.0f, 1.0f};
+                    float value[4] = {};
+                    if (index > std::numeric_limits<GLuint>::max() ||
+                        !appglLegacyClientArrayReadFloatVector(
+                            source.base, source.availableBytes,
+                            static_cast<GLuint>(index), source.stride,
+                            source.size, source.type, source.normalized,
+                            kDefaults, value)) {
+                        return false;
+                    }
+                    std::memcpy(record, value, sizeof(value));
+                    record += sizeof(value);
                     continue;
                 }
                 const std::uint8_t* element = elementAt(source, index);
