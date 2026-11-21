@@ -9102,6 +9102,9 @@ struct TextureReductionParam {
     std::string name;
     TextureReductionTextureKind kind = TextureReductionTextureKind::Unsupported;
     std::uint32_t slot = 0;
+    // A texture of signed or unsigned integer texels: its lookups take the
+    // row-order reflection of the binding's mode word and nothing else.
+    bool integerTexels = false;
 };
 
 TextureReductionTextureKind textureReductionKindForType(const std::string& type) {
@@ -9138,7 +9141,41 @@ TextureReductionTextureKind textureReductionKindForType(const std::string& type)
     return TextureReductionTextureKind::Unsupported;
 }
 
-std::vector<TextureReductionParam> textureReductionParams(const std::string& msl) {
+// The two-dimensional, array and three-dimensional textures of integer
+// texels, the targets whose bindings can carry the row-order reflection
+// bits (a framebuffer write stores a level of them in the render order).
+TextureReductionTextureKind integerTexelReflectionKindForType(
+    const std::string& type) {
+    auto isIntegerTexture = [&](const char* textureName) {
+        for (const char* component : {"<int", "<uint"}) {
+            const std::string needle = std::string(textureName) + component;
+            const std::size_t pos = type.find(needle);
+            if (pos == std::string::npos) {
+                continue;
+            }
+            const std::size_t after = pos + needle.size();
+            if (after < type.size() &&
+                (type[after] == '>' || type[after] == ',')) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (isIntegerTexture("texture2d_array")) {
+        return TextureReductionTextureKind::Texture2DArray;
+    }
+    if (isIntegerTexture("texture2d")) {
+        return TextureReductionTextureKind::Texture2D;
+    }
+    if (isIntegerTexture("texture3d")) {
+        return TextureReductionTextureKind::Texture3D;
+    }
+    return TextureReductionTextureKind::Unsupported;
+}
+
+std::vector<TextureReductionParam> textureReductionParams(
+    const std::string& msl,
+    bool includeIntegerTexels = false) {
     std::size_t paramEnd = 0;
     if (!findMain0ParameterEnd(msl, paramEnd)) {
         return {};
@@ -9184,6 +9221,14 @@ std::vector<TextureReductionParam> textureReductionParams(const std::string& msl
         parsed.name = prefix.substr(nameBegin, nameEnd - nameBegin);
         parsed.kind = textureReductionKindForType(prefix.substr(0, nameBegin));
         parsed.slot = slot;
+        if (parsed.kind == TextureReductionTextureKind::Unsupported &&
+            includeIntegerTexels &&
+            parsed.name.rfind("appgl_", 0) != 0 &&
+            parsed.name.rfind("_appgl_", 0) != 0) {
+            parsed.kind = integerTexelReflectionKindForType(
+                prefix.substr(0, nameBegin));
+            parsed.integerTexels = true;
+        }
         if (parsed.kind != TextureReductionTextureKind::Unsupported) {
             result.push_back(std::move(parsed));
         }
@@ -9954,7 +9999,7 @@ bool injectTextureReductionMinmax(std::string& msl,
         return false;
     }
     const std::vector<TextureReductionParam> params =
-        textureReductionParams(msl);
+        textureReductionParams(msl, true);
     if (params.empty()) {
         return false;
     }
@@ -9985,34 +10030,43 @@ bool injectTextureReductionMinmax(std::string& msl,
             std::string replacement;
             bool usesReductionHelper = false;
             const std::string slot = std::to_string(param.slot) + "u";
-            if (param.kind == TextureReductionTextureKind::Texture1D &&
+            // A texture of integer texels takes the coordinate's
+            // reflection alone (the reduction helpers read float texels).
+            const bool reductionForm = !param.integerTexels;
+            if (reductionForm &&
+                param.kind == TextureReductionTextureKind::Texture1D &&
                 args.size() == 2) {
                 replacement = "appgl_texture_minmax_1d(" + param.name + ", " +
                     args[0] + ", " + args[1] + ", " + kParamName + ", " + slot + ")";
                 usesReductionHelper = true;
-            } else if (param.kind == TextureReductionTextureKind::Texture1DArray &&
+            } else if (reductionForm &&
+                       param.kind == TextureReductionTextureKind::Texture1DArray &&
                        args.size() == 3) {
                 replacement = "appgl_texture_minmax_1d_array(" + param.name + ", " +
                     args[0] + ", " + args[1] + ", " + args[2] + ", " +
                     kParamName + ", " + slot + ")";
                 usesReductionHelper = true;
-            } else if (param.kind == TextureReductionTextureKind::Texture2D &&
+            } else if (reductionForm &&
+                       param.kind == TextureReductionTextureKind::Texture2D &&
                        args.size() == 2) {
                 replacement = "appgl_texture_minmax_2d(" + param.name + ", " +
                     args[0] + ", " + args[1] + ", " + kParamName + ", " + slot + ")";
                 usesReductionHelper = true;
-            } else if (param.kind == TextureReductionTextureKind::Texture2DArray &&
+            } else if (reductionForm &&
+                       param.kind == TextureReductionTextureKind::Texture2DArray &&
                        args.size() == 3) {
                 replacement = "appgl_texture_minmax_2d_array(" + param.name + ", " +
                     args[0] + ", " + args[1] + ", " + args[2] + ", " +
                     kParamName + ", " + slot + ")";
                 usesReductionHelper = true;
-            } else if (param.kind == TextureReductionTextureKind::Texture3D &&
+            } else if (reductionForm &&
+                       param.kind == TextureReductionTextureKind::Texture3D &&
                        args.size() == 2) {
                 replacement = "appgl_texture_minmax_3d(" + param.name + ", " +
                     args[0] + ", " + args[1] + ", " + kParamName + ", " + slot + ")";
                 usesReductionHelper = true;
-            } else if (param.kind == TextureReductionTextureKind::TextureCube &&
+            } else if (reductionForm &&
+                       param.kind == TextureReductionTextureKind::TextureCube &&
                        args.size() == 2) {
                 replacement = "appgl_texture_minmax_cube(" + param.name + ", " +
                     args[0] + ", " + args[1] + ", " + kParamName + ", " + slot + ")";
@@ -10023,20 +10077,24 @@ bool injectTextureReductionMinmax(std::string& msl,
                 const char* coordHelper = nullptr;
                 const char* offsetType = nullptr;
                 const char* offsetHelper = nullptr;
+                // The first argument after the coordinate (an integer
+                // texture's plain lookup has none).
+                const std::size_t plainArgs =
+                    param.integerTexels ? 1u : 0u;
                 if (param.kind == TextureReductionTextureKind::Texture2D &&
-                    args.size() > 2) {
+                    args.size() + plainArgs > 2) {
                     firstExtraArg = 2;
                     coordHelper = "appgl_texred_sample_coord_2d_h";
                     offsetType = "int2";
                     offsetHelper = "appgl_texred_sample_offset_2d";
                 } else if (param.kind == TextureReductionTextureKind::Texture2DArray &&
-                           args.size() > 3) {
+                           args.size() + plainArgs > 3) {
                     firstExtraArg = 3;
                     coordHelper = "appgl_texred_sample_coord_2d_h";
                     offsetType = "int2";
                     offsetHelper = "appgl_texred_sample_offset_2d";
                 } else if (param.kind == TextureReductionTextureKind::Texture3D &&
-                           args.size() > 2) {
+                           args.size() + plainArgs > 2) {
                     firstExtraArg = 2;
                     coordHelper = "appgl_texred_sample_coord_3d_h";
                     offsetType = "int3";
