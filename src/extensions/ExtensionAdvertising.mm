@@ -923,7 +923,7 @@ bool extTextureLodBiasRequested() {
 bool amdSeamlessCubemapPerTextureRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-amd-seamless-cubemap-per-texture", {},
-        {"APPGL_ADVERTISE_AMD_SEAMLESS_CUBEMAP_PER_TEXTURE"}, false);
+        {"APPGL_ADVERTISE_AMD_SEAMLESS_CUBEMAP_PER_TEXTURE"}, true);
     return enabled;
 }
 
