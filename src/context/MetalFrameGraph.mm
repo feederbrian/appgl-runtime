@@ -5905,6 +5905,53 @@ static TranslatedDrawMSLSlots buildTranslatedDrawMSLSlots(
     return slots;
 }
 
+// GL 4.6 core section 13.8.1: the viewport transformation takes window
+// coordinates from the viewport rectangle alone. Its origin is limited by
+// VIEWPORT_BOUNDS_RANGE and its size by MAX_VIEWPORT_DIMS, not by the
+// framebuffer: a viewport larger than the render target, or with a negative
+// origin, keeps its mapping, and the fragments outside the target are not
+// produced. The program route's three encoders (the serial one, the lean one
+// and the captured child) set such a viewport as it is; this prints one line
+// for each of their draws whose viewport is not inside its target while
+// APPGL_TRACE_PROGRAM_VIEWPORT=1 (the target in pixels, the Metal viewport
+// set, and whether the viewport was limited to the target).
+static void traceProgramViewportPastTarget(const char* route,
+                                           GLint x, GLint y,
+                                           GLsizei width, GLsizei height,
+                                           NSUInteger targetWidth,
+                                           NSUInteger targetHeight,
+                                           bool limitedToTarget,
+                                           const MTLViewport& set) {
+    static const bool enabled =
+        std::getenv("APPGL_TRACE_PROGRAM_VIEWPORT") != nullptr;
+    if (!enabled) {
+        return;
+    }
+    const std::int64_t right = static_cast<std::int64_t>(x) + width;
+    const std::int64_t top = static_cast<std::int64_t>(y) + height;
+    if (x >= 0 && y >= 0 &&
+        right <= static_cast<std::int64_t>(targetWidth) &&
+        top <= static_cast<std::int64_t>(targetHeight)) {
+        return;
+    }
+    std::fprintf(stderr,
+        "[APPGL_PROGRAM_VIEWPORT] route=%s viewport %d %d %d %d target %lu %lu "
+        "limited=%d set %.0f %.0f %.0f %.0f\n",
+        route, static_cast<int>(x), static_cast<int>(y),
+        static_cast<int>(width), static_cast<int>(height),
+        static_cast<unsigned long>(targetWidth),
+        static_cast<unsigned long>(targetHeight),
+        limitedToTarget ? 1 : 0,
+        set.originX, set.originY, set.width, set.height);
+    std::fflush(stderr);
+}
+
+// The implicit level of detail of a draw whose viewport is limited to its
+// render target, which scales the window coordinates by the ratio of the two
+// rectangles: the bias that undoes that scale. The mesh-task encoder and the
+// program route's draws under the vertex function's Y mirror still limit
+// their viewport so; the program route's other draws keep GL's viewport and
+// bind zero.
 static float implicitLodViewportBiasCorrection(const TranslatedDrawInfo& info,
                                                bool isFBODraw,
                                                id<MTLTexture> colorTexture) {
@@ -18234,20 +18281,13 @@ struct MetalFrameGraph::Impl {
                 traceViewportCount = info.viewportArrayCount;
             }
         } else if (info.viewportWidth > 0 && info.viewportHeight > 0) {
-            // Sprint 16 Day 4 [layered_rendering]: clamp viewport to
-            // render target bounds. The Y-flip computation
-            // `rtHeight - glY - glH` produces negative originY when the
-            // GL viewport is taller than the render target — which
-            // happens for FBO draws that don't reset glViewport from
-            // the default-framebuffer's window dimensions (e.g. CTS
-            // `geometry_shader.layered_rendering.layered_rendering`
-            // creates a 32×32 layered FBO but never calls glViewport,
-            // so state.viewport() stays at glcts's default 256×256).
-            // Negative originY is silently rejected by Metal's
-            // tile-rasterizer on Apple Silicon, dropping every fragment.
-            // Clamp the GL viewport rect to the render target before
-            // computing the Metal-flipped origin so the bound rect is
-            // always non-negative and within bounds.
+            // GL 4.6 core section 13.8.1: the GL viewport as it is, also
+            // where it extends past the render target (Metal produces no
+            // fragment outside the target), its rows counted from the
+            // target's top when the rows are stored top first. A draw under
+            // the vertex function's Y mirror keeps the viewport limited to
+            // the target as before: its fragment coordinate base below is
+            // computed from that limit.
             const NSUInteger rtWidthPx =
                 (isFBODraw && info.fboWidth > 0)
                     ? static_cast<NSUInteger>(info.fboWidth)
@@ -18259,14 +18299,15 @@ struct MetalFrameGraph::Impl {
             const double rtHeight = static_cast<double>(rtHeightPx);
             const GLint rtW = static_cast<GLint>(rtWidthPx);
             const GLint rtH = static_cast<GLint>(rtHeightPx);
-            // GL viewport (bottom-up coords). Clamp x/y to [0, rt) and
-            // width/height so the resulting rect fits in the RT.
-            const GLint glX = std::max<GLint>(0, info.viewportX);
-            const GLint glY = std::max<GLint>(0, info.viewportY);
+            const bool limitToTarget = clipControlShaderYFixup;
+            const GLint glX = limitToTarget
+                ? std::max<GLint>(0, info.viewportX) : info.viewportX;
+            const GLint glY = limitToTarget
+                ? std::max<GLint>(0, info.viewportY) : info.viewportY;
             const GLsizei availW = static_cast<GLsizei>(std::max<GLint>(0, rtW - glX));
             const GLsizei availH = static_cast<GLsizei>(std::max<GLint>(0, rtH - glY));
             const bool preserveViewportExtent =
-                appglCompatProfileEnabled() && clipControlShaderYFixup;
+                !limitToTarget || appglCompatProfileEnabled();
             const GLsizei glW = preserveViewportExtent
                 ? info.viewportWidth
                 : std::min<GLsizei>(info.viewportWidth, availW);
@@ -18308,6 +18349,11 @@ struct MetalFrameGraph::Impl {
                 traceViewport = vp;
                 traceViewportSet = true;
                 traceViewportCount = 1;
+                traceProgramViewportPastTarget("serial", info.viewportX,
+                                               info.viewportY,
+                                               info.viewportWidth,
+                                               info.viewportHeight, rtWidthPx,
+                                               rtHeightPx, limitToTarget, vp);
             }
         }
 
@@ -19067,8 +19113,11 @@ struct MetalFrameGraph::Impl {
             const NSInteger fragmentImplicitLodBiasCorrectionSlot =
                 shaderSlots.fragmentImplicitLodBiasCorrectionSlot;
             if (fragmentImplicitLodBiasCorrectionSlot >= 0) {
-                const float correction =
-                    implicitLodViewportBiasCorrection(info, isFBODraw, colorTexture);
+                // Only a viewport limited to the target (the Y mirror's,
+                // above) scales the window coordinates to correct.
+                const float correction = clipControlShaderYFixup
+                    ? implicitLodViewportBiasCorrection(info, isFBODraw, colorTexture)
+                    : 0.0f;
                 if (logLodBias) {
                     std::fprintf(stderr,
                         "[LB-LOD-CORRECTION] stage=frag bufferSlot=%ld correction=%f viewport=%dx%d fbo=%dx%d\n",
@@ -22345,15 +22394,20 @@ struct MetalFrameGraph::Impl {
             const GLint rtW = static_cast<GLint>(colorTexture.width);
             const GLint rtH = static_cast<GLint>(colorTexture.height);
             const double rtHeight = static_cast<double>(rtH);
-            const GLint glX = std::max<GLint>(0, descriptor.viewportX);
-            const GLint glY = std::max<GLint>(0, descriptor.viewportY);
+            // The GL viewport as it is, as the serial encoder sets it.
+            const bool limitToTarget = descriptor.clipControlShaderYFixup;
+            const GLint glX = limitToTarget
+                ? std::max<GLint>(0, descriptor.viewportX)
+                : descriptor.viewportX;
+            const GLint glY = limitToTarget
+                ? std::max<GLint>(0, descriptor.viewportY)
+                : descriptor.viewportY;
             const GLsizei availW =
                 static_cast<GLsizei>(std::max<GLint>(0, rtW - glX));
             const GLsizei availH =
                 static_cast<GLsizei>(std::max<GLint>(0, rtH - glY));
             const bool preserveViewportExtent =
-                appglCompatProfileEnabled() &&
-                descriptor.clipControlShaderYFixup;
+                !limitToTarget || appglCompatProfileEnabled();
             const GLsizei glW = preserveViewportExtent
                 ? descriptor.viewportWidth
                 : std::min<GLsizei>(descriptor.viewportWidth, availW);
@@ -22375,6 +22429,11 @@ struct MetalFrameGraph::Impl {
             vp.zfar = descriptor.depthRangeFar;
             if (vp.width > 0 && vp.height > 0) {
                 [encoder setViewport:vp];
+                traceProgramViewportPastTarget(
+                    "lean", descriptor.viewportX, descriptor.viewportY,
+                    descriptor.viewportWidth, descriptor.viewportHeight,
+                    colorTexture.width, colorTexture.height, limitToTarget,
+                    vp);
             }
         }
         {
@@ -22665,7 +22724,11 @@ struct MetalFrameGraph::Impl {
             return scale > 1.0f ? -std::log2(scale) : 0.0f;
         };
         if (shaderSlots.fragmentImplicitLodBiasCorrectionSlot >= 0) {
-            const float correction = implicitLodCorrection();
+            // Only a viewport limited to the target (the Y mirror's, above)
+            // scales the window coordinates to correct.
+            const float correction = descriptor.clipControlShaderYFixup
+                ? implicitLodCorrection()
+                : 0.0f;
             [encoder setFragmentBytes:&correction
                                 length:sizeof(correction)
                                atIndex:static_cast<NSUInteger>(
@@ -23034,14 +23097,18 @@ struct MetalFrameGraph::Impl {
             const GLint rtW = static_cast<GLint>(colorTexture.width);
             const GLint rtH = static_cast<GLint>(colorTexture.height);
             const double rtHeight = static_cast<double>(rtH);
-            const GLint glX = std::max<GLint>(0, info.viewportX);
-            const GLint glY = std::max<GLint>(0, info.viewportY);
+            // The GL viewport as it is, as the serial encoder sets it.
+            const bool limitToTarget = clipControlShaderYFixup;
+            const GLint glX = limitToTarget
+                ? std::max<GLint>(0, info.viewportX) : info.viewportX;
+            const GLint glY = limitToTarget
+                ? std::max<GLint>(0, info.viewportY) : info.viewportY;
             const GLsizei availW =
                 static_cast<GLsizei>(std::max<GLint>(0, rtW - glX));
             const GLsizei availH =
                 static_cast<GLsizei>(std::max<GLint>(0, rtH - glY));
             const bool preserveViewportExtent =
-                appglCompatProfileEnabled() && clipControlShaderYFixup;
+                !limitToTarget || appglCompatProfileEnabled();
             const GLsizei glW = preserveViewportExtent
                 ? info.viewportWidth
                 : std::min<GLsizei>(info.viewportWidth, availW);
@@ -23063,6 +23130,11 @@ struct MetalFrameGraph::Impl {
             vp.zfar = info.depthRangeFar;
             if (vp.width > 0 && vp.height > 0) {
                 [encoder setViewport:vp];
+                traceProgramViewportPastTarget(
+                    "child", info.viewportX, info.viewportY,
+                    info.viewportWidth, info.viewportHeight,
+                    colorTexture.width, colorTexture.height, limitToTarget,
+                    vp);
             }
         }
         {
@@ -23265,8 +23337,11 @@ struct MetalFrameGraph::Impl {
         setTextureModeBytes(shaderSlots.fragmentBorderClampColorsSlot,
                             info.fragmentTextures, true, buildBorderColors);
         if (shaderSlots.fragmentImplicitLodBiasCorrectionSlot >= 0) {
-            const float correction =
-                implicitLodViewportBiasCorrection(info, false, colorTexture);
+            // Only a viewport limited to the target (the Y mirror's, above)
+            // scales the window coordinates to correct.
+            const float correction = clipControlShaderYFixup
+                ? implicitLodViewportBiasCorrection(info, false, colorTexture)
+                : 0.0f;
             [encoder setFragmentBytes:&correction
                                 length:sizeof(correction)
                                atIndex:static_cast<NSUInteger>(
