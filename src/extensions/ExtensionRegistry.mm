@@ -356,6 +356,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (mesaPackInvertRequested()) {
         appendExtensionIfMissing(state, "GL_MESA_pack_invert");
     }
+    // GL_EXT_framebuffer_multisample_blit_scaled, in either profile, while
+    // its flag is on: the scaled resolve filters of BlitFramebuffer.
+    if (extFramebufferMultisampleBlitScaledRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_framebuffer_multisample_blit_scaled");
+    }
     // GL_ARB_depth_clamp, in either profile, while its flag is on: depth
     // clamping is core from GL 3.2.
     if (arbDepthClampRequested()) {

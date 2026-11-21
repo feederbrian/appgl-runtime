@@ -174,6 +174,15 @@ bool nvPrimitiveRestartAvailable();
 // image is packed bottom to top.
 bool mesaPackInvertRequested();
 
+// GL_EXT_framebuffer_multisample_blit_scaled: SCALED_RESOLVE_FASTEST_EXT
+// and SCALED_RESOLVE_NICEST_EXT, the BlitFramebuffer filters that resolve
+// the samples of a multisample read framebuffer into a single-sample draw
+// framebuffer and scale the image in one blit, in either profile. False
+// unless APPGL_ADVERTISE_EXT_FRAMEBUFFER_MULTISAMPLE_BLIT_SCALED=1: while it
+// is false the name is not advertised, its shading-language macro is
+// undefined and BlitFramebuffer refuses the two filters with INVALID_ENUM.
+bool extFramebufferMultisampleBlitScaledRequested();
+
 // GL_ARB_vertex_program and GL_ARB_fragment_program: the assembly program
 // objects, their strings, parameters and queries, the two program modes and
 // the draw route that runs the bound programs. In a context of the

@@ -592,6 +592,13 @@
 #ifndef GL_EYE_PLANE
 #define GL_EYE_PLANE 0x2502
 #endif
+// EXT_framebuffer_multisample_blit_scaled: the two BlitFramebuffer filters.
+#ifndef GL_SCALED_RESOLVE_FASTEST_EXT
+#define GL_SCALED_RESOLVE_FASTEST_EXT 0x90BA
+#endif
+#ifndef GL_SCALED_RESOLVE_NICEST_EXT
+#define GL_SCALED_RESOLVE_NICEST_EXT 0x90BB
+#endif
 
 #ifndef APPGL_ENABLE_DCR_SENTINEL_HOOKS
 #define APPGL_ENABLE_DCR_SENTINEL_HOOKS 0
@@ -10743,6 +10750,18 @@ struct GLContext::Impl {
             entry.second = nil;
         }
         bptcReadbackPSOCache.clear();
+        releaseOwnedMetalObject(scaledResolveLibrary);
+        scaledResolveLibrary = nil;
+        releaseOwnedMetalObject(scaledResolveVertexFn);
+        scaledResolveVertexFn = nil;
+        releaseOwnedMetalObject(scaledResolveFragmentFn);
+        scaledResolveFragmentFn = nil;
+        releaseOwnedMetalObject(scaledResolveArrayFragmentFn);
+        scaledResolveArrayFragmentFn = nil;
+        releaseOwnedMetalObject(scaledResolvePipeline);
+        scaledResolvePipeline = nil;
+        releaseOwnedMetalObject(scaledResolveArrayPipeline);
+        scaledResolveArrayPipeline = nil;
         for (auto& entry : incompleteSampledColorTextures) {
             releaseRetainedMetalObject(entry.second);
         }
@@ -36610,11 +36629,368 @@ fragment float4 appgl_bptc_readback_fs(
         return true;
     }
 
+    // EXT_framebuffer_multisample_blit_scaled leaves the scaled resolve of
+    // SCALED_RESOLVE_FASTEST_EXT and SCALED_RESOLVE_NICEST_EXT to the
+    // implementation, from no fewer than four samples a destination pixel
+    // (its addition to section 4.3.3). Here the samples of a pixel are the
+    // cells of a grid: two columns (four for sixteen samples) and samples /
+    // columns rows, so that a cell is at most twice as tall as it is wide.
+    // Cell (c, r), counted from the pixel's lower left corner, has its centre
+    // at ((c + 0.5) / columns, (r + 0.5) / rows) in the pixel and holds sample
+    // c + columns * r, or, for eight and sixteen samples, the sample the
+    // tables below give it. A destination pixel takes the bilinear filter of
+    // the four cell centres around the source position of its own centre
+    // (GL 4.6 core section 18.3.1), that position kept between the image's
+    // outermost cell centres as CLAMP_TO_EDGE keeps a LINEAR blit, so a cell
+    // outside the source rectangle but inside the image can be read. The
+    // source is read in its stored row order (flipY) and layer; the result
+    // is an 8-bit RGBA image of the destination window, window row 0 first,
+    // which the blit's staging writers store as for the other filters.
+    bool ensureScaledResolveLibrary() {
+        if (scaledResolveLibrary != nil) {
+            return true;
+        }
+        NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLScaledResolveVSOut {
+    float4 position [[position]];
+};
+
+struct AppGLScaledResolveParams {
+    float2 windowOrigin;
+    float2 dstOrigin;
+    float2 srcOrigin;
+    float2 srcPerDst;
+    uint2 imageSize;
+    uint2 cells;
+    uint flipY;
+    uint slice;
+    uint pad0;
+    uint pad1;
+    uint sampleOfCell[16];
+};
+
+struct AppGLScaledResolveTaps {
+    uint2 texel[4];
+    uint sampleIndex[4];
+    float2 weight;
+};
+
+vertex AppGLScaledResolveVSOut appgl_scaled_resolve_vs(
+    uint vertexID [[vertex_id]])
+{
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLScaledResolveVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+// The four cells around the source position of the window pixel at Metal
+// position `pixel` (Metal row 0 is window row 0), in the order lower left,
+// lower right, upper left, upper right, and the filter's weights.
+static AppGLScaledResolveTaps appgl_scaled_resolve_taps(
+    float2 pixel, constant AppGLScaledResolveParams& p)
+{
+    const float2 window = p.windowOrigin + floor(pixel) + 0.5;
+    const float2 source = p.srcOrigin + (window - p.dstOrigin) * p.srcPerDst;
+    const float2 cells = float2(p.cells);
+    const float2 grid = clamp((source - 0.5 / cells) * cells, float2(0.0),
+                              cells * float2(p.imageSize) - 1.0);
+    AppGLScaledResolveTaps taps;
+    taps.weight = fract(grid);
+    const uint2 base = uint2(grid);
+    for (uint i = 0u; i < 4u; ++i) {
+        const uint2 cell = base + uint2(i & 1u, i >> 1u);
+        const uint2 texel = min(cell / p.cells, p.imageSize - 1u);
+        const uint2 inPixel = cell % p.cells;
+        taps.texel[i] = uint2(texel.x, p.flipY != 0u
+            ? p.imageSize.y - 1u - texel.y : texel.y);
+        taps.sampleIndex[i] =
+            p.sampleOfCell[min(inPixel.x + p.cells.x * inPixel.y, 15u)];
+    }
+    return taps;
+}
+
+static float4 appgl_scaled_resolve_filter(float4 s0, float4 s1, float4 s2,
+                                          float4 s3, float2 w)
+{
+    return mix(mix(s0, s1, float4(w.x)), mix(s2, s3, float4(w.x)),
+               float4(w.y));
+}
+
+fragment float4 appgl_scaled_resolve_fs(
+    AppGLScaledResolveVSOut in [[stage_in]],
+    texture2d_ms<float, access::read> src [[texture(0)]],
+    constant AppGLScaledResolveParams& p [[buffer(0)]])
+{
+    const AppGLScaledResolveTaps t =
+        appgl_scaled_resolve_taps(in.position.xy, p);
+    return appgl_scaled_resolve_filter(
+        src.read(t.texel[0], t.sampleIndex[0]),
+        src.read(t.texel[1], t.sampleIndex[1]),
+        src.read(t.texel[2], t.sampleIndex[2]),
+        src.read(t.texel[3], t.sampleIndex[3]),
+        t.weight);
+}
+
+fragment float4 appgl_scaled_resolve_array_fs(
+    AppGLScaledResolveVSOut in [[stage_in]],
+    texture2d_ms_array<float, access::read> src [[texture(0)]],
+    constant AppGLScaledResolveParams& p [[buffer(0)]])
+{
+    const AppGLScaledResolveTaps t =
+        appgl_scaled_resolve_taps(in.position.xy, p);
+    return appgl_scaled_resolve_filter(
+        src.read(t.texel[0], p.slice, t.sampleIndex[0]),
+        src.read(t.texel[1], p.slice, t.sampleIndex[1]),
+        src.read(t.texel[2], p.slice, t.sampleIndex[2]),
+        src.read(t.texel[3], p.slice, t.sampleIndex[3]),
+        t.weight);
+}
+)MSL";
+        NSError* error = nil;
+        scaledResolveLibrary =
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
+        if (scaledResolveLibrary == nil) {
+            NSLog(@"[AppGL] scaled resolve library build failed: %@", error);
+            return false;
+        }
+        scaledResolveVertexFn =
+            [scaledResolveLibrary newFunctionWithName:@"appgl_scaled_resolve_vs"];
+        scaledResolveFragmentFn =
+            [scaledResolveLibrary newFunctionWithName:@"appgl_scaled_resolve_fs"];
+        scaledResolveArrayFragmentFn =
+            [scaledResolveLibrary newFunctionWithName:@"appgl_scaled_resolve_array_fs"];
+        return scaledResolveVertexFn != nil && scaledResolveFragmentFn != nil &&
+               scaledResolveArrayFragmentFn != nil;
+    }
+
+    id<MTLRenderPipelineState> scaledResolvePipelineState(bool arraySource) {
+        id<MTLRenderPipelineState>& cached = arraySource
+            ? scaledResolveArrayPipeline
+            : scaledResolvePipeline;
+        if (cached != nil) {
+            return cached;
+        }
+        if (!ensureScaledResolveLibrary()) {
+            return nil;
+        }
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedMetalObject descRelease(desc);
+        desc.vertexFunction = scaledResolveVertexFn;
+        desc.fragmentFunction = arraySource ? scaledResolveArrayFragmentFn
+                                            : scaledResolveFragmentFn;
+        desc.rasterSampleCount = 1;
+        desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        NSError* error = nil;
+        cached = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (cached == nil) {
+            NSLog(@"[AppGL] scaled resolve PSO build failed: %@", error);
+        }
+        return cached;
+    }
+
+    // The scaled resolve above of the window (windowX, windowY, windowWidth,
+    // windowHeight) of the destination, from multisample image `src` (layer
+    // `slice` of an array) of imageWidth x imageHeight pixels, for the
+    // rectangles {srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1}
+    // the application gave. False, with nothing read, for a sample count
+    // without a grid, a source a shader cannot read or a failed command.
+    bool filterScaledResolveWindow(id<MTLTexture> src,
+                                   NSUInteger slice,
+                                   GLsizei imageWidth,
+                                   GLsizei imageHeight,
+                                   bool flipY,
+                                   GLint windowX,
+                                   GLint windowY,
+                                   GLsizei windowWidth,
+                                   GLsizei windowHeight,
+                                   const std::array<GLint, 8>& rectangles,
+                                   std::vector<std::uint8_t>& out) {
+        if (src == nil || device == nil || commandQueue == nil ||
+            windowWidth <= 0 || windowHeight <= 0 ||
+            imageWidth <= 0 || imageHeight <= 0 ||
+            rectangles[4] == rectangles[6] || rectangles[5] == rectangles[7] ||
+            (src.usage & MTLTextureUsageShaderRead) == 0) {
+            return false;
+        }
+        const bool arraySource =
+            src.textureType == MTLTextureType2DMultisampleArray;
+        if ((!arraySource && src.textureType != MTLTextureType2DMultisample) ||
+            (arraySource ? slice >= src.arrayLength : slice != 0)) {
+            return false;
+        }
+        struct ScaledResolveParams {
+            float windowOrigin[2];
+            float dstOrigin[2];
+            float srcOrigin[2];
+            float srcPerDst[2];
+            std::uint32_t imageSize[2];
+            std::uint32_t cells[2];
+            std::uint32_t flipY;
+            std::uint32_t slice;
+            std::uint32_t pad0;
+            std::uint32_t pad1;
+            std::uint32_t sampleOfCell[16];
+        };
+        static_assert(sizeof(ScaledResolveParams) == 128,
+                      "the layout of AppGLScaledResolveParams");
+        ScaledResolveParams params = {};
+        static constexpr std::uint32_t kEightSampleCells[8] = {
+            3, 7, 5, 0, 1, 2, 4, 6};
+        static constexpr std::uint32_t kSixteenSampleCells[16] = {
+            15, 10, 9, 7, 4, 1, 3, 13, 12, 2, 0, 6, 11, 8, 5, 14};
+        const NSUInteger samples = src.sampleCount;
+        if (samples == 2 || samples == 4) {
+            params.cells[0] = 2;
+            params.cells[1] = static_cast<std::uint32_t>(samples / 2);
+            for (std::uint32_t i = 0; i < samples; ++i) {
+                params.sampleOfCell[i] = i;
+            }
+        } else if (samples == 8) {
+            params.cells[0] = 2;
+            params.cells[1] = 4;
+            std::memcpy(params.sampleOfCell, kEightSampleCells,
+                        sizeof(kEightSampleCells));
+        } else if (samples == 16) {
+            params.cells[0] = 4;
+            params.cells[1] = 4;
+            std::memcpy(params.sampleOfCell, kSixteenSampleCells,
+                        sizeof(kSixteenSampleCells));
+        } else {
+            return false;
+        }
+        id<MTLRenderPipelineState> pso = scaledResolvePipelineState(arraySource);
+        if (pso == nil) {
+            return false;
+        }
+        params.windowOrigin[0] = static_cast<float>(windowX);
+        params.windowOrigin[1] = static_cast<float>(windowY);
+        params.dstOrigin[0] = static_cast<float>(rectangles[4]);
+        params.dstOrigin[1] = static_cast<float>(rectangles[5]);
+        params.srcOrigin[0] = static_cast<float>(rectangles[0]);
+        params.srcOrigin[1] = static_cast<float>(rectangles[1]);
+        params.srcPerDst[0] = static_cast<float>(
+            (static_cast<double>(rectangles[2]) - rectangles[0]) /
+            (static_cast<double>(rectangles[6]) - rectangles[4]));
+        params.srcPerDst[1] = static_cast<float>(
+            (static_cast<double>(rectangles[3]) - rectangles[1]) /
+            (static_cast<double>(rectangles[7]) - rectangles[5]));
+        params.imageSize[0] = static_cast<std::uint32_t>(imageWidth);
+        params.imageSize[1] = static_cast<std::uint32_t>(imageHeight);
+        params.flipY = flipY ? 1u : 0u;
+        params.slice = static_cast<std::uint32_t>(slice);
+
+        const NSUInteger width = static_cast<NSUInteger>(windowWidth);
+        const NSUInteger height = static_cast<NSUInteger>(windowHeight);
+        MTLTextureDescriptor* texDesc = [[MTLTextureDescriptor alloc] init];
+        ScopedOwnedMetalObject texDescRelease(texDesc);
+        texDesc.textureType = MTLTextureType2D;
+        texDesc.pixelFormat = MTLPixelFormatRGBA8Unorm;
+        texDesc.width = width;
+        texDesc.height = height;
+        texDesc.depth = 1;
+        texDesc.arrayLength = 1;
+        texDesc.mipmapLevelCount = 1;
+        texDesc.sampleCount = 1;
+        texDesc.usage = MTLTextureUsageRenderTarget;
+        texDesc.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> filtered = [device newTextureWithDescriptor:texDesc];
+        ScopedOwnedMetalObject filteredRelease(filtered);
+        if (filtered == nil) {
+            return false;
+        }
+        const NSUInteger tightBytesPerRow = width * 4u;
+        const NSUInteger stagingBytesPerRow = static_cast<NSUInteger>(
+            alignByteCount(static_cast<std::size_t>(tightBytesPerRow), 256));
+        const NSUInteger stagingBytes = stagingBytesPerRow * height;
+        id<MTLBuffer> staging =
+            [device newBufferWithLength:std::max<NSUInteger>(stagingBytes, 1)
+                                options:MTLResourceStorageModeShared];
+        ScopedOwnedMetalObject stagingRelease(staging);
+        if (staging == nil) {
+            return false;
+        }
+        auto lease = makeCommandBuffer(AppGLCommandReason::CopyImageBlit);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            return false;
+        }
+        MTLRenderPassDescriptor* pass =
+            [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = filtered;
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        [enc setRenderPipelineState:pso];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(width),
+            static_cast<double>(height),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){0, 0, width, height}];
+        [enc setFragmentTexture:src atIndex:0];
+        [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:0
+                vertexCount:3];
+        [enc endEncoding];
+        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+        if (blit == nil) {
+            return false;
+        }
+        [blit copyFromTexture:filtered
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(width, height, 1)
+                     toBuffer:staging
+            destinationOffset:0
+       destinationBytesPerRow:stagingBytesPerRow
+     destinationBytesPerImage:stagingBytes];
+        [blit endEncoding];
+        if (!lease.commitAndWait(AppGLCommandReason::CopyImageBlit)) {
+            return false;
+        }
+        const auto* rows = static_cast<const std::uint8_t*>([staging contents]);
+        out.resize(static_cast<std::size_t>(tightBytesPerRow) *
+                   static_cast<std::size_t>(height));
+        for (NSUInteger row = 0; row < height; ++row) {
+            std::memcpy(out.data() + row * tightBytesPerRow,
+                        rows + row * stagingBytesPerRow,
+                        tightBytesPerRow);
+        }
+        return true;
+    }
+
     // Phase A blit: nearest-only, integer-clamped CPU copy between attached images.
     // Scaling and linear filtering land alongside the Metal compute path in a later
     // group; for the bootstrap-bridge surface we just need a correct 1:1 copy that
     // honors the COLOR/DEPTH/STENCIL mask plumbing and the read/draw bindings.
     bool blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter) {
+        // EXT_framebuffer_multisample_blit_scaled, whose errors the caller
+        // raised: rectangles of one size are resolved as with any filter
+        // (section 18.3.1 ignores the filter of a resolve), scaled ones by
+        // filterScaledResolveWindow or, where that cannot read the samples,
+        // by filtering the resolved image as LINEAR does.
+        const bool scaledResolve = filter == GL_SCALED_RESOLVE_FASTEST_EXT ||
+                                   filter == GL_SCALED_RESOLVE_NICEST_EXT;
+        if (scaledResolve) {
+            filter = GL_LINEAR;
+        }
         if (filter != GL_NEAREST && filter != GL_LINEAR) {
             return false;
         }
@@ -37182,6 +37558,45 @@ fragment float4 appgl_bptc_readback_fs(
             }
             return false;
         };
+        // A scaled resolve whose rectangles differ in size: the samples of
+        // the read image are filtered on the GPU into the pixels of the
+        // write window, window row 0 first, for the staging writers below.
+        // False where they cannot be read there (a source whose current
+        // contents are in its CPU copy, an sRGB or integer format, a sample
+        // count without a grid); the resolved image is then filtered as by
+        // LINEAR.
+        auto filterScaledResolveColor =
+            [&](const GLFramebufferAttachment& srcAttachment,
+                std::vector<std::uint8_t>& window) {
+            if (!scaledResolve || !needsScale || writeWindow.empty ||
+                attachmentHasAuthoritativeColorShadow(srcAttachment)) {
+                return false;
+            }
+            const MetalAttachmentBlitView srcView =
+                resolveMetalAttachmentBlitView(srcAttachment);
+            if (srcView.texture == nil || srcView.texture.sampleCount <= 1 ||
+                metalPixelFormatIsIntegerColor(srcView.texture.pixelFormat) ||
+                linearCounterpartForSRGBFormat(srcView.texture.pixelFormat) !=
+                    MTLPixelFormatInvalid ||
+                (srcView.renderbufferObject != nullptr &&
+                 srcView.renderbufferObject->colorShadowCoveredPixels != 0)) {
+                return false;
+            }
+            drainFramebufferAttachmentProducer(srcAttachment,
+                                               kProducerFboColorWrite |
+                                               kProducerCopyWrite);
+            if (frameGraph != nullptr) {
+                frameGraph->materializePendingFboClearsForTexture(
+                    (__bridge void*)srcView.texture);
+                frameGraph->endRenderPass();
+            }
+            return filterScaledResolveWindow(
+                srcView.texture, srcView.slice, srcView.width, srcView.height,
+                srcView.yFlip, writeWindow.x, writeWindow.y,
+                writeWindow.width, writeWindow.height,
+                {srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1},
+                window);
+        };
         auto tryMetalDefaultColorResolveBlit =
             [&](const GLFramebufferAttachment& srcAttachment) {
             if (frameGraph == nullptr || device == nil || commandQueue == nil) {
@@ -37509,10 +37924,15 @@ fragment float4 appgl_bptc_readback_fs(
                 tryMetalDefaultColorResolveBlit(*srcAttachment)) {
                 return true;
             }
-            std::vector<std::uint8_t> srcStage(
+            std::vector<std::uint8_t> filteredWindow;
+            const bool samplesFiltered = !readDefaultFramebuffer &&
+                filterScaledResolveColor(*srcAttachment, filteredWindow);
+            std::vector<std::uint8_t> srcStage(samplesFiltered ? 0u :
                 static_cast<std::size_t>(copyWidth) *
                 static_cast<std::size_t>(copyHeight) * 4u);
-            if (readDefaultFramebuffer) {
+            if (samplesFiltered) {
+                // The filter read the source.
+            } else if (readDefaultFramebuffer) {
                 materializeDefaultFbShadowClear();
                 if (!copyDefaultFramebufferShadowPixels(
                         srcX, srcY, copyWidth, copyHeight,
@@ -37539,7 +37959,9 @@ fragment float4 appgl_bptc_readback_fs(
             }
             const std::uint8_t* copySrc = srcStage.data();
             std::vector<std::uint8_t> dstStage;
-            if (needsColorResample) {
+            if (samplesFiltered) {
+                copySrc = filteredWindow.data();
+            } else if (needsColorResample) {
                 dstStage.resize(static_cast<std::size_t>(writeWindow.width) *
                                 static_cast<std::size_t>(writeWindow.height) * 4u);
                 for (GLsizei dy = 0; dy < writeWindow.height; ++dy) {
@@ -39102,8 +39524,9 @@ fragment float4 appgl_bptc_readback_fs(
 
         // APPGL_LOG_COLORBLIT=1 prints one line for every colour image a blit
         // between framebuffer objects writes: the route that wrote it (the
-        // renderbuffer CPU copy, a Metal route, or the CPU staging) and the
-        // state the routes are chosen on. It changes nothing.
+        // renderbuffer CPU copy, a Metal route, the CPU staging, or the
+        // staging of the samples a scaled resolve filtered) and the state the
+        // routes are chosen on. It changes nothing.
         static const bool kLogColorBlit =
             std::getenv("APPGL_LOG_COLORBLIT") != nullptr;
         auto logColorBlitRoute =
@@ -39349,11 +39772,17 @@ fragment float4 appgl_bptc_readback_fs(
                         return true;
                     }
                 } else {
+                    std::vector<std::uint8_t> filteredWindow;
+                    const bool samplesFiltered = !readDefaultFramebuffer &&
+                        filterScaledResolveColor(*srcAttachment,
+                                                 filteredWindow);
                     // Read src region at src resolution.
-                    std::vector<std::uint8_t> srcStage(
+                    std::vector<std::uint8_t> srcStage(samplesFiltered ? 0u :
                         static_cast<std::size_t>(copyWidth) *
                         static_cast<std::size_t>(copyHeight) * 4u);
-                    if (readDefaultFramebuffer) {
+                    if (samplesFiltered) {
+                        // The filter read the source.
+                    } else if (readDefaultFramebuffer) {
                         materializeDefaultFbShadowClear();
                         if (!copyDefaultFramebufferShadowPixels(
                                 srcX, srcY, copyWidth, copyHeight,
@@ -39392,7 +39821,9 @@ fragment float4 appgl_bptc_readback_fs(
                     // Scale to dst size (nearest for non-linear filter or equal size).
                     const std::uint8_t* copySrc = srcStage.data();
                     std::vector<std::uint8_t> dstStage;
-                    if (needsColorResample) {
+                    if (samplesFiltered) {
+                        copySrc = filteredWindow.data();
+                    } else if (needsColorResample) {
                         dstStage.resize(
                             static_cast<std::size_t>(writeWindow.width) *
                             static_cast<std::size_t>(writeWindow.height) * 4u);
@@ -39434,8 +39865,9 @@ fragment float4 appgl_bptc_readback_fs(
                             writeWindow.width,
                             writeWindow.height,
                             encodedColor);
-                        logColorBlitRoute("staging", srcAttachment,
-                                          *dstAttachment);
+                        logColorBlitRoute(
+                            samplesFiltered ? "scaled-resolve" : "staging",
+                            srcAttachment, *dstAttachment);
                         if (!writeColorAttachmentPixels(*dstAttachment,
                                                         writeWindow.x, writeWindow.y,
                                                         writeWindow.width,
@@ -41893,6 +42325,12 @@ fragment float4 appgl_bptc_readback_fs(
     id<MTLFunction> bptcReadbackFragmentFn = nil;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         bptcReadbackPSOCache;
+    id<MTLLibrary> scaledResolveLibrary = nil;
+    id<MTLFunction> scaledResolveVertexFn = nil;
+    id<MTLFunction> scaledResolveFragmentFn = nil;
+    id<MTLFunction> scaledResolveArrayFragmentFn = nil;
+    id<MTLRenderPipelineState> scaledResolvePipeline = nil;
+    id<MTLRenderPipelineState> scaledResolveArrayPipeline = nil;
     std::unique_ptr<MetalCommandSubmission> commandSubmission;
     std::unique_ptr<MetalFrameGraph> frameGraph;
     std::unique_ptr<GLCapabilities> capabilities;

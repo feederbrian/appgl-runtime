@@ -1028,6 +1028,13 @@ bool mesaPackInvertRequested() {
     return enabled;
 }
 
+bool extFramebufferMultisampleBlitScaledRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-framebuffer-multisample-blit-scaled", {},
+        {"APPGL_ADVERTISE_EXT_FRAMEBUFFER_MULTISAMPLE_BLIT_SCALED"}, false);
+    return enabled;
+}
+
 bool arbVertexProgramRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-vertex-program", {},

@@ -833,7 +833,14 @@ bool GLContext::framebufferRenderbuffer(GLenum target, GLenum attachment, GLenum
 }
 
 bool GLContext::blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter) {
-    if (filter != GL_NEAREST && filter != GL_LINEAR) {
+    // EXT_framebuffer_multisample_blit_scaled: SCALED_RESOLVE_FASTEST_EXT
+    // and SCALED_RESOLVE_NICEST_EXT are filters while the extension is
+    // advertised.
+    const bool scaledResolveFilter =
+        (filter == GL_SCALED_RESOLVE_FASTEST_EXT ||
+         filter == GL_SCALED_RESOLVE_NICEST_EXT) &&
+        extensions::extFramebufferMultisampleBlitScaledRequested();
+    if (filter != GL_NEAREST && filter != GL_LINEAR && !scaledResolveFilter) {
         pushError(GL_INVALID_ENUM);
         return false;
     }
@@ -850,8 +857,8 @@ bool GLContext::blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint src
     // spec demands: when BOTH framebuffers are multisampled the sample
     // counts must match, and when the READ framebuffer is multisampled the
     // source and destination rectangles must have identical dimensions
-    // (EXT_framebuffer_multisample_blit_scaled, which relaxes the second
-    // rule, is not advertised). Keyed on the read side deliberately:
+    // (EXT_framebuffer_multisample_blit_scaled relaxes the second rule for
+    // its own two filters). Keyed on the read side deliberately:
     // single-sample-to-multisample upsample blits stay legal, and the
     // passing upsample rows exercise exactly that direction.
     {
@@ -863,12 +870,34 @@ bool GLContext::blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint src
         const GLint drawSamples = drawName != 0
             ? static_cast<GLint>(impl_->framebufferObjectSampleCount(drawName))
             : impl_->defaultFramebufferSampleCount();
+        // The extension's errors: the scaled resolve filters take a
+        // multisample read framebuffer into a single-sample draw
+        // framebuffer, and, as LINEAR, only the colour buffer (its change
+        // to section 4.3.3) and no integer data.
+        const auto readBufferHoldsIntegers = [&]() {
+            const GLFramebufferObject* readFb = readName != 0
+                ? impl_->objects->framebuffers().get(readName)
+                : nullptr;
+            const GLFramebufferAttachment* attachment = readFb != nullptr
+                ? impl_->framebufferAttachment(*readFb, readFb->readBuffer)
+                : nullptr;
+            return attachment != nullptr &&
+                   Impl::isIntegerInternalFormat(
+                       impl_->framebufferAttachmentImageFormat(*attachment));
+        };
+        if (scaledResolveFilter &&
+            (readSamples <= 0 || drawSamples > 0 ||
+             (mask & (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) != 0 ||
+             readBufferHoldsIntegers())) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
         if (readSamples > 0 && drawSamples > 0 &&
             readSamples != drawSamples) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }
-        if (readSamples > 0 &&
+        if (readSamples > 0 && !scaledResolveFilter &&
             (std::abs(srcX1 - srcX0) != std::abs(dstX1 - dstX0) ||
              std::abs(srcY1 - srcY0) != std::abs(dstY1 - dstY0))) {
             pushError(GL_INVALID_OPERATION);
