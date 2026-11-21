@@ -3149,6 +3149,8 @@ bool injectDepthCompareControl(
     // face inset from the call's own LOD-control form.
     bool wrapped = false;
     bool needs1DMips = false;
+    // A gather took the control: the gather helpers join the helper source.
+    bool needsGatherHelpers = false;
     // A LUMINANCE-shaped legacy shadow shim, `float4(float3(<call>), 1.0)`,
     // equals _appgl_cmpExpandMode(<call>, flags) under the default
     // GL_DEPTH_TEXTURE_MODE, so absorbing it changes no value until a mode is
@@ -3556,6 +3558,58 @@ bool injectDepthCompareControl(
                             continue;
                         }
                     }
+                    // GL 4.6 core section 8.14.2 and GLSL 4.60 section 8.9.4:
+                    // a gather returns the comparisons of its footprint's
+                    // texels (i0, j1), (i1, j1), (i1, j0) and (i0, j0), with
+                    // j0 = floor(v - 1/2) after a texel offset is added to v.
+                    // Under bit 0 the level's rows are stored in the reverse
+                    // order, so the gather reads the reflected rows: its
+                    // coordinate is placed between the reflected rows j1 and
+                    // j0, which selects the same two rows wherever v lies in
+                    // its texel, the y of its texel offset is reflected, and
+                    // its four results return in the letter's order. An
+                    // array gather keeps its layer before the reference, and
+                    // the call keeps its texture expression as it stands.
+                    if (!sampleCompare) {
+                        const bool layered = args.size() >= 4u &&
+                            trimmed(working.substr(
+                                args[2].start, args[2].end - args[2].start))
+                                .rfind("uint(", 0) == 0;
+                        const std::size_t refAt = receiver.array ? 3u : 2u;
+                        if (layered == receiver.array &&
+                            (args.size() == refAt + 1u ||
+                             args.size() == refAt + 2u)) {
+                            const auto argText = [&](std::size_t argIndex) {
+                                return trimmed(working.substr(
+                                    args[argIndex].start,
+                                    args[argIndex].end - args[argIndex].start));
+                            };
+                            std::string gatherCall =
+                                working.substr(pos, argsStart - pos) +
+                                argText(0) + ", _appgl_cmpFlipGatherCoord(" +
+                                trimmed(coordExpr) + ", " + controlExpr +
+                                ".flags, float(" + receiver.name +
+                                ".get_height()))";
+                            for (std::size_t argIndex = 2u; argIndex <= refAt;
+                                 ++argIndex) {
+                                gatherCall += ", " + argText(argIndex);
+                            }
+                            if (args.size() == refAt + 2u) {
+                                gatherCall += ", _appgl_cmpFlip2DOffset(" +
+                                    argText(refAt + 1u) + ", " + controlExpr +
+                                    ".flags)";
+                            }
+                            gatherCall += ")";
+                            const std::string gather =
+                                "_appgl_cmpGatherOrder(" + gatherCall + ", " +
+                                controlExpr + ".flags)";
+                            working.replace(pos, cursor - pos, gather);
+                            wrapped = true;
+                            needsGatherHelpers = true;
+                            pos += gather.size();
+                            continue;
+                        }
+                    }
                     // A rectangle compare is reflected in texels, by the
                     // level's height; a gather keeps the normalized form.
                     replacement = sampleCompare && receiver.rectangle
@@ -3694,6 +3748,139 @@ bool injectDepthCompareControl(
                 working.replace(coordStart, coordEnd - coordStart, replacement);
                 wrapped = true;
                 pos = coordStart + replacement.size();
+            }
+        }
+    }
+    // The comparison gathers that SPIRV-Cross calls through a function of its
+    // own, which takes the texture as its first argument: a rectangle
+    // texture's, spvGatherRectCompare(texture, coordinate, reference[,
+    // offset]) and spvGatherRectCompareConstOffsets(texture, offsets,
+    // coordinate, reference), and one with an array of offsets,
+    // spvGatherCompareConstOffsets(texture, sampler, offsets, coordinate[,
+    // layer], reference). Each takes the control the gathers above take: the
+    // reference clamped, and under bit 0 the reflected footprint, read in the
+    // letter's order. A rectangle coordinate is in texels. With an array of
+    // offsets each result is texel (i0, j0) of the footprint at its own
+    // offset (GLSL 4.60 section 8.9.4); of a reflected footprint that texel
+    // is the gather's first component (_appgl_cmpGatherOffsets). The texture
+    // argument is the receiver as SPIRV-Cross passes it: its name, or
+    // spvDepthCast(<name>) where the texture keeps its plain type. A call of
+    // another shape is left as it is.
+    {
+        const auto splitHelperArgs = [&](const std::string& text) {
+            std::vector<std::string> parts;
+            int nesting = 0;
+            std::size_t begin = 0;
+            for (std::size_t i = 0; i < text.size(); ++i) {
+                const char c = text[i];
+                if (c == '(' || c == '[' || c == '{') {
+                    ++nesting;
+                } else if ((c == ')' || c == ']' || c == '}') && nesting > 0) {
+                    --nesting;
+                } else if (c == ',' && nesting == 0) {
+                    parts.push_back(trimmed(text.substr(begin, i - begin)));
+                    begin = i + 1;
+                }
+            }
+            parts.push_back(trimmed(text.substr(begin)));
+            return parts;
+        };
+        enum class HelperGather { Rect, RectOffsets, Offsets };
+        struct HelperGatherForm {
+            const char* name;
+            HelperGather kind;
+        };
+        for (const auto& receiver : receivers) {
+            if (receiver.cube ||
+                (receiver.helperControlExpr.empty() && receiver.slot >= 32u)) {
+                continue;
+            }
+            const std::string controlExpr =
+                receiver.helperControlExpr.empty()
+                    ? (std::string(kControlName) + "[" +
+                       std::to_string(receiver.slot) + "]")
+                    : receiver.helperControlExpr;
+            const std::string flags = controlExpr + ".flags";
+            for (const HelperGatherForm form : {
+                     HelperGatherForm{"spvGatherRectCompare(", HelperGather::Rect},
+                     HelperGatherForm{"spvGatherRectCompareConstOffsets(",
+                                      HelperGather::RectOffsets},
+                     HelperGatherForm{"spvGatherCompareConstOffsets(",
+                                      HelperGather::Offsets},
+                 }) {
+                const std::string needle = form.name;
+                std::size_t pos = 0;
+                while ((pos = working.find(needle, pos)) != std::string::npos) {
+                    const std::size_t open = pos + needle.size() - 1u;
+                    std::size_t close = 0;
+                    if ((pos > 0 && isIdentifierChar(working[pos - 1])) ||
+                        !insideFunction(receiver.scope, pos) ||
+                        !findMatchingParen(working, open, close)) {
+                        pos += needle.size();
+                        continue;
+                    }
+                    const std::vector<std::string> args = splitHelperArgs(
+                        working.substr(open + 1, close - open - 1));
+                    const bool layered = form.kind == HelperGather::Offsets &&
+                        args.size() == 6u && args[4].rfind("uint(", 0) == 0;
+                    std::size_t refAt = 0;
+                    bool shaped = args[0] == receiver.name ||
+                        args[0] == "spvDepthCast(" + receiver.name + ")";
+                    switch (form.kind) {
+                        case HelperGather::Rect:
+                            refAt = 2u;
+                            shaped = shaped && (args.size() == 3u || args.size() == 4u);
+                            break;
+                        case HelperGather::RectOffsets:
+                            refAt = 3u;
+                            shaped = shaped && args.size() == 4u;
+                            break;
+                        case HelperGather::Offsets:
+                            refAt = layered ? 5u : 4u;
+                            shaped = shaped && layered == receiver.array &&
+                                args.size() == refAt + 1u;
+                            break;
+                    }
+                    if (!shaped) {
+                        pos += needle.size();
+                        continue;
+                    }
+                    std::vector<std::string> callArgs = args;
+                    if (callArgs[refAt].rfind("_appgl_cmpRef(", 0) != 0) {
+                        callArgs[refAt] =
+                            "_appgl_cmpRef(" + callArgs[refAt] + ", " + flags + ")";
+                    }
+                    std::string replacement;
+                    if (form.kind == HelperGather::Rect) {
+                        callArgs[1] = "_appgl_cmpFlipRectGatherCoord(" +
+                            callArgs[1] + ", " + flags + ", float(" +
+                            receiver.name + ".get_height()))";
+                        if (callArgs.size() == 4u) {
+                            callArgs[3] = "_appgl_cmpFlip2DOffset(" +
+                                callArgs[3] + ", " + flags + ")";
+                        }
+                        replacement = "spvGatherRectCompare(";
+                    } else {
+                        replacement = form.kind == HelperGather::RectOffsets
+                            ? "_appgl_cmpGatherRectOffsets("
+                            : "_appgl_cmpGatherOffsets(";
+                        callArgs.push_back(flags);
+                    }
+                    for (std::size_t argIndex = 0; argIndex < callArgs.size();
+                         ++argIndex) {
+                        replacement += (argIndex == 0 ? "" : ", ") +
+                            callArgs[argIndex];
+                    }
+                    replacement += ")";
+                    if (form.kind == HelperGather::Rect) {
+                        replacement = "_appgl_cmpGatherOrder(" + replacement +
+                            ", " + flags + ")";
+                    }
+                    working.replace(pos, close + 1 - pos, replacement);
+                    wrapped = true;
+                    needsGatherHelpers = true;
+                    pos += replacement.size();
+                }
             }
         }
     }
@@ -4606,6 +4793,93 @@ static inline float4 _appgl_cmp1DGatherAtOffset(
 #undef APPGL_CMP1D_MIP_ARGS
 #undef APPGL_CMP1D_MIP_PARAMS
 )APPGL";
+    // The gathers' part of the control (see the gather rewrites above).
+    static constexpr const char* kGatherHelper = R"APPGL(
+// GL 4.6 core section 8.14.2: a gather's footprint is rows j0 = floor(v - 1/2)
+// and j1 = j0 + 1. Under flags bit 0 the level's rows are stored in the
+// reverse order (row j of the level is stored as row h - 1 - j), so the
+// reflected footprint is stored rows h - 2 - j0 and h - 1 - j0: the coordinate
+// placed between them, at v = h - 1 - j0, selects exactly those rows. A
+// normalized coordinate, then one in texels (a rectangle texture).
+static inline float2 _appgl_cmpFlipGatherCoord(float2 c, uint flags, float h)
+{
+    return (flags & 1u) != 0u
+        ? float2(c.x, (h - 1.0f - floor(c.y * h - 0.5f)) / h) : c;
+}
+
+static inline float2 _appgl_cmpFlipRectGatherCoord(float2 c, uint flags,
+                                                   float h)
+{
+    return (flags & 1u) != 0u
+        ? float2(c.x, h - 1.0f - floor(c.y - 0.5f)) : c;
+}
+
+// A gather returns texels (i0, j1), (i1, j1), (i1, j0), (i0, j0) of the rows
+// it reads (GLSL 4.60 section 8.9.4); of the reflected footprint those are
+// the letter's (i0, j0), (i1, j0), (i1, j1), (i0, j1).
+static inline float4 _appgl_cmpGatherOrder(float4 v, uint flags)
+{
+    return (flags & 1u) != 0u ? v.wzyx : v;
+}
+
+// textureGatherOffsets: result k is texel (i0, j0) of the footprint at offset
+// k: a gather's w, or its x when the footprint is reflected.
+template<typename Toff>
+static inline float4 _appgl_cmpGatherOffsets(
+    depth2d<float> tex, sampler smp, Toff offsets, float2 c, float ref,
+    uint flags)
+{
+    float2 coord = _appgl_cmpFlipGatherCoord(c, flags, float(tex.get_height()));
+    float4 g[4];
+    for (uint i = 0u; i < 4u; i++) {
+        g[i] = tex.gather_compare(smp, coord, ref,
+                                  _appgl_cmpFlip2DOffset(offsets[i], flags));
+    }
+    return (flags & 1u) != 0u
+        ? float4(g[0].x, g[1].x, g[2].x, g[3].x)
+        : float4(g[0].w, g[1].w, g[2].w, g[3].w);
+}
+
+template<typename Toff>
+static inline float4 _appgl_cmpGatherOffsets(
+    depth2d_array<float> tex, sampler smp, Toff offsets, float2 c,
+    uint layer, float ref, uint flags)
+{
+    float2 coord = _appgl_cmpFlipGatherCoord(c, flags, float(tex.get_height()));
+    float4 g[4];
+    for (uint i = 0u; i < 4u; i++) {
+        g[i] = tex.gather_compare(smp, coord, layer, ref,
+                                  _appgl_cmpFlip2DOffset(offsets[i], flags));
+    }
+    return (flags & 1u) != 0u
+        ? float4(g[0].x, g[1].x, g[2].x, g[3].x)
+        : float4(g[0].w, g[1].w, g[2].w, g[3].w);
+}
+
+// The rectangle form: the sampler and the normalization of SPIRV-Cross's
+// spvGatherRectCompare, which every result of an array of offsets goes
+// through.
+template<typename Toff>
+static inline float4 _appgl_cmpGatherRectOffsets(
+    depth2d<float> tex, Toff offsets, float2 c, float ref, uint flags)
+{
+    constexpr sampler smp(coord::normalized, address::clamp_to_edge,
+                          filter::nearest, compare_func::less_equal);
+    float2 size = float2(tex.get_width(), tex.get_height());
+    float2 coord = _appgl_cmpFlipRectGatherCoord(c, flags, size.y) / size;
+    float4 g[4];
+    for (uint i = 0u; i < 4u; i++) {
+        g[i] = tex.gather_compare(smp, coord, ref,
+                                  _appgl_cmpFlip2DOffset(offsets[i], flags));
+    }
+    return (flags & 1u) != 0u
+        ? float4(g[0].x, g[1].x, g[2].x, g[3].x)
+        : float4(g[0].w, g[1].w, g[2].w, g[3].w);
+}
+)APPGL";
+    if (needsGatherHelpers) {
+        helperSource += kGatherHelper;
+    }
     static constexpr const char* kUsingAnchor = "using namespace metal;\n";
     const std::size_t usingPos = working.find(kUsingAnchor);
     if (usingPos != std::string::npos) {
