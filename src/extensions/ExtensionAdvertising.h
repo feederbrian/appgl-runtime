@@ -414,7 +414,7 @@ bool nvCopyDepthToColorAvailable();
 // with a geometry stage adds only to the two geometry counts. While it is
 // false the name is not advertised, its shading-language macro is
 // undefined and a directive that requires it fails.
-// False unless APPGL_ADVERTISE_ARB_PIPELINE_STATISTICS_QUERY=1.
+// True unless APPGL_ADVERTISE_ARB_PIPELINE_STATISTICS_QUERY=0.
 bool arbPipelineStatisticsQueryRequested();
 
 // GL_ARB_point_sprite: point sprites (GL 4.6 compatibility section

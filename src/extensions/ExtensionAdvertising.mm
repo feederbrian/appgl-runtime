@@ -971,7 +971,7 @@ bool nvPackedDepthStencilRequested() {
 bool arbPipelineStatisticsQueryRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-pipeline-statistics-query", {},
-        {"APPGL_ADVERTISE_ARB_PIPELINE_STATISTICS_QUERY"}, false);
+        {"APPGL_ADVERTISE_ARB_PIPELINE_STATISTICS_QUERY"}, true);
     return enabled;
 }
 
