@@ -3036,6 +3036,61 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     }
                 }
 
+                // GL 4.6 compatibility sections 10.3.9 and 10.4: in every
+                // primitive mode the draw transfers elements first through
+                // first + count - 1 of each enabled array an input of the
+                // vertex shader reads, each from its own source, and the
+                // vertex ID of the ith element is first + i. When neither
+                // record above is built and an input other than the one at
+                // generic attribute 0 reads an enabled array, the generic
+                // client snapshot copies every array the program reads into
+                // the records of the draw's vertex numbers, its disabled
+                // inputs at their current values. The vertex-shader capture
+                // of an active transform feedback has been taken from the
+                // arrays before this route, which draws the picture only. A
+                // draw the snapshot refuses keeps the record of the position
+                // alone below.
+                AppGLGenericClientSnapshot genericSnapshot;
+                bool useGenericSnapshot = false;
+                if (!usePackedClientAttributes &&
+                    !useSeparateClientFanAttributes &&
+                    !program->gsPresent && !program->hasTessellation &&
+                    !program->geometryEmulated &&
+                    !program->tessellationEmulated &&
+                    !program->tessellationInterpreted &&
+                    !program->needsCullDistancePrepass &&
+                    std::any_of(
+                        program->vertexReflection.vertexInputs.begin(),
+                        program->vertexReflection.vertexInputs.end(),
+                        [&](const ShaderReflection::VertexInput& input) {
+                            return input.sourceLocation != 0 &&
+                                input.sourceLocation < vao->attributes.size() &&
+                                vao->attributes[input.sourceLocation].enabled;
+                        })) {
+                    const AppGLGenericArraySources arraySources =
+                        appglGenericArraySourcesOf(*impl_);
+                    useGenericSnapshot = appglBuildGenericClientSnapshot(
+                        *program, *vao,
+                        impl_->immediateDoubleAttribs.data(),
+                        impl_->immediateDoubleAttribs.size(),
+                        first, count, nullptr, 0, genericSnapshot,
+                        /*instanceCount=*/1, /*baseInstance=*/0,
+                        /*convertAndInstanceArrays=*/true, &arraySources) &&
+                        !genericSnapshot.vertexBytes.empty();
+                }
+                if (traceGenericClientPosition) {
+                    std::fprintf(stderr,
+                        "[APPGL_GENERIC_CLIENT_POSITION] drawArrays mode=0x%X "
+                        "record=%s\n",
+                        static_cast<unsigned>(mode),
+                        usePackedClientAttributes ? "packed"
+                            : (useGenericSnapshot ? "snapshot" : "position"));
+                }
+                if (useGenericSnapshot) {
+                    appglTraceGenericClientSnapshotDraw(
+                        "glDrawArrays", genericSnapshot);
+                }
+
                 // One array element: a packed word, or `size` components of
                 // the array's type.
                 const std::size_t genericElementBytes =
@@ -3047,11 +3102,13 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 const auto* genericBase =
                     reinterpret_cast<const std::uint8_t*>(genericPosition->pointer);
                 std::vector<GLfloat> genericPositions;
-                if (!usePackedClientAttributes) {
+                const bool useGenericPositions =
+                    !usePackedClientAttributes && !useGenericSnapshot;
+                if (useGenericPositions) {
                     genericPositions.reserve(static_cast<std::size_t>(count) * 4u);
                 }
                 bool genericRangeOk = true;
-                if (!usePackedClientAttributes && count > 0) {
+                if (useGenericPositions && count > 0) {
                     // Guard the position stream's ADDRESS ARITHMETIC once, against
                     // the highest logical index this loop will form. Without it the
                     // loop below computes genericBase + logical*genericStride and
@@ -3088,7 +3145,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         }
                     }
                 }
-                if (!usePackedClientAttributes && genericRangeOk) {
+                if (useGenericPositions && genericRangeOk) {
                     for (GLsizei i = 0; i < count; ++i) {
                         const GLint logical = first + i;
                         if (logical < 0) {
@@ -3121,19 +3178,33 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 TranslatedDrawInfo& tdi = reusableTranslatedDrawInfo();
                 tdi.mode = mode;
                 tdi.vertexCount = count;
-                tdi.baseVertex = 0;
+                // The snapshot keeps each vertex at its vertex number: the
+                // draw starts at first.
+                tdi.baseVertex = useGenericSnapshot ? first : 0;
                 tdi.vertexData = usePackedClientAttributes
                     ? static_cast<const void*>(packedClientVertices.data())
-                    : static_cast<const void*>(genericPositions.data());
+                    : (useGenericSnapshot
+                           ? static_cast<const void*>(
+                                 genericSnapshot.vertexBytes.data())
+                           : static_cast<const void*>(genericPositions.data()));
                 tdi.vertexDataByteCount = usePackedClientAttributes
                     ? packedClientVertices.size()
-                    : genericPositions.size() * sizeof(GLfloat);
+                    : (useGenericSnapshot
+                           ? genericSnapshot.vertexBytes.size()
+                           : genericPositions.size() * sizeof(GLfloat));
                 tdi.vertexStride = usePackedClientAttributes
                     ? packedStride
-                    : sizeof(GLfloat) * 4u;
+                    : (useGenericSnapshot ? genericSnapshot.vertexStride
+                                          : sizeof(GLfloat) * 4u);
                 tdi.vertexAttributeLayouts.clear();
                 if (usePackedClientAttributes) {
                     tdi.vertexAttributeLayouts = std::move(packedLayouts);
+                } else if (useGenericSnapshot) {
+                    tdi.vertexAttributeLayouts =
+                        std::move(genericSnapshot.layouts);
+                    for (auto& buffer : genericSnapshot.instancedBuffers) {
+                        tdi.extraVertexBuffers.push_back(std::move(buffer));
+                    }
                 } else {
                     TranslatedDrawInfo::VertexAttributeLayout layout;
                     layout.location = 0;
