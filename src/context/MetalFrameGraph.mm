@@ -4556,6 +4556,169 @@ static std::string translatedVertexMslWithClipControlEpilogue(
     return rewritten;
 }
 
+// The text of a mesh function with the clip-space epilogue a mesh draw's
+// clip control asks for. The mesh stage is the last vertex processing stage
+// (EXT_mesh_shader), so GL 4.6 core sections 13.7 and 13.8 apply to the
+// vertices it emits. The translator copies each vertex the shader wrote into
+// the vertex of the Metal mesh, `using spvMesh_t = mesh<V, ...>`, and hands
+// it over with `spvMesh.set_vertex(<index>, <vertex>);`, after the statement
+// that maps z by the NEGATIVE_ONE_TO_ONE rule when the program was linked
+// under that mode (kClipSpaceDepthMarker). That statement is removed, or
+// written before each such handover, as mapDepthNegativeOneToOne asks, and
+// y is negated there when negateY holds. *negatedY tells whether the text
+// that is drawn negates y. An empty string when nothing is to change, or when
+// V, its [[position]] member or a handover of that form is not found.
+static std::string meshTasksMslWithClipControlEpilogue(
+    const std::string& meshMSL,
+    bool mapDepthNegativeOneToOne,
+    bool negateY,
+    bool* negatedY)
+{
+    if (negatedY != nullptr) {
+        *negatedY = false;
+    }
+    const bool mapsDepth =
+        meshMSL.find(kClipSpaceDepthMarker) != std::string::npos;
+    const bool removeDepth = mapsDepth && !mapDepthNegativeOneToOne;
+    const bool writeDepth = !mapsDepth && mapDepthNegativeOneToOne;
+    if (negateY &&
+        meshMSL.find(kClipSpaceUpperLeftMarker) != std::string::npos) {
+        if (negatedY != nullptr) {
+            *negatedY = true;
+        }
+        negateY = false;
+    }
+    if (!removeDepth && !writeDepth && !negateY) {
+        return std::string();
+    }
+    std::string text;
+    if (removeDepth) {
+        text.reserve(meshMSL.size());
+        std::size_t lineBegin = 0;
+        while (lineBegin < meshMSL.size()) {
+            const std::size_t newline = meshMSL.find('\n', lineBegin);
+            const std::size_t next =
+                newline == std::string::npos ? meshMSL.size() : newline + 1;
+            const std::size_t marker =
+                meshMSL.find(kClipSpaceDepthMarker, lineBegin);
+            if (marker == std::string::npos || marker >= next) {
+                text.append(meshMSL, lineBegin, next - lineBegin);
+            }
+            lineBegin = next;
+        }
+    } else {
+        text = meshMSL;
+    }
+    if (!writeDepth && !negateY) {
+        return text;
+    }
+    auto identifierChar = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+    };
+    // V, and the member of V that carries [[position]].
+    static constexpr const char kMeshType[] = "using spvMesh_t = mesh<";
+    const std::size_t meshType = text.find(kMeshType);
+    if (meshType == std::string::npos) {
+        return std::string();
+    }
+    const std::size_t typeBegin = meshType + sizeof(kMeshType) - 1;
+    std::size_t typeEnd = typeBegin;
+    while (typeEnd < text.size() && identifierChar(text[typeEnd])) {
+        ++typeEnd;
+    }
+    if (typeEnd == typeBegin) {
+        return std::string();
+    }
+    const std::string vertexStruct =
+        "struct " + text.substr(typeBegin, typeEnd - typeBegin) + "\n";
+    const std::size_t structAt = text.find(vertexStruct);
+    const std::size_t structOpen = structAt == std::string::npos
+        ? std::string::npos
+        : text.find('{', structAt);
+    const std::size_t structClose = structOpen == std::string::npos
+        ? std::string::npos
+        : text.find("};", structOpen);
+    if (structClose == std::string::npos || structClose > meshType) {
+        return std::string();
+    }
+    std::string position;
+    for (std::size_t attribute = text.find("[[position", structOpen);
+         attribute != std::string::npos && attribute < structClose;
+         attribute = text.find("[[position", attribute + 1)) {
+        const char after = attribute + 10 < text.size() ? text[attribute + 10] : '\0';
+        if (after != ']' && after != ',') {
+            continue;
+        }
+        std::size_t end = attribute;
+        while (end > structOpen && text[end - 1] == ' ') {
+            --end;
+        }
+        std::size_t begin = end;
+        while (begin > structOpen && identifierChar(text[begin - 1])) {
+            --begin;
+        }
+        position = text.substr(begin, end - begin);
+        break;
+    }
+    if (position.empty()) {
+        return std::string();
+    }
+    static constexpr const char kSetVertex[] = "spvMesh.set_vertex(";
+    std::string rewritten;
+    rewritten.reserve(text.size() + 512);
+    std::size_t copied = 0;
+    bool inserted = false;
+    for (std::size_t at = text.find(kSetVertex); at != std::string::npos;
+         at = text.find(kSetVertex, at + 1)) {
+        // `spvMesh.set_vertex(<index>, <vertex>);` on a line of its own.
+        const std::size_t newline = text.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        const std::string indent = text.substr(lineBegin, at - lineBegin);
+        const std::size_t comma = text.find(',', at);
+        const std::size_t close = text.find(')', at);
+        if (indent.find_first_not_of(" \t") != std::string::npos ||
+            comma == std::string::npos || close == std::string::npos ||
+            comma > close || close + 1 >= text.size() ||
+            text[close + 1] != ';') {
+            return std::string();
+        }
+        std::size_t valueBegin = comma + 1;
+        while (valueBegin < close && text[valueBegin] == ' ') {
+            ++valueBegin;
+        }
+        std::size_t valueEnd = valueBegin;
+        while (valueEnd < close && identifierChar(text[valueEnd])) {
+            ++valueEnd;
+        }
+        if (valueEnd == valueBegin || valueEnd != close) {
+            return std::string();
+        }
+        const std::string field =
+            text.substr(valueBegin, valueEnd - valueBegin) + "." + position;
+        rewritten.append(text, copied, at - copied);
+        if (writeDepth) {
+            rewritten += field + ".z = (" + field + ".z + " + field +
+                         ".w) * 0.5;       " + kClipSpaceDepthMarker + "\n" +
+                         indent;
+        }
+        if (negateY) {
+            rewritten += field + ".y = -" + field + ".y;       " +
+                         kClipSpaceUpperLeftMarker + "\n" + indent;
+        }
+        copied = at;
+        inserted = true;
+    }
+    if (!inserted) {
+        return std::string();
+    }
+    rewritten.append(text, copied, std::string::npos);
+    if (negatedY != nullptr && negateY) {
+        *negatedY = true;
+    }
+    return rewritten;
+}
+
 // A translated draw under the UPPER_LEFT clip origin into the default
 // framebuffer. That target keeps its rows top-first under both origins (its
 // reader always turns them over), so the draw takes the origin as yd's sign
@@ -39237,6 +39400,60 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 meshMSLForDraw = info.gridSplitMeshMSL;
             }
         }
+        // GL 4.6 core sections 13.7, 13.8 and 13.8.1: the clip control state
+        // current at the draw decides the clip volume, the depth mapping and
+        // yd's sign. The mesh function maps z for the depth mode its program
+        // was linked under. A draw under the other mode, or under the
+        // UPPER_LEFT origin into the default framebuffer (whose rows stay
+        // top-first under both origins: translatedDrawMapsUpperLeftInClipSpace),
+        // is drawn by a variant of the text with the mapping written or
+        // removed and y negated, made once and kept by the program; such a
+        // draw then maps its window coordinates as under LOWER_LEFT.
+        const bool meshUpperLeftDraw =
+            state.clipOrigin == GL_UPPER_LEFT &&
+            state.fboColorTexture == nullptr &&
+            state.fboDepthStencilTexture == nullptr &&
+            !hasAdditionalColorTargets(state) && !state.fboAttachmentless;
+        bool meshUpperLeftInClipSpace = false;
+        std::string clipControlMeshMSL;
+        if (state.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
+            state.clipDepthMode == GL_ZERO_TO_ONE || meshUpperLeftDraw) {
+            const bool mapDepth =
+                (state.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
+                 state.clipDepthMode == GL_ZERO_TO_ONE)
+                    ? state.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE
+                    : translatedVertexMslMapsDepthNegativeOneToOne(*meshMSLForDraw);
+            clipControlMeshMSL = meshTasksMslWithClipControlEpilogue(
+                *meshMSLForDraw, mapDepth, meshUpperLeftDraw,
+                &meshUpperLeftInClipSpace);
+        }
+        if (!clipControlMeshMSL.empty() && info.variantMeshFunctions != nullptr) {
+            auto made = info.variantMeshFunctions->find(clipControlMeshMSL);
+            if (made == info.variantMeshFunctions->end()) {
+                std::string error;
+                void* function = compileMeshStageMSLFunction(clipControlMeshMSL, &error);
+                if (function == nullptr) {
+                    // Drawn by the program's own function, as before.
+                    static unsigned failures = 0;
+                    if (failures++ < 8) {
+                        std::fprintf(stderr,
+                            "[APPGL] mesh-draw kept its linked clip control: program=%u "
+                            "the variant did not compile: %s\n",
+                            info.program, error.c_str());
+                    }
+                    meshUpperLeftInClipSpace = false;
+                } else {
+                    made = info.variantMeshFunctions
+                               ->emplace(clipControlMeshMSL, function).first;
+                }
+            }
+            if (made != info.variantMeshFunctions->end()) {
+                meshFunctionForDraw = (__bridge id<MTLFunction>)made->second;
+                meshMSLForDraw = &made->first;
+            }
+        } else if (!clipControlMeshMSL.empty()) {
+            meshUpperLeftInClipSpace = false;
+        }
         // A layer and a viewport index written per primitive select, as a
         // geometry shader's do, the layer of a layered framebuffer and the
         // viewport and scissor rectangle the primitive is drawn through
@@ -39941,7 +40158,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // Sample positions are pass state (GL_MULTISAMPLE off collapses them).
         pendingMsRasterizationEnabled = state.multisampleRasterizationEnabled;
         pendingPassSampleLocations = PassSampleLocations{
-            state.sampleLocations, state.clipOrigin == GL_UPPER_LEFT};
+            state.sampleLocations,
+            state.clipOrigin == GL_UPPER_LEFT && !meshUpperLeftInClipSpace};
         if (!openCurrentRenderEncoder(pass)) {
             return refuse("no-render-target", "the render pass did not open");
         }
@@ -40002,7 +40220,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             ? (state.cullFaceMode == GL_FRONT ? MTLCullModeFront : MTLCullModeBack)
             : MTLCullModeNone];
         [renc setFrontFacingWinding:
-            frontFacingWindingForClipControl(state.frontFace, false)];
+            frontFacingWindingForClipControl(state.frontFace,
+                                             meshUpperLeftInClipSpace)];
         [renc setTriangleFillMode:state.wireframe
             ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
         [renc setDepthBias:state.polygonOffsetEnabled
@@ -40028,7 +40247,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                                     TranslatedDrawInfo::kMaxDrawViewports)
             : 0;
         if (viewportCount > 1) {
-            const bool flipY = state.clipOrigin != GL_UPPER_LEFT;
+            const bool flipY =
+                state.clipOrigin != GL_UPPER_LEFT || meshUpperLeftInClipSpace;
             MTLViewport viewports[TranslatedDrawInfo::kMaxDrawViewports];
             for (std::size_t i = 0; i < viewportCount; ++i) {
                 const auto& entry = state.viewportArray[i];
@@ -40052,7 +40272,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 state.viewportWidth, static_cast<GLsizei>(std::max<GLint>(0, rtW - glX)));
             const GLsizei glH = std::min<GLsizei>(
                 state.viewportHeight, static_cast<GLsizei>(std::max<GLint>(0, rtH - glY)));
-            const bool flipY = state.clipOrigin != GL_UPPER_LEFT;
+            const bool flipY =
+                state.clipOrigin != GL_UPPER_LEFT || meshUpperLeftInClipSpace;
             MTLViewport vp;
             vp.originX = static_cast<double>(glX);
             vp.originY = flipY
@@ -40418,8 +40639,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                             }
                         }
                     }
-                    const bool flipToLowerLeft =
-                        state.clipOrigin != GL_UPPER_LEFT && !samplesColorTarget;
+                    const bool rowsTopFirst =
+                        state.clipOrigin != GL_UPPER_LEFT || meshUpperLeftInClipSpace;
+                    const bool flipToLowerLeft = rowsTopFirst && !samplesColorTarget;
                     // The height the viewport and scissor above are
                     // converted with: a framebuffer object's attachment
                     // size, which a texture level above 0 makes smaller
@@ -40438,7 +40660,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                         flipToLowerLeft ? lowerLeftBase : 0.0f,
                         flipToLowerLeft ? -1.0f : 1.0f,
                         flipToLowerLeft ? 1.0f : 0.0f,
-                        state.clipOrigin != GL_UPPER_LEFT ? -1.0f : 1.0f,
+                        rowsTopFirst ? -1.0f : 1.0f,
                     };
                     bindBytes(s, params, sizeof(params), kAppGLFragCoordParamsBufferSlot);
                 }

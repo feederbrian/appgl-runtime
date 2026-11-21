@@ -1074,13 +1074,17 @@ bool GLContext::rasterPosThroughVertexStage(float x, float y, float z, float w) 
         impl_->markCpuInterpreterImageWrites(touchedTextures);
     }
     // Clipped as a point (section 13.7): the view volume
-    // -wc <= xc, yc, zc <= wc, then each enabled client clip plane.
+    // -wc <= xc, yc <= wc and zmin <= zc <= wc, zmin = -wc under the
+    // NEGATIVE_ONE_TO_ONE clip depth mode and 0 under ZERO_TO_ONE, then each
+    // enabled client clip plane.
     const float* clip = vertex.clip;
+    const bool zeroToOne = impl_->state->clipDepthMode() == GL_ZERO_TO_ONE;
     bool culled = clip[3] == 0.0f ||
                   !std::isfinite(clip[0]) || !std::isfinite(clip[1]) ||
                   !std::isfinite(clip[2]) || !std::isfinite(clip[3]);
     for (int k = 0; k < 3 && !culled; ++k) {
-        culled = clip[k] < -clip[3] || clip[k] > clip[3];
+        const float low = (k == 2 && zeroToOne) ? 0.0f : -clip[3];
+        culled = clip[k] < low || clip[k] > clip[3];
     }
     for (unsigned int i = 0; i < impl_->clipPlanes.size() && !culled; ++i) {
         if (!impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
@@ -1111,9 +1115,11 @@ bool GLContext::rasterPosThroughVertexStage(float x, float y, float z, float w) 
         (ndcX + 1.0f) * 0.5f * static_cast<float>(vp.width);
     const float windowY =
         appglClipControlWindowY(impl_->state->clipOrigin(), vp.y, vp.height, ndcY);
+    // Section 13.8.1: zw = s zd + b by the clip depth mode.
     const float windowZ =
         static_cast<float>(dr.nearValue) +
-        (ndcZ + 1.0f) * 0.5f * static_cast<float>(dr.farValue - dr.nearValue);
+        (zeroToOne ? ndcZ : (ndcZ + 1.0f) * 0.5f) *
+            static_cast<float>(dr.farValue - dr.nearValue);
     impl_->fixedFunctionRasterX = appglRasterIntegerCoordinate(windowX);
     impl_->fixedFunctionRasterY = appglRasterIntegerCoordinate(windowY);
     impl_->fixedFunctionRasterZ = windowZ;

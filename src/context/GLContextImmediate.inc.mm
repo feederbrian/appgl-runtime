@@ -1296,12 +1296,15 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
     // clipped as a point. While depth clamping is enabled the near and far
     // planes do not clip it (a w at or below zero is outside the clip
     // volume all the same) and its window z is clamped to
-    // [min(n, f), max(n, f)] below.
+    // [min(n, f), max(n, f)] below. The near plane is zc = -wc under the
+    // NEGATIVE_ONE_TO_ONE clip depth mode and zc = 0 under ZERO_TO_ONE, and
+    // the mode maps zd to the depth range (sections 13.7 and 13.8.1).
     const bool depthClamped = impl_->state->isEnabled(GL_DEPTH_CLAMP);
+    const bool zeroToOne = impl_->state->clipDepthMode() == GL_ZERO_TO_ONE;
     if (ndcX < -1.0f || ndcX > 1.0f ||
         ndcY < -1.0f || ndcY > 1.0f ||
         (depthClamped ? clip[3] <= 0.0f
-                      : (ndcZ < -1.0f || ndcZ > 1.0f))) {
+                      : (ndcZ < (zeroToOne ? 0.0f : -1.0f) || ndcZ > 1.0f))) {
         impl_->fixedFunctionRasterPositionValid = false;
         return;
     }
@@ -1316,7 +1319,7 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
                                 ndcY);
     float windowZ =
         static_cast<float>(dr.nearValue) +
-        (ndcZ + 1.0f) * 0.5f *
+        (zeroToOne ? ndcZ : (ndcZ + 1.0f) * 0.5f) *
             static_cast<float>(dr.farValue - dr.nearValue);
     if (depthClamped) {
         windowZ = std::clamp(
