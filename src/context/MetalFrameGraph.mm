@@ -40123,6 +40123,21 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             if (placeFramebufferFetchReads(source, colorFormats)) {
                 changed = true;
             }
+            // Polygon stipple (GL 4.6 compatibility section 14.6.2): a
+            // fragment of a polygon rasterized in FILL mode is kept only where
+            // the pattern's bit (xw mod 32, yw mod 32) is 1, and the triangles
+            // a mesh shader emits take the per-fragment operations of the
+            // vertex pipeline's (EXT_mesh_shader).
+            if (info.outputType == GL_TRIANGLES && state.polygonStippleEnabled &&
+                !state.polygonModePoints && !state.wireframe) {
+                bool rewrittenStipple = false;
+                std::string rewritten = rewriteFragmentMSLForPolygonStipple(
+                    source, state.polygonStipple, &rewrittenStipple);
+                if (rewrittenStipple) {
+                    source = std::move(rewritten);
+                    changed = true;
+                }
+            }
             const bool forcePerSample =
                 state.sampleShadingEnabled && state.minSampleShading > 0.0f &&
                 sampleCount > 1;
