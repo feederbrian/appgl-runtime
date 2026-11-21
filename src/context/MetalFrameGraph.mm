@@ -4690,9 +4690,12 @@ static bool translatedDrawParallelStructuralReject(
     }
     // GL_EXT_shader_framebuffer_fetch: a fragment function that reads its
     // colour attachments is drawn by the serial encoder, which places each
-    // read at its output's colour attachment (placeFramebufferFetchReads).
+    // read at its output's colour attachment (placeFramebufferFetchReads);
+    // one that reads its depth or stencil attachment
+    // (GL_ARM_shader_framebuffer_fetch_depth_stencil) is drawn there in a
+    // pass of its own beside the attachments' mirrors.
     if (info.fragmentMSL != nullptr &&
-        fragmentMslReadsColorAttachments(*info.fragmentMSL)) {
+        fragmentMslReadsAttachments(*info.fragmentMSL)) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
@@ -9232,13 +9235,14 @@ static std::size_t appglFindMatchingBrace(const std::string& text,
 // A fragment function Metal runs once per covered sample by its own text:
 // it reads the sample id, an input interpolated at the sample location, or
 // a colour attachment (GL_EXT_shader_framebuffer_fetch: reading an inout
-// output evaluates the shader per sample).
+// output evaluates the shader per sample; so does reading the depth or the
+// stencil buffer, GL_ARM_shader_framebuffer_fetch_depth_stencil).
 static bool fragmentMslRunsPerSample(const std::string& fsMsl)
 {
     return fsMsl.find("[[sample_id]]") != std::string::npos ||
            fsMsl.find(", sample_perspective") != std::string::npos ||
            fsMsl.find(", sample_no_perspective") != std::string::npos ||
-           fragmentMslReadsColorAttachments(fsMsl);
+           fragmentMslReadsAttachments(fsMsl);
 }
 
 // True when `name` occurs in `text` as a whole identifier that is not a member
@@ -10354,6 +10358,546 @@ static std::string rewriteFragmentMSLForDepthClamp(const std::string& fsMsl,
     return out;
 }
 
+// GL_ARM_shader_framebuffer_fetch_depth_stencil: gl_LastFragDepthARM and
+// gl_LastFragStencilARM hold the values the depth and stencil buffers hold
+// for the pixel the fragment is destined for, after every earlier fragment
+// there, and per sample on a framebuffer with sample buffers (the
+// extension's interaction with EXT_shader_framebuffer_fetch). Metal reads
+// the colour attachments in a fragment function in that order, and no depth
+// or stencil attachment. So a draw whose function reads one is drawn in a
+// render pass of its own beside a colour attachment that mirrors each
+// buffer it reads, an R32Float one the depth, an R8Uint one the stencil.
+// Each mirror starts from its buffer as the pass loads it, and each
+// fragment writes its mirrors where Metal writes the buffers: colour is
+// written for the fragments that pass the depth and stencil tests, the
+// fragments that update the buffers. While depth writes are on the depth
+// mirror takes the fragment's depth, the one the shader writes if it
+// writes one, clamped to [0, 1] (GL 4.6 section 15.2.3), in the steps of a
+// 16-bit buffer for one; while the stencil test is on the stencil mirror
+// takes the value the depth-pass operation of the fragment's face makes,
+// with the reference or the value the shader exports, under the write
+// mask. Otherwise a mirror keeps its value. Two limits: a stencil value the
+// stencil-fail or depth-fail operation changes reaches the mirror at the
+// next pass only, and on a framebuffer with sample buffers the mirror holds
+// the depth of the fragment at the pixel's centre for each sample, which
+// differs from a sample's own depth only where the primitive's depth varies
+// across the pixel. The layout is a draw's choice of indices and values.
+struct DepthStencilReadLayout {
+    bool readsDepth = false;
+    bool readsStencil = false;
+    // Each mirror's colour index, or -1: the read then holds zero (without
+    // an attachment the extension leaves it undefined; a reason names a
+    // draw the mirrors cannot serve).
+    int depthMirrorIndex = -1;
+    int stencilMirrorIndex = -1;
+    const char* depthUnserved = nullptr;
+    const char* stencilUnserved = nullptr;
+    bool depthWritten = false;
+    bool depthUnorm16 = false;
+    bool stencilTested = false;
+    struct StencilFace {
+        GLenum depthPassOp = GL_KEEP;
+        std::uint32_t reference = 0;
+        std::uint32_t writeMask = 0xFFu;
+    };
+    StencilFace front;
+    StencilFace back;
+    bool active() const {
+        return depthMirrorIndex >= 0 || stencilMirrorIndex >= 0;
+    }
+};
+
+// The value one face's depth-pass operation makes from the 8-bit stencil
+// value `old`, under the face's write mask, as MSL text.
+static std::string depthStencilMirrorStencilValue(
+    const DepthStencilReadLayout::StencilFace& face,
+    const std::string& old,
+    const std::string& reference)
+{
+    std::string value;
+    switch (face.depthPassOp) {
+        case GL_ZERO: value = "0u"; break;
+        case GL_REPLACE: value = reference; break;
+        case GL_INCR: value = "min(" + old + " + 1u, 255u)"; break;
+        case GL_DECR: value = "(" + old + " == 0u ? 0u : " + old + " - 1u)"; break;
+        case GL_INVERT: value = "(~" + old + ")"; break;
+        case GL_INCR_WRAP: value = "(" + old + " + 1u)"; break;
+        case GL_DECR_WRAP: value = "(" + old + " + 255u)"; break;
+        default: return old;  // GL_KEEP
+    }
+    const std::uint32_t mask = face.writeMask & 0xFFu;
+    if (mask == 0u) {
+        return old;
+    }
+    if (mask == 0xFFu) {
+        return "((" + value + ") & 255u)";
+    }
+    return "(((" + value + ") & " + std::to_string(mask) + "u) | (" + old +
+           " & " + std::to_string(~mask & 0xFFu) + "u))";
+}
+
+// A depth in [0, 1] in the steps of a 16-bit unorm buffer: z * 65535
+// rounded to the nearest integer, the halfway case to even, computed from
+// the float's bits so that the product itself is rounded.
+static const char* const kDepthStencilMirrorUnorm16Helper =
+    "static inline float appgl_MirrorDepthUnorm16(float z)\n"
+    "{\n"
+    "    const uint bits = as_type<uint>(z);\n"
+    "    const uint biased = (bits >> 23) & 0xFFu;\n"
+    "    if (biased < 110u) {\n"
+    "        return 0.0;\n"
+    "    }\n"
+    "    const ulong product = ulong((bits & 0x7FFFFFu) | 0x800000u) * 65535ul;\n"
+    "    const uint shift = 150u - biased;\n"
+    "    ulong n = product >> shift;\n"
+    "    const ulong rest = product - (n << shift);\n"
+    "    const ulong halfStep = 1ul << (shift - 1u);\n"
+    "    if (rest > halfStep || (rest == halfStep && (n & 1ul) != 0ul)) {\n"
+    "        n += 1ul;\n"
+    "    }\n"
+    "    return precise::divide(float(uint(n)), 65535.0);\n"
+    "}\n\n";
+
+// The source of the pass that copies a depth attachment and a stencil
+// attachment into their mirrors at the same pixel and sample, the texture
+// read at the attachment's level and slice (a cube's face, a cube array's
+// layer-face). A type of -1 is a buffer the pass does not copy.
+static std::string depthStencilMirrorRefreshMSL(int depthType, int stencilType)
+{
+    auto isMultisample = [](int type) {
+        return type == MTLTextureType2DMultisample ||
+               type == MTLTextureType2DMultisampleArray;
+    };
+    auto declaration = [](int type, bool depth) -> std::string {
+        const char* element = depth ? "<float>" : "<uint>";
+        const char* base = nullptr;
+        switch (type) {
+            case MTLTextureType2D: base = depth ? "depth2d" : "texture2d"; break;
+            case MTLTextureType2DMultisample: base = depth ? "depth2d_ms" : "texture2d_ms"; break;
+            case MTLTextureType2DArray: base = depth ? "depth2d_array" : "texture2d_array"; break;
+            case MTLTextureType2DMultisampleArray:
+                base = depth ? "depth2d_ms_array" : "texture2d_ms_array";
+                break;
+            case MTLTextureTypeCube: base = depth ? "depthcube" : "texturecube"; break;
+            case MTLTextureTypeCubeArray: base = depth ? "depthcube_array" : "texturecube_array"; break;
+            default: return std::string();
+        }
+        return std::string(base) + element;
+    };
+    auto arguments = [](int type, const std::string& level, const std::string& slice) -> std::string {
+        switch (type) {
+            case MTLTextureType2D: return "c, " + level;
+            case MTLTextureType2DMultisample: return "c, sampleID";
+            case MTLTextureType2DArray: return "c, " + slice + ", " + level;
+            case MTLTextureType2DMultisampleArray: return "c, " + slice + ", sampleID";
+            case MTLTextureTypeCube: return "c, " + slice + ", " + level;
+            case MTLTextureTypeCubeArray:
+                return "c, " + slice + " % 6u, " + slice + " / 6u, " + level;
+            default: return std::string();
+        }
+    };
+    const bool copiesDepth = depthType >= 0;
+    const bool copiesStencil = stencilType >= 0;
+    if ((copiesDepth && declaration(depthType, true).empty()) ||
+        (copiesStencil && declaration(stencilType, false).empty()) ||
+        (!copiesDepth && !copiesStencil)) {
+        return std::string();
+    }
+    const bool multisample = (copiesDepth && isMultisample(depthType)) ||
+                             (copiesStencil && isMultisample(stencilType));
+    std::string source =
+        "#include <metal_stdlib>\n"
+        "using namespace metal;\n"
+        "struct AppGLMirrorRefreshParams {\n"
+        "    uint depthLevel;\n"
+        "    uint depthSlice;\n"
+        "    uint stencilLevel;\n"
+        "    uint stencilSlice;\n"
+        "};\n"
+        "struct AppGLMirrorRefreshVertex {\n"
+        "    float4 position [[position]];\n"
+        "};\n"
+        "vertex AppGLMirrorRefreshVertex appgl_mirror_refresh_vs(uint vertexID [[vertex_id]])\n"
+        "{\n"
+        "    constexpr float2 positions[3] = {\n"
+        "        float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0)\n"
+        "    };\n"
+        "    AppGLMirrorRefreshVertex out;\n"
+        "    out.position = float4(positions[vertexID], 0.0, 1.0);\n"
+        "    return out;\n"
+        "}\n"
+        "struct AppGLMirrorRefreshOut {\n";
+    if (copiesDepth) {
+        source += "    float4 depth [[color(0)]];\n";
+    }
+    if (copiesStencil) {
+        source += "    uint4 stencil [[color(1)]];\n";
+    }
+    source +=
+        "};\n"
+        "fragment AppGLMirrorRefreshOut appgl_mirror_refresh_fs(\n"
+        "    AppGLMirrorRefreshVertex in [[stage_in]],\n";
+    if (copiesDepth) {
+        source += "    " + declaration(depthType, true) + " depthSource [[texture(0)]],\n";
+    }
+    if (copiesStencil) {
+        source += "    " + declaration(stencilType, false) + " stencilSource [[texture(1)]],\n";
+    }
+    source += multisample
+        ? "    constant AppGLMirrorRefreshParams& p [[buffer(0)]],\n"
+          "    uint sampleID [[sample_id]])\n"
+        : "    constant AppGLMirrorRefreshParams& p [[buffer(0)]])\n";
+    source +=
+        "{\n"
+        "    const uint2 c = uint2(in.position.xy);\n"
+        "    AppGLMirrorRefreshOut out;\n";
+    if (copiesDepth) {
+        source += "    out.depth = float4(depthSource.read(" +
+                  arguments(depthType, "p.depthLevel", "p.depthSlice") +
+                  "), 0.0, 0.0, 1.0);\n";
+    }
+    if (copiesStencil) {
+        source += "    out.stencil = uint4(stencilSource.read(" +
+                  arguments(stencilType, "p.stencilLevel", "p.stencilSlice") +
+                  ").r, 0u, 0u, 0u);\n";
+    }
+    source +=
+        "    return out;\n"
+        "}\n";
+    return source;
+}
+
+// Places the depth and stencil reads of a fragment function (the layout
+// above), after the colour output rewrite and the depth variants: each
+// read takes its mirror's colour index or becomes a local that holds zero;
+// main0_out gains the mirrors, and every return of main0 writes them. The
+// translator emits the depth read as a float4 input and the stencil read
+// as a uint4 one, and Metal requires an input and an output of one colour
+// index to share their type, so the mirrors are written as float4 and
+// uint4. A read whose window position or facing this rewrite cannot reach
+// holds zero, named in `unplaced`, and its mirror leaves the layout.
+// Returns whether the text changed; false leaves it as it was, for a form
+// this rewrite does not know (its reads' indices then fail the function's
+// compile).
+static bool rewriteFragmentMSLForDepthStencilReads(
+    std::string& msl,
+    DepthStencilReadLayout& layout,
+    const char** unplaced)
+{
+    if (unplaced != nullptr) {
+        *unplaced = nullptr;
+    }
+    static constexpr const char* kStructEntry = "fragment main0_out main0(";
+    static constexpr const char* kVoidEntry = "fragment void main0(";
+    std::size_t entry = msl.find(kStructEntry);
+    const bool voidForm = entry == std::string::npos;
+    const char* entryText = voidForm ? kVoidEntry : kStructEntry;
+    if (voidForm) {
+        entry = msl.find(kVoidEntry);
+    }
+    if (entry == std::string::npos ||
+        msl.find(entryText, entry + 1) != std::string::npos) {
+        return false;
+    }
+    const std::size_t openParen = entry + std::strlen(entryText) - 1;
+    std::size_t closeParen = std::string::npos;
+    int parenDepth = 0;
+    for (std::size_t p = openParen; p < msl.size(); ++p) {
+        if (msl[p] == '(') {
+            ++parenDepth;
+        } else if (msl[p] == ')' && --parenDepth == 0) {
+            closeParen = p;
+            break;
+        }
+    }
+    const std::size_t bodyOpen = closeParen == std::string::npos
+        ? std::string::npos
+        : msl.find('{', closeParen);
+    const std::size_t bodyClose = appglFindMatchingBrace(msl, bodyOpen);
+    if (bodyClose == std::string::npos ||
+        msl.find_first_not_of(" \t\r\n", closeParen + 1) != bodyOpen) {
+        return false;
+    }
+    auto trim = [](const std::string& s) {
+        const std::size_t first = s.find_first_not_of(" \t\r\n");
+        const std::size_t last = s.find_last_not_of(" \t\r\n");
+        return first == std::string::npos ? std::string()
+                                           : s.substr(first, last - first + 1);
+    };
+    // The identifier before a declaration's attribute, and the text before it.
+    auto declaredName = [](const std::string& decl, std::string* type) {
+        const std::size_t attr = decl.find("[[");
+        std::size_t end = attr == std::string::npos ? decl.size() : attr;
+        while (end > 0 && std::isspace(static_cast<unsigned char>(decl[end - 1]))) {
+            --end;
+        }
+        std::size_t begin = end;
+        while (begin > 0 && appglMslIdentifierChar(decl[begin - 1])) {
+            --begin;
+        }
+        if (type != nullptr) {
+            std::size_t typeEnd = begin;
+            while (typeEnd > 0 &&
+                   std::isspace(static_cast<unsigned char>(decl[typeEnd - 1]))) {
+                --typeEnd;
+            }
+            *type = decl.substr(0, typeEnd);
+        }
+        return decl.substr(begin, end - begin);
+    };
+    // The parameters, split at the commas outside brackets.
+    std::vector<std::string> params;
+    {
+        int depth = 0;
+        std::size_t start = openParen + 1;
+        for (std::size_t i = openParen + 1; i < closeParen; ++i) {
+            const char c = msl[i];
+            if (c == '(' || c == '[' || c == '<') {
+                ++depth;
+            } else if (c == ')' || c == ']' || c == '>') {
+                --depth;
+            } else if (c == ',' && depth == 0) {
+                params.push_back(trim(msl.substr(start, i - start)));
+                start = i + 1;
+            }
+        }
+        params.push_back(trim(msl.substr(start, closeParen - start)));
+    }
+    const std::string depthRead(kFramebufferFetchDepthRead);
+    const std::string stencilRead(kFramebufferFetchStencilRead);
+    std::string positionName;
+    std::string facingName;
+    std::string depthType;
+    std::string stencilType;
+    for (const std::string& param : params) {
+        std::string type;
+        const std::string name = declaredName(param, &type);
+        if (param.find("[[position") != std::string::npos) {
+            positionName = name;
+        } else if (param.find("[[front_facing]]") != std::string::npos) {
+            facingName = name;
+        } else if (param.find("[[color(") != std::string::npos) {
+            if (name == depthRead) {
+                depthType = type;
+            } else if (name == stencilRead) {
+                stencilType = type;
+            }
+        }
+    }
+    if (depthType.empty() && stencilType.empty()) {
+        return false;
+    }
+    bool placeDepth = !depthType.empty() && layout.depthMirrorIndex >= 0 && !voidForm;
+    bool placeStencil = !stencilType.empty() && layout.stencilMirrorIndex >= 0 && !voidForm;
+    // main0_out's depth output and exported stencil reference.
+    std::size_t structOpen = std::string::npos;
+    std::size_t structClose = std::string::npos;
+    std::string depthMember;
+    std::string stencilMember;
+    if (placeDepth || placeStencil) {
+        const std::size_t structPos = msl.find("struct main0_out");
+        structOpen = structPos == std::string::npos ? std::string::npos
+                                                    : msl.find('{', structPos);
+        structClose = appglFindMatchingBrace(msl, structOpen);
+        if (structClose == std::string::npos || structClose > entry) {
+            return false;
+        }
+        std::size_t cursor = structOpen + 1;
+        while (cursor < structClose) {
+            const std::size_t semi = msl.find(';', cursor);
+            if (semi == std::string::npos || semi > structClose) {
+                break;
+            }
+            const std::string field = trim(msl.substr(cursor, semi - cursor));
+            if (field.find("[[depth(") != std::string::npos) {
+                depthMember = declaredName(field, nullptr);
+            } else if (field.find("[[stencil]]") != std::string::npos) {
+                stencilMember = declaredName(field, nullptr);
+            }
+            cursor = semi + 1;
+        }
+    }
+    std::vector<std::string> addedParams;
+    std::string declarations;
+    // The depth mirror's value.
+    std::string depthValue;
+    if (placeDepth) {
+        if (!layout.depthWritten) {
+            depthValue = depthRead + ".x";
+        } else {
+            std::string z;
+            if (!depthMember.empty()) {
+                z = "out." + depthMember;
+            } else {
+                if (positionName.empty()) {
+                    if (msl.find("[[position") != std::string::npos) {
+                        placeDepth = false;
+                        if (unplaced != nullptr) {
+                            *unplaced = "the window position is not a parameter of main0";
+                        }
+                    } else {
+                        positionName = "appgl_MirrorPosition";
+                        addedParams.push_back("float4 appgl_MirrorPosition [[position]]");
+                    }
+                }
+                if (placeDepth) {
+                    // Taken before the body changes any parameter.
+                    declarations += "    const float appgl_MirrorFragmentZ = " +
+                                    positionName + ".z;\n";
+                    z = "appgl_MirrorFragmentZ";
+                }
+            }
+            if (placeDepth) {
+                depthValue = "clamp(" + z + ", 0.0, 1.0)";
+                if (layout.depthUnorm16) {
+                    depthValue = "appgl_MirrorDepthUnorm16(" + depthValue + ")";
+                }
+            }
+        }
+    }
+    // The stencil mirror's value.
+    std::string stencilValue;
+    if (placeStencil) {
+        const std::string old = stencilRead + ".x";
+        stencilValue = old;
+        if (layout.stencilTested) {
+            auto reference = [&](const DepthStencilReadLayout::StencilFace& face) {
+                return stencilMember.empty()
+                    ? std::to_string(face.reference & 0xFFu) + "u"
+                    : "(out." + stencilMember + " & 255u)";
+            };
+            const std::string front =
+                depthStencilMirrorStencilValue(layout.front, old, reference(layout.front));
+            const std::string back =
+                depthStencilMirrorStencilValue(layout.back, old, reference(layout.back));
+            if (front == back) {
+                stencilValue = front;
+            } else {
+                if (facingName.empty()) {
+                    if (msl.find("[[front_facing]]") != std::string::npos) {
+                        placeStencil = false;
+                        if (unplaced != nullptr) {
+                            *unplaced = "the facing is not a parameter of main0";
+                        }
+                    } else {
+                        facingName = "appgl_MirrorFrontFacing";
+                        addedParams.push_back("bool appgl_MirrorFrontFacing [[front_facing]]");
+                    }
+                }
+                stencilValue = "(" + facingName + " ? " + front + " : " + back + ")";
+            }
+        }
+    }
+    if (!placeDepth) {
+        layout.depthMirrorIndex = -1;
+    }
+    if (!placeStencil) {
+        layout.stencilMirrorIndex = -1;
+    }
+    // The parameters: the placed reads at their mirrors' indices, the others
+    // locals that hold zero.
+    std::vector<std::string> kept;
+    for (const std::string& param : params) {
+        if (param.empty()) {
+            continue;
+        }
+        std::string type;
+        const std::string name = declaredName(param, &type);
+        const bool isDepthRead = name == depthRead && type == depthType &&
+                                 param.find("[[color(") != std::string::npos;
+        const bool isStencilRead = name == stencilRead && type == stencilType &&
+                                   param.find("[[color(") != std::string::npos;
+        if (!isDepthRead && !isStencilRead) {
+            kept.push_back(param);
+            continue;
+        }
+        const bool place = isDepthRead ? placeDepth : placeStencil;
+        if (place) {
+            const int index = isDepthRead ? layout.depthMirrorIndex : layout.stencilMirrorIndex;
+            kept.push_back(type + " " + name + " [[color(" + std::to_string(index) + ")]]");
+        } else {
+            declarations = "    " + type + " " + name + " = " + type + "(0);\n" + declarations;
+        }
+    }
+    for (const std::string& param : addedParams) {
+        kept.push_back(param);
+    }
+    std::string joinedParams;
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+        joinedParams += (i > 0 ? ", " : "") + kept[i];
+    }
+    // The text, rebuilt in order: the mirrors in main0_out, the depth helper,
+    // the parameters, the declarations and the returns of main0's body.
+    std::string out;
+    out.reserve(msl.size() + 1024);
+    std::size_t copied = 0;
+    auto copyTo = [&](std::size_t end) {
+        out.append(msl, copied, end - copied);
+        copied = end;
+    };
+    if (placeDepth || placeStencil) {
+        std::size_t closeLine = msl.rfind('\n', structClose);
+        closeLine = closeLine == std::string::npos ? structClose : closeLine + 1;
+        if (closeLine <= structOpen) {
+            closeLine = structClose;
+        }
+        copyTo(closeLine);
+        if (placeDepth) {
+            out += "    float4 appgl_DepthMirror [[color(" +
+                   std::to_string(layout.depthMirrorIndex) + ")]];\n";
+        }
+        if (placeStencil) {
+            out += "    uint4 appgl_StencilMirror [[color(" +
+                   std::to_string(layout.stencilMirrorIndex) + ")]];\n";
+        }
+    }
+    if (placeDepth && layout.depthWritten && layout.depthUnorm16) {
+        std::size_t entryLine = msl.rfind('\n', entry);
+        entryLine = entryLine == std::string::npos ? 0 : entryLine + 1;
+        copyTo(entryLine);
+        out += kDepthStencilMirrorUnorm16Helper;
+    }
+    copyTo(openParen + 1);
+    out += joinedParams;
+    copied = closeParen;
+    std::size_t bodyStart = bodyOpen + 1;
+    if (bodyStart < msl.size() && msl[bodyStart] == '\n') {
+        ++bodyStart;
+    }
+    copyTo(bodyStart);
+    out += declarations;
+    if (placeDepth || placeStencil) {
+        std::string assignment;
+        if (placeDepth) {
+            assignment += "out.appgl_DepthMirror = float4(" + depthValue +
+                          ", 0.0, 0.0, 1.0); ";
+        }
+        if (placeStencil) {
+            assignment += "out.appgl_StencilMirror = uint4(" + stencilValue +
+                          ", 0u, 0u, 0u); ";
+        }
+        static constexpr const char* kReturn = "return out;";
+        std::size_t returns = 0;
+        for (std::size_t p = msl.find(kReturn, bodyStart);
+             p != std::string::npos && p < bodyClose;
+             p = msl.find(kReturn, p + std::strlen(kReturn))) {
+            if (p > 0 && appglMslIdentifierChar(msl[p - 1])) {
+                continue;
+            }
+            copyTo(p);
+            out += "{ " + assignment + kReturn + " }";
+            copied = p + std::strlen(kReturn);
+            ++returns;
+        }
+        if (returns == 0) {
+            return false;
+        }
+    }
+    copyTo(msl.size());
+    msl = std::move(out);
+    return true;
+}
+
 // GL numbers primitives as the application issued them; Metal numbers the
 // primitives the encoder emitted. The expansion of GL_QUADS / GL_QUAD_STRIP
 // emits two triangles per quad and a GL_POLYGON becomes one fan of n-2
@@ -11340,6 +11884,14 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(entry.second);
         }
         msaaDsShaderBlitPSOCache.clear();
+        for (auto& mirror : depthStencilMirrorTextures) {
+            releaseOwnedObjCObject(mirror.texture);
+        }
+        depthStencilMirrorTextures.clear();
+        for (auto& entry : depthStencilMirrorRefreshPSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        depthStencilMirrorRefreshPSOCache.clear();
         for (auto& entry : depthStencilUploadPSOCache) {
             releaseOwnedObjCObject(entry.second);
         }
@@ -11408,7 +11960,18 @@ struct MetalFrameGraph::Impl {
         slot = replacement;
     }
 
+    // GL_ARM_shader_framebuffer_fetch_depth_stencil: while the name is listed
+    // a pass reads the default framebuffer's stored depth and stencil, to
+    // start the mirrors of a draw that reads them.
+    static void addDefaultDepthStencilReadUsage(MTLTextureDescriptor* descriptor) {
+        if (extensions::ExtensionRegistry::isExtensionActive(
+                "GL_ARM_shader_framebuffer_fetch_depth_stencil")) {
+            descriptor.usage |= MTLTextureUsageShaderRead;
+        }
+    }
+
     id<MTLTexture> newDepthStencilTexture(MTLTextureDescriptor* descriptor) {
+        addDefaultDepthStencilReadUsage(descriptor);
         id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
         if (texture != nil) {
             ++depthStencilTextureRebuilds;
@@ -11436,6 +11999,7 @@ struct MetalFrameGraph::Impl {
     }
 
     id<MTLTexture> newDefaultMsaaDepthStencilTexture(MTLTextureDescriptor* descriptor) {
+        addDefaultDepthStencilReadUsage(descriptor);
         id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
         if (texture != nil) {
             ++defaultMsaaDepthStencilTextureRebuilds;
@@ -14033,6 +14597,83 @@ struct MetalFrameGraph::Impl {
             appglTraceDepthClampFragment("translated", declined, clampLow, clampHigh);
         }
 
+        // GL_ARM_shader_framebuffer_fetch_depth_stencil: a function that
+        // reads the depth or the stencil buffer reads its mirrors, which the
+        // draw's own pass holds (DepthStencilReadLayout). The variant's text
+        // keys its own pipeline, and no plan is kept for it.
+        DepthStencilReadLayout depthStencilRead;
+        bool depthStencilReadRewritten = false;
+        // The pass that holds the mirrors holds this draw alone: it ends when
+        // the draw does, whichever way the encoder returns.
+        struct DepthStencilMirrorPassEnd {
+            Impl* impl = nullptr;
+            bool armed = false;
+            ~DepthStencilMirrorPassEnd() {
+                if (armed && impl->currentRenderEncoder != nil) {
+                    impl->endRenderPass();
+                    impl->resetCachedEncoderState();
+                }
+            }
+        } depthStencilMirrorPassEnd{this};
+        if (hasFragmentStage && !info.rasterizerDiscard &&
+            fragmentMslReadsDepthOrStencilAttachment(*info.fragmentMSL)) {
+            id<MTLTexture> readDepthImage = isFBODraw
+                ? fboDepthStencilTex
+                : defaultDepthStencilRenderTargetTexture();
+            id<MTLTexture> readStencilImage =
+                (isFBODraw && info.fboStencilTexture != nullptr)
+                    ? (__bridge id<MTLTexture>)info.fboStencilTexture
+                    : readDepthImage;
+            depthStencilRead = depthStencilReadLayoutForDraw(
+                info, drawColorFormats,
+                readDepthImage, isFBODraw ? info.fboDepthStencilLevel : 0u,
+                readStencilImage,
+                isFBODraw ? (info.fboStencilTexture != nullptr
+                                 ? info.fboStencilLevel : info.fboDepthStencilLevel)
+                          : 0u);
+            std::string readFragmentMSL = *info.fragmentMSL;
+            const char* unplaced = nullptr;
+            if (rewriteFragmentMSLForDepthStencilReads(readFragmentMSL, depthStencilRead,
+                                                       &unplaced)) {
+                depthStencilReadRewritten = true;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(readFragmentMSL));
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+            } else {
+                depthStencilRead.depthMirrorIndex = -1;
+                depthStencilRead.stencilMirrorIndex = -1;
+            }
+            const char* why = unplaced != nullptr ? unplaced
+                : (depthStencilRead.depthUnserved != nullptr ? depthStencilRead.depthUnserved
+                                                             : depthStencilRead.stencilUnserved);
+            static bool namedUnserved = false;
+            if (why != nullptr && !namedUnserved) {
+                namedUnserved = true;
+                std::fprintf(stderr,
+                    "[APPGL] depth and stencil read: a read holds zero (%s)\n", why);
+            }
+            static const bool trace =
+                std::getenv("APPGL_TRACE_DEPTH_STENCIL_READ") != nullptr;
+            if (trace) {
+                std::fprintf(stderr,
+                    "[APPGL_DEPTH_STENCIL_READ] draw: reads depth %d stencil %d, "
+                    "depth mirror %d (written %d, 16-bit %d), stencil mirror %d "
+                    "(tested %d), text %s%s%s\n",
+                    depthStencilRead.readsDepth ? 1 : 0,
+                    depthStencilRead.readsStencil ? 1 : 0,
+                    depthStencilRead.depthMirrorIndex,
+                    depthStencilRead.depthWritten ? 1 : 0,
+                    depthStencilRead.depthUnorm16 ? 1 : 0,
+                    depthStencilRead.stencilMirrorIndex,
+                    depthStencilRead.stencilTested ? 1 : 0,
+                    depthStencilReadRewritten ? "placed" : "not placed",
+                    why != nullptr ? ", zero: " : "", why != nullptr ? why : "");
+            }
+        }
+
         // Phase 8X Group 4d follow-up¹⁴ — map-based cache lookup.
         // The cache key encodes (colorFormat, blend tuple, per-
         // attribute format tuple) so a program that draws with
@@ -14161,6 +14802,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("fragment_depth_output");
             } else if (depthClampFragmentRewritten) {
                 rejectTranslatedPlan("depth_clamp");
+            } else if (depthStencilReadRewritten) {
+                rejectTranslatedPlan("depth_stencil_read");
             } else if (twoSampleBorderRewritten) {
                 rejectTranslatedPlan("border_two_sample");
             } else if (hasAdditionalColorTargets) {
@@ -14270,6 +14913,7 @@ struct MetalFrameGraph::Impl {
             alphaTestFragmentRewritten ? "alpha_test"
             : coordReplaceFragmentRewritten ? "coord_replace"
             : polygonStippleFragmentRewritten ? "polygon_stipple"
+            : depthStencilReadRewritten ? "depth_stencil_read"
             : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
@@ -14821,6 +15465,16 @@ struct MetalFrameGraph::Impl {
                 if (rawTex == nullptr) continue;
                 id<MTLTexture> extraTex = (__bridge id<MTLTexture>)rawTex;
                 desc.colorAttachments[ei + 1].pixelFormat = extraTex.pixelFormat;
+            }
+            // The depth and stencil mirrors of a function that reads the
+            // buffers, written without blending.
+            if (depthStencilRead.depthMirrorIndex >= 0) {
+                desc.colorAttachments[static_cast<NSUInteger>(
+                    depthStencilRead.depthMirrorIndex)].pixelFormat = MTLPixelFormatR32Float;
+            }
+            if (depthStencilRead.stencilMirrorIndex >= 0) {
+                desc.colorAttachments[static_cast<NSUInteger>(
+                    depthStencilRead.stencilMirrorIndex)].pixelFormat = MTLPixelFormatR8Uint;
             }
             // Pipeline depth/stencil formats must match the bound
             // textures' Metal pixel formats. Previously hard-coded to
@@ -15502,6 +16156,13 @@ struct MetalFrameGraph::Impl {
         }
 
         ++translatedDrawEncodeCalls;  // C49 census: draws-per-pass denominator
+        // A draw that reads the depth or stencil buffer draws in a pass of
+        // its own: the pass that holds its mirrors starts them from the
+        // buffers as the passes before it leave them.
+        if (depthStencilRead.active() && currentRenderEncoder != nil) {
+            endRenderPass();
+            resetCachedEncoderState();
+        }
         // RC-A02 / C49: FBO draws need a render pass targeting the FBO
         // texture. With pass continuation, a follow-up FBO draw whose
         // attachment signature matches the OPEN pass reuses the encoder;
@@ -16145,6 +16806,16 @@ struct MetalFrameGraph::Impl {
             if (!isFBODraw) {
                 hasPendingClear = false;
                 markDefaultMsaaColorDirty();
+            }
+            // The depth and stencil mirrors join the pass, started from the
+            // buffers as the pass loads them.
+            if (depthStencilRead.active()) {
+                if (!attachDepthStencilMirrors(pass, depthStencilRead,
+                                               drawPassSampleLocations,
+                                               info.multisampleRasterizationEnabled)) {
+                    return false;
+                }
+                depthStencilMirrorPassEnd.armed = true;
             }
 
             attachFragmentShadingRateMap(pass, info.fragmentShadingRate, colorTexture, rateMapLayerCount);
@@ -29731,6 +30402,378 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                                       width, height, flipV);
     }
 
+    // GL_ARM_shader_framebuffer_fetch_depth_stencil: a draw's choice of its
+    // depth and stencil mirrors (DepthStencilReadLayout), from the depth and
+    // stencil images its pass takes and the colour indices its framebuffer
+    // and its fragment function leave free (each mirror the highest one
+    // free, the depth's first; index 0 always holds a colour target).
+    DepthStencilReadLayout depthStencilReadLayoutForDraw(
+        const TranslatedDrawInfo& info,
+        const std::array<MTLPixelFormat, 8>& colorFormats,
+        id<MTLTexture> depthImage, NSUInteger depthLevel,
+        id<MTLTexture> stencilImage, NSUInteger stencilLevel) const
+    {
+        DepthStencilReadLayout layout;
+        const std::string& msl = *info.fragmentMSL;
+        layout.readsDepth = msl.find(kFramebufferFetchDepthRead) != std::string::npos;
+        layout.readsStencil = msl.find(kFramebufferFetchStencilRead) != std::string::npos;
+        // The depth and stencil attachment formats of Apple GPUs.
+        auto holdsDepth = [](id<MTLTexture> t) {
+            const MTLPixelFormat pf = t.pixelFormat;
+            return pf == MTLPixelFormatDepth16Unorm || pf == MTLPixelFormatDepth32Float ||
+                   pf == MTLPixelFormatDepth32Float_Stencil8;
+        };
+        auto holdsStencil = [](id<MTLTexture> t) {
+            const MTLPixelFormat pf = t.pixelFormat;
+            return pf == MTLPixelFormatStencil8 || pf == MTLPixelFormatDepth32Float_Stencil8;
+        };
+        id<MTLTexture> depth = (layout.readsDepth && depthImage != nil && holdsDepth(depthImage))
+            ? depthImage : nil;
+        id<MTLTexture> stencil =
+            (layout.readsStencil && stencilImage != nil && holdsStencil(stencilImage))
+                ? stencilImage : nil;
+        if (depth == nil && stencil == nil) {
+            return layout;
+        }
+        // A pass of several layers or views would need a mirror of each, and
+        // a second colour source a pass of one colour target.
+        const char* drawUnserved = nullptr;
+        if (info.fboColorArrayLength > 0 || info.maxEmittedLayer != 0 ||
+            (info.vertexMSL != nullptr &&
+             info.vertexMSL->find("spvViewMask") != std::string::npos)) {
+            drawUnserved = "a layered or multiview draw";
+        } else if (msl.find(", index(1)]]") != std::string::npos) {
+            drawUnserved = "a draw with two colour sources";
+        }
+        auto readable = [](id<MTLTexture> t) {
+            const MTLTextureType type = t.textureType;
+            return (t.usage & MTLTextureUsageShaderRead) != 0 &&
+                   (type == MTLTextureType2D || type == MTLTextureType2DMultisample ||
+                    type == MTLTextureType2DArray ||
+                    type == MTLTextureType2DMultisampleArray ||
+                    type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray);
+        };
+        if (depth != nil) {
+            layout.depthUnserved = drawUnserved != nullptr ? drawUnserved
+                : (!readable(depth) ? "a depth image the pass cannot read" : nullptr);
+        }
+        if (stencil != nil) {
+            layout.stencilUnserved = drawUnserved != nullptr ? drawUnserved
+                : (!readable(stencil) ? "a stencil image the pass cannot read" : nullptr);
+            // Both mirrors share the copy pass and the draw's pass.
+            if (layout.stencilUnserved == nullptr && depth != nil && stencil != depth &&
+                (std::max<NSUInteger>(depth.width >> depthLevel, 1u) !=
+                     std::max<NSUInteger>(stencil.width >> stencilLevel, 1u) ||
+                 std::max<NSUInteger>(depth.height >> depthLevel, 1u) !=
+                     std::max<NSUInteger>(stencil.height >> stencilLevel, 1u) ||
+                 depth.sampleCount != stencil.sampleCount)) {
+                layout.stencilUnserved = "depth and stencil images of other sizes";
+            }
+        }
+        std::array<bool, 8> used{};
+        for (std::size_t i = 0; i < used.size(); ++i) {
+            used[i] = i == 0 || colorFormats[i] != MTLPixelFormatInvalid;
+        }
+        const std::string colorAttr = "[[color(";
+        for (std::size_t p = msl.find(colorAttr); p != std::string::npos;
+             p = msl.find(colorAttr, p + colorAttr.size())) {
+            const unsigned long index =
+                std::strtoul(msl.c_str() + p + colorAttr.size(), nullptr, 10);
+            if (index < used.size()) {
+                used[index] = true;
+            }
+        }
+        int next = static_cast<int>(used.size()) - 1;
+        auto takeIndex = [&]() {
+            while (next > 0 && used[static_cast<std::size_t>(next)]) {
+                --next;
+            }
+            return next > 0 ? next-- : -1;
+        };
+        if (depth != nil && layout.depthUnserved == nullptr) {
+            layout.depthMirrorIndex = takeIndex();
+            if (layout.depthMirrorIndex < 0) {
+                layout.depthUnserved = "every colour index in use";
+            }
+        }
+        if (stencil != nil && layout.stencilUnserved == nullptr) {
+            layout.stencilMirrorIndex = takeIndex();
+            if (layout.stencilMirrorIndex < 0) {
+                layout.stencilUnserved = "every colour index in use";
+            }
+        }
+        layout.depthWritten = depth != nil && info.depthTestEnabled && info.depthWriteMask;
+        layout.depthUnorm16 = depth != nil && depth.pixelFormat == MTLPixelFormatDepth16Unorm;
+        layout.stencilTested = stencil != nil && info.stencilTestEnabled;
+        layout.front.depthPassOp = info.stencilFrontDepthPass;
+        layout.front.reference = static_cast<std::uint32_t>(info.stencilFrontRef);
+        layout.front.writeMask = info.stencilFrontWriteMask;
+        layout.back.depthPassOp = info.stencilBackDepthPass;
+        layout.back.reference = static_cast<std::uint32_t>(info.stencilBackRef);
+        layout.back.writeMask = info.stencilBackWriteMask;
+        return layout;
+    }
+
+    // A mirror texture of one shape, kept for the draws that follow: every
+    // pass that holds it starts it from its buffer, so its contents from an
+    // earlier pass are never read.
+    id<MTLTexture> depthStencilMirrorTexture(MTLPixelFormat format,
+                                             NSUInteger width,
+                                             NSUInteger height,
+                                             NSUInteger samples) {
+        for (std::size_t i = 0; i < depthStencilMirrorTextures.size(); ++i) {
+            const DepthStencilMirrorTexture& kept = depthStencilMirrorTextures[i];
+            if (kept.format == format && kept.width == width &&
+                kept.height == height && kept.samples == samples) {
+                const DepthStencilMirrorTexture hit = kept;
+                depthStencilMirrorTextures.erase(depthStencilMirrorTextures.begin() +
+                                                 static_cast<std::ptrdiff_t>(i));
+                depthStencilMirrorTextures.push_back(hit);
+                return hit.texture;
+            }
+        }
+        id<MTLTexture> texture = nil;
+        @autoreleasepool {
+            MTLTextureDescriptor* desc =
+                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                                  width:width
+                                                                 height:height
+                                                              mipmapped:NO];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            if (samples > 1) {
+                desc.textureType = MTLTextureType2DMultisample;
+                desc.sampleCount = samples;
+            }
+            texture = [device newTextureWithDescriptor:desc];
+        }
+        if (texture == nil) {
+            return nil;
+        }
+        static constexpr std::size_t kKeptMirrors = 8;
+        if (depthStencilMirrorTextures.size() >= kKeptMirrors) {
+            releaseOwnedObjCObject(depthStencilMirrorTextures.front().texture);
+            depthStencilMirrorTextures.erase(depthStencilMirrorTextures.begin());
+        }
+        depthStencilMirrorTextures.push_back({format, width, height, samples, texture});
+        return texture;
+    }
+
+    // The pipeline of the pass that copies the depth and the stencil into
+    // their mirrors (depthStencilMirrorRefreshMSL), by the images' types and
+    // sample count; -1 for a buffer it does not copy.
+    id<MTLRenderPipelineState> depthStencilMirrorRefreshPipeline(int depthType,
+                                                                 int stencilType,
+                                                                 NSUInteger samples) {
+        const std::uint64_t key =
+            static_cast<std::uint64_t>(depthType + 1) |
+            (static_cast<std::uint64_t>(stencilType + 1) << 8) |
+            (static_cast<std::uint64_t>(samples) << 16);
+        auto it = depthStencilMirrorRefreshPSOCache.find(key);
+        if (it != depthStencilMirrorRefreshPSOCache.end()) {
+            return it->second;
+        }
+        const std::string source = depthStencilMirrorRefreshMSL(depthType, stencilType);
+        if (source.empty()) {
+            return nil;
+        }
+        NSString* text = [[NSString alloc] initWithUTF8String:source.c_str()];
+        ScopedOwnedObjCObject textRelease(text);
+        NSError* error = nil;
+        id<MTLLibrary> library =
+            [device newLibraryWithSource:text options:appgl::metalCompileOptions() error:&error];
+        ScopedOwnedObjCObject libraryRelease(library);
+        if (library == nil) {
+            NSLog(@"[AppGL] depth and stencil mirror copy library build failed: %@", error);
+            return nil;
+        }
+        id<MTLFunction> vertexFunction =
+            [library newFunctionWithName:@"appgl_mirror_refresh_vs"];
+        ScopedOwnedObjCObject vertexRelease(vertexFunction);
+        id<MTLFunction> fragmentFunction =
+            [library newFunctionWithName:@"appgl_mirror_refresh_fs"];
+        ScopedOwnedObjCObject fragmentRelease(fragmentFunction);
+        if (vertexFunction == nil || fragmentFunction == nil) {
+            return nil;
+        }
+        MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.vertexFunction = vertexFunction;
+        desc.fragmentFunction = fragmentFunction;
+        desc.rasterSampleCount = samples;
+        if (depthType >= 0) {
+            desc.colorAttachments[0].pixelFormat = MTLPixelFormatR32Float;
+        }
+        if (stencilType >= 0) {
+            desc.colorAttachments[1].pixelFormat = MTLPixelFormatR8Uint;
+        }
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] depth and stencil mirror copy pipeline build failed: %@", error);
+            return nil;
+        }
+        depthStencilMirrorRefreshPSOCache[key] = state;
+        return state;
+    }
+
+    // Attaches a draw's depth and stencil mirrors to its render pass, whose
+    // depth and stencil attachments are set. A mirror whose buffer the pass
+    // clears starts from the clear value, in the buffer's representation; one
+    // whose buffer the pass loads starts from the stored values, which a pass
+    // encoded here first copies into it at the same pixel and sample: the
+    // depth image itself at the attachment's level and slice, the stencil
+    // through its stencil view. Like every pass a draw opens, that pass takes
+    // the draw's sample positions, the programmed ones or, with multisample
+    // rasterization disabled, the pixel's centre. Returns false when a
+    // mirror cannot be made.
+    bool attachDepthStencilMirrors(MTLRenderPassDescriptor* pass,
+                                   const DepthStencilReadLayout& layout,
+                                   const PassSampleLocations& sampleLocations,
+                                   bool msRasterizationEnabled) {
+        struct Mirror {
+            int index = -1;
+            id<MTLTexture> image = nil;
+            NSUInteger level = 0;
+            NSUInteger slice = 0;
+            bool cleared = false;
+            double clearValue = 0.0;
+            id<MTLTexture> texture = nil;
+        };
+        Mirror mirrors[2];
+        Mirror& depth = mirrors[0];
+        Mirror& stencil = mirrors[1];
+        if (layout.depthMirrorIndex >= 0) {
+            depth.index = layout.depthMirrorIndex;
+            depth.image = pass.depthAttachment.texture;
+            depth.level = pass.depthAttachment.level;
+            depth.slice = pass.depthAttachment.slice;
+            depth.cleared = depth.image == nil ||
+                pass.depthAttachment.loadAction == MTLLoadActionClear;
+            if (depth.image != nil) {
+                depth.clearValue = pass.depthAttachment.clearDepth;
+                if (depth.image.pixelFormat == MTLPixelFormatDepth16Unorm) {
+                    depth.clearValue = std::rint(depth.clearValue * 65535.0) / 65535.0;
+                }
+            }
+        }
+        if (layout.stencilMirrorIndex >= 0) {
+            stencil.index = layout.stencilMirrorIndex;
+            stencil.image = pass.stencilAttachment.texture;
+            stencil.level = pass.stencilAttachment.level;
+            stencil.slice = pass.stencilAttachment.slice;
+            stencil.cleared = stencil.image == nil ||
+                pass.stencilAttachment.loadAction == MTLLoadActionClear;
+            if (stencil.image != nil) {
+                stencil.clearValue =
+                    static_cast<double>(pass.stencilAttachment.clearStencil & 0xFFu);
+            }
+        }
+        bool copies = false;
+        for (std::size_t m = 0; m < 2; ++m) {
+            Mirror& mirror = mirrors[m];
+            if (mirror.index < 0) {
+                continue;
+            }
+            // The mirror has the size and samples of its image's level, or of
+            // the pass's first colour target where the pass lost the image.
+            id<MTLTexture> shape = mirror.image != nil ? mirror.image
+                                                      : pass.colorAttachments[0].texture;
+            const NSUInteger level = mirror.image != nil ? mirror.level
+                                                        : pass.colorAttachments[0].level;
+            if (shape == nil) {
+                return false;
+            }
+            mirror.texture = depthStencilMirrorTexture(
+                m == 0 ? MTLPixelFormatR32Float : MTLPixelFormatR8Uint,
+                std::max<NSUInteger>(shape.width >> level, 1u),
+                std::max<NSUInteger>(shape.height >> level, 1u),
+                shape.sampleCount);
+            if (mirror.texture == nil) {
+                return false;
+            }
+            MTLRenderPassColorAttachmentDescriptor* attachment =
+                pass.colorAttachments[static_cast<NSUInteger>(mirror.index)];
+            attachment.texture = mirror.texture;
+            attachment.level = 0;
+            attachment.slice = 0;
+            attachment.depthPlane = 0;
+            attachment.loadAction = mirror.cleared ? MTLLoadActionClear : MTLLoadActionLoad;
+            attachment.clearColor = MTLClearColorMake(mirror.clearValue, 0.0, 0.0,
+                                                      m == 0 ? 1.0 : 0.0);
+            attachment.storeAction = MTLStoreActionStore;
+            copies = copies || !mirror.cleared;
+        }
+        static const bool trace =
+            std::getenv("APPGL_TRACE_DEPTH_STENCIL_READ") != nullptr;
+        if (trace) {
+            std::fprintf(stderr,
+                "[APPGL_DEPTH_STENCIL_READ] pass: depth mirror %d %s, stencil mirror %d %s\n",
+                depth.index, depth.index < 0 ? "-" : (depth.cleared ? "cleared" : "copied"),
+                stencil.index, stencil.index < 0 ? "-" : (stencil.cleared ? "cleared" : "copied"));
+        }
+        if (!copies) {
+            return true;
+        }
+        const bool copyDepth = depth.index >= 0 && !depth.cleared;
+        const bool copyStencil = stencil.index >= 0 && !stencil.cleared;
+        id<MTLTexture> target = copyDepth ? depth.texture : stencil.texture;
+        id<MTLRenderPipelineState> pso = depthStencilMirrorRefreshPipeline(
+            copyDepth ? static_cast<int>(depth.image.textureType) : -1,
+            copyStencil ? static_cast<int>(stencil.image.textureType) : -1,
+            target.sampleCount);
+        if (pso == nil || currentCommandBuffer == nil) {
+            return false;
+        }
+        id<MTLTexture> stencilView = copyStencil ? newStencilAspectReadView(stencil.image) : nil;
+        ScopedOwnedObjCObject stencilViewRelease(stencilView);
+        if (copyStencil && stencilView == nil) {
+            return false;
+        }
+        @autoreleasepool {
+            MTLRenderPassDescriptor* copy = [MTLRenderPassDescriptor renderPassDescriptor];
+            if (copyDepth) {
+                copy.colorAttachments[0].texture = depth.texture;
+                copy.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                copy.colorAttachments[0].storeAction = MTLStoreActionStore;
+            }
+            if (copyStencil) {
+                copy.colorAttachments[1].texture = stencil.texture;
+                copy.colorAttachments[1].loadAction = MTLLoadActionDontCare;
+                copy.colorAttachments[1].storeAction = MTLStoreActionStore;
+            }
+            applyPassSampleLocations(copy, sampleLocations, msRasterizationEnabled);
+            id<MTLRenderCommandEncoder> encoder =
+                [currentCommandBuffer renderCommandEncoderWithDescriptor:copy];
+            if (encoder == nil) {
+                return false;
+            }
+            [encoder setRenderPipelineState:pso];
+            [encoder setViewport:(MTLViewport){
+                0.0, 0.0,
+                static_cast<double>(target.width),
+                static_cast<double>(target.height),
+                0.0, 1.0
+            }];
+            [encoder setCullMode:MTLCullModeNone];
+            if (copyDepth) {
+                [encoder setFragmentTexture:depth.image atIndex:0];
+            }
+            if (copyStencil) {
+                [encoder setFragmentTexture:stencilView atIndex:1];
+            }
+            const std::uint32_t params[4] = {
+                static_cast<std::uint32_t>(depth.level),
+                static_cast<std::uint32_t>(depth.slice),
+                static_cast<std::uint32_t>(stencil.level),
+                static_cast<std::uint32_t>(stencil.slice)
+            };
+            [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [encoder endEncoding];
+        }
+        return true;
+    }
 
     id<MTLRenderPipelineState> depthStencilUploadPipelineState(
         MTLPixelFormat format,
@@ -38199,6 +39242,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             return refuse("advanced-blend",
                 "an advanced blend equation is not applied to mesh draws yet");
         }
+        // GL_ARM_shader_framebuffer_fetch_depth_stencil: the depth and stencil
+        // mirrors a read takes are made by the translated route only.
+        if (rasterize && hasFragmentStage && info.fragment.msl != nullptr &&
+            fragmentMslReadsDepthOrStencilAttachment(*info.fragment.msl)) {
+            return refuse("depth-stencil-read",
+                "a fragment shader that reads gl_LastFragDepthARM or "
+                "gl_LastFragStencilARM is not drawn by mesh draws yet");
+        }
         // GL takes a flat per-vertex value from the provoking vertex of each
         // line and triangle, the last one unless glProvokingVertex selects
         // the first (GL 4.6 section 13.6); Metal takes it from the first
@@ -40776,6 +41827,19 @@ private:
         msaaDepthCopyPSOCache;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         msaaDsShaderBlitPSOCache;
+    // GL_ARM_shader_framebuffer_fetch_depth_stencil: the depth and stencil
+    // mirror textures kept, the most recently used last, and the pipelines of
+    // the pass that starts them from the stored values.
+    struct DepthStencilMirrorTexture {
+        MTLPixelFormat format;
+        NSUInteger width;
+        NSUInteger height;
+        NSUInteger samples;
+        id<MTLTexture> texture;
+    };
+    std::vector<DepthStencilMirrorTexture> depthStencilMirrorTextures;
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        depthStencilMirrorRefreshPSOCache;
     id<MTLLibrary> multisampleColorRegionWriteLibrary = nil;
     id<MTLFunction> multisampleColorRegionWriteVertexFn = nil;
     id<MTLFunction> multisampleColorRegionWriteFragmentFn = nil;

@@ -89,6 +89,26 @@ inline bool fragmentMslReadsColorAttachments(const std::string& fragmentMsl) {
     return fragmentMsl.find(kFramebufferFetchReadPrefix) != std::string::npos;
 }
 
+// GL_ARM_shader_framebuffer_fetch_depth_stencil: the front end reads the
+// values gl_LastFragDepthARM and gl_LastFragStencilARM hold on entry from
+// input attachments of these names, which the translator makes [[color(n)]]
+// inputs of the fragment function at indices no colour attachment has. A
+// function that holds one reads the depth or the stencil buffer: its draws
+// take the route that gives each read a colour attachment holding the
+// buffer's values (the frame graph's depth and stencil mirrors).
+inline constexpr std::string_view kFramebufferFetchDepthRead = "appgl_LastFragDepthARM";
+inline constexpr std::string_view kFramebufferFetchStencilRead = "appgl_LastFragStencilARM";
+inline bool fragmentMslReadsDepthOrStencilAttachment(const std::string& fragmentMsl) {
+    return fragmentMsl.find(kFramebufferFetchDepthRead) != std::string::npos ||
+           fragmentMsl.find(kFramebufferFetchStencilRead) != std::string::npos;
+}
+// A function that reads a colour, depth or stencil attachment: every read's
+// name begins with this stem.
+inline constexpr std::string_view kFramebufferFetchReadStem = "appgl_LastFrag";
+inline bool fragmentMslReadsAttachments(const std::string& fragmentMsl) {
+    return fragmentMsl.find(kFramebufferFetchReadStem) != std::string::npos;
+}
+
 // Metal exposes 31 buffer slots per shader stage (indices 0..30). Vertex
 // buffers must live in the low half so they fit MTLVertexDescriptor's
 // bufferIndex range, with uniform/storage buffers stacked above them. This
