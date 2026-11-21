@@ -615,6 +615,31 @@ std::vector<std::string> builtInUniformNamesFor(
 }
 
 // ── ARB_gl_spirv: default-block structs holding opaque members ───────
+// A sampler member the split below hoists out of a default-block struct
+// uniform into one array of samplers. GL lists the member as one uniform
+// for each element of the arrays that enclose it, holding the member's own
+// elements, and its resources as one for each outer element of the
+// member's own arrays (GL 4.6 core section 7.3.1.1), at the locations the
+// struct's layout gives them; the link registers both from here.
+struct SpirvHoistedOpaqueLeaf {
+    std::string variableName;   // the hoisted array's name
+    struct Uniform {
+        std::string name;       // the path, a subscript for each enclosing array
+        GLint location = -1;
+        GLint arraySize = 1;    // the member's own elements
+        std::vector<GLint> arrayDimensions;  // its own dimensions, when two or more
+        bool isArray = false;
+    };
+    std::vector<Uniform> uniforms;
+    struct Resource {
+        std::string name;       // empty when the module does not name the path
+        GLint location = -1;
+        GLint arraySize = 1;
+        bool isArray = false;
+    };
+    std::vector<Resource> resources;
+};
+
 // GL treats every member of a uniform struct as a uniform of its own: the
 // member path names it ("s.tex", "s.green_offset") and the struct's location
 // plus the member's ordinal locates it. A sampler or image member is a
@@ -626,12 +651,24 @@ std::vector<std::string> builtInUniformNamesFor(
 // the module names the uniform and its members, located at the struct's
 // location plus the leaf's ordinal), with every access chain re-based onto
 // its leaf; the plain leaves then repack like any bare uniform and the
-// opaque ones bind like any sampler or image. Scope: a struct reached
-// through no array (an array on the path gives each element's leaves
-// locations interleaved with the other members', which one variable per
-// leaf cannot carry). A uniform used other than through access chains
-// that reach a leaf is left alone. Returns true when the module changed.
-bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
+// opaque ones bind like any sampler or image. A struct that holds an array,
+// or is reached through one, is split the same way when it carries a
+// Location (every uniform of a binary module does: ARB_gl_spirv issue 23).
+// Its leaves take consecutive locations member by member and element by
+// element (GLSL 4.60 section 4.4.3), so a leaf under an enclosing array has
+// locations interleaved with the other members', which one Location on one
+// variable cannot carry. A sampler member under an enclosing array, or an
+// array of arrays of samplers, becomes what the GLSL front end hoists out
+// of such a struct: ONE array of samplers over the enclosing arrays and its
+// own, indexed by the access chain's own indices (constant or not), named
+// by its path with each array's size in place of its subscript
+// ("s.si[2][2].tex"); the GL uniforms it stands for and their locations go
+// to *hoistedLeaves for the link. Any other leaf under an enclosing array
+// leaves the uniform as it is. A uniform used other than through access
+// chains that reach a leaf is left alone. Returns true when the module
+// changed.
+bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv,
+                                    std::vector<SpirvHoistedOpaqueLeaf>* hoistedLeaves = nullptr) {
     constexpr std::uint32_t kMagic = 0x07230203u;
     if (spirv.size() < 5 || spirv[0] != kMagic) return false;
 
@@ -783,6 +820,13 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
         GLint location = -1;
         std::uint32_t var = 0;            // the new variable
         std::uint32_t pointerType = 0;
+        // The array types that enclose the member (arrays of structures on
+        // its path, the uniform's own among them), outermost first; the new
+        // variable is an array of `type` over them (`varType`).
+        std::vector<std::uint32_t> enclosing;
+        std::uint32_t varType = 0;
+        bool hoisted = false;             // one array of samplers: `record` holds its uniforms
+        SpirvHoistedOpaqueLeaf record;
     };
     std::function<void(std::uint32_t, std::vector<std::uint32_t>&, const std::string&, std::vector<Leaf>&)> collect =
         [&](std::uint32_t typeId, std::vector<std::uint32_t>& path, const std::string& name, std::vector<Leaf>& out) {
@@ -806,40 +850,211 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
             leaf.path = path;
             leaf.type = typeId;
             leaf.name = name;
+            leaf.varType = typeId;
             out.push_back(std::move(leaf));
         };
 
+    // A struct that holds an array or is reached through one. The length of
+    // an array type (0 when it is not a constant) and the locations a type
+    // takes: one for each innermost member or element (0: a length that is
+    // not a constant, or a runtime array).
+    auto arrayLength = [&](std::uint32_t arrayType) -> std::uint32_t {
+        auto it = types.find(arrayType);
+        if (it == types.end() || it->second.opcode != kOpTypeArray || it->second.operands.size() < 2) return 0;
+        auto cIt = intConstants.find(it->second.operands[1]);
+        return cIt != intConstants.end() ? cIt->second : 0;
+    };
+    std::function<std::uint32_t(std::uint32_t)> locationCount = [&](std::uint32_t id) -> std::uint32_t {
+        auto it = types.find(id);
+        if (it == types.end()) return 1;
+        if (it->second.opcode == kOpTypeArray) return arrayLength(id) * locationCount(it->second.operands[0]);
+        if (it->second.opcode == kOpTypeRuntimeArray) return 0;
+        if (it->second.opcode != kOpTypeStruct) return 1;
+        std::uint32_t n = 0;
+        for (std::uint32_t m : it->second.operands) {
+            const std::uint32_t k = locationCount(m);
+            if (k == 0) return 0;
+            n += k;
+        }
+        return n;
+    };
+    auto innermost = [&](std::uint32_t id, std::vector<GLint>* dims) {
+        for (auto it = types.find(id); it != types.end() && it->second.opcode == kOpTypeArray; it = types.find(id)) {
+            if (dims) dims->push_back(static_cast<GLint>(arrayLength(id)));
+            id = it->second.operands[0];
+        }
+        return id;
+    };
+    auto isStruct = [&](std::uint32_t id) {
+        auto it = types.find(id);
+        return it != types.end() && it->second.opcode == kOpTypeStruct;
+    };
+    // Visits every occurrence of every leaf, depth first, element by element:
+    // `location` is where the type starts, `enclosing` the enclosing arrays,
+    // and the four names the path so far as GL spells it (empty once a name
+    // is missing) and as the split spells it when the module names nothing,
+    // each with array sizes (the hoisted array's name) and with subscripts
+    // (this occurrence's). false: a shape left as it is.
+    std::function<bool(std::uint32_t, GLint, std::vector<std::uint32_t>&, std::vector<std::uint32_t>&,
+                       const std::string&, const std::string&, const std::string&, const std::string&,
+                       std::vector<Leaf>&)> visitUnderArrays =
+        [&](std::uint32_t typeId, GLint location, std::vector<std::uint32_t>& path,
+            std::vector<std::uint32_t>& enclosing, const std::string& glSized, const std::string& glElement,
+            const std::string& ownSized, const std::string& ownElement, std::vector<Leaf>& out) -> bool {
+            auto it = types.find(typeId);
+            if (it != types.end() && it->second.opcode == kOpTypeRuntimeArray) return false;
+            if (it != types.end() && it->second.opcode == kOpTypeArray && isStruct(innermost(typeId, nullptr))) {
+                const std::uint32_t length = arrayLength(typeId);
+                const std::uint32_t stride = locationCount(it->second.operands[0]);
+                if (length == 0 || stride == 0) return false;
+                const std::string size = "[" + std::to_string(length) + "]";
+                enclosing.push_back(typeId);
+                for (std::uint32_t e = 0; e < length; ++e) {
+                    const std::string sub = "[" + std::to_string(e) + "]";
+                    if (!visitUnderArrays(it->second.operands[0], location + static_cast<GLint>(e * stride), path,
+                                          enclosing, glSized.empty() ? glSized : glSized + size,
+                                          glElement.empty() ? glElement : glElement + sub, ownSized + size,
+                                          ownElement + sub, out))
+                        return false;
+                }
+                enclosing.pop_back();
+                return true;
+            }
+            if (it != types.end() && it->second.opcode == kOpTypeStruct) {
+                GLint offset = 0;
+                for (std::uint32_t m = 0; m < it->second.operands.size(); ++m) {
+                    std::string memberName;
+                    auto sIt = memberNames.find(typeId);
+                    if (sIt != memberNames.end()) {
+                        auto mIt = sIt->second.find(m);
+                        if (mIt != sIt->second.end()) memberName = mIt->second;
+                    }
+                    const bool named = !glSized.empty() && !memberName.empty();
+                    const std::string own = "._" + std::to_string(m);
+                    path.push_back(m);
+                    const bool ok = visitUnderArrays(
+                        it->second.operands[m], location + offset, path, enclosing,
+                        named ? glSized + "." + memberName : std::string(),
+                        named ? glElement + "." + memberName : std::string(), ownSized + own, ownElement + own, out);
+                    path.pop_back();
+                    const std::uint32_t taken = locationCount(it->second.operands[m]);
+                    if (!ok || taken == 0) return false;
+                    offset += static_cast<GLint>(taken);
+                }
+                return true;
+            }
+            // A leaf: the member with its own arrays, if it has any.
+            std::vector<GLint> own;
+            const std::uint32_t base = innermost(typeId, &own);
+            for (GLint d : own)
+                if (d <= 0) return false;
+            auto bIt = types.find(base);
+            const bool sampler = bIt != types.end() && bIt->second.opcode == kOpTypeSampledImage;
+            const bool hoisted = !enclosing.empty() || (sampler && own.size() >= 2);
+            if (hoisted && !sampler) return false;
+            Leaf* leaf = nullptr;
+            for (Leaf& l : out)
+                if (l.path == path) leaf = &l;
+            if (leaf == nullptr) {
+                Leaf fresh;
+                fresh.path = path;
+                fresh.type = typeId;
+                fresh.varType = typeId;
+                fresh.enclosing = enclosing;
+                fresh.hoisted = hoisted;
+                fresh.location = location;
+                std::string sizes;
+                for (GLint d : own) sizes += "[" + std::to_string(d) + "]";
+                fresh.name = !hoisted ? glElement : (!glSized.empty() ? glSized + sizes : ownSized + sizes);
+                fresh.record.variableName = fresh.name;
+                out.push_back(std::move(fresh));
+                leaf = &out.back();
+            }
+            if (!hoisted) return true;
+            GLint count = 1;
+            for (GLint d : own) count *= d;
+            SpirvHoistedOpaqueLeaf::Uniform uniform;
+            uniform.name = !glElement.empty() ? glElement : ownElement;
+            uniform.location = location;
+            uniform.arraySize = count;
+            if (own.size() >= 2) uniform.arrayDimensions = own;
+            uniform.isArray = !own.empty();
+            leaf->record.uniforms.push_back(uniform);
+            // A resource for each outer element of the member's own arrays,
+            // holding the innermost one (GL 4.6 core section 7.3.1.1).
+            const GLint inner = own.empty() ? 1 : own.back();
+            for (GLint outer = 0; outer < count / inner; ++outer) {
+                SpirvHoistedOpaqueLeaf::Resource resource;
+                if (!glElement.empty()) {
+                    std::string subscripts;
+                    for (std::size_t d = 0, rest = static_cast<std::size_t>(outer); d + 1 < own.size(); ++d) {
+                        GLint stride = 1;
+                        for (std::size_t k = d + 1; k + 1 < own.size(); ++k) stride *= own[k];
+                        subscripts += "[" + std::to_string(rest / static_cast<std::size_t>(stride)) + "]";
+                        rest %= static_cast<std::size_t>(stride);
+                    }
+                    resource.name = glElement + subscripts + (own.empty() ? "" : "[0]");
+                }
+                resource.location = location + outer * inner;
+                resource.arraySize = inner;
+                resource.isArray = !own.empty();
+                leaf->record.resources.push_back(std::move(resource));
+            }
+            return true;
+        };
+
     std::map<std::uint32_t, std::vector<Leaf>> split;  // variable -> leaves, in declaration order
+    std::map<std::uint32_t, std::uint32_t> rootOf;     // variable -> its pointee
     for (std::uint32_t var : uniformConstantVars) {
         auto pIt = pointeeOf.find(varPointerType[var]);
         if (pIt == pointeeOf.end() || initialized.count(var)) continue;
-        auto tIt = types.find(pIt->second);
-        if (tIt == types.end() || tIt->second.opcode != kOpTypeStruct) continue;
-        if (!holdsOpaque(pIt->second) || holdsArray(pIt->second)) continue;
+        if (!isStruct(innermost(pIt->second, nullptr)) || !holdsOpaque(pIt->second)) continue;
         std::vector<Leaf> leaves;
         std::vector<std::uint32_t> path;
         auto nIt = names.find(var);
-        collect(pIt->second, path, nIt != names.end() ? nIt->second : std::string(), leaves);
+        const std::string varName = nIt != names.end() ? nIt->second : std::string();
         auto lIt = locations.find(var);
-        for (std::size_t k = 0; k < leaves.size(); ++k)
-            leaves[k].location = lIt != locations.end() ? lIt->second + static_cast<GLint>(k) : -1;
+        if (!holdsArray(pIt->second)) {
+            collect(pIt->second, path, varName, leaves);
+            for (std::size_t k = 0; k < leaves.size(); ++k)
+                leaves[k].location = lIt != locations.end() ? lIt->second + static_cast<GLint>(k) : -1;
+        } else {
+            std::vector<std::uint32_t> enclosing;
+            const std::string own = "_opaque" + (lIt != locations.end() ? std::to_string(lIt->second) : std::string());
+            if (lIt == locations.end() ||
+                !visitUnderArrays(pIt->second, lIt->second, path, enclosing, varName, varName, own, own, leaves))
+                continue;
+        }
+        rootOf.emplace(var, pIt->second);
         split.emplace(var, std::move(leaves));
     }
     if (split.empty()) return false;
 
-    // The leaf an access chain on a split variable reaches, and how many of
-    // its indices that took (-1: the chain stops inside the struct or
-    // indexes it with a non-constant).
-    auto leafOf = [&](const std::vector<Leaf>& leaves, std::size_t at, std::size_t end,
-                      std::size_t& consumed) -> const Leaf* {
+    // The leaf an access chain on a split variable reaches, how many of its
+    // indices that took, and the indices among them that select an element
+    // of an enclosing array (nullptr: the chain stops above a leaf, or
+    // selects a struct member with a non-constant).
+    auto leafOf = [&](const std::vector<Leaf>& leaves, std::uint32_t root, std::size_t at, std::size_t end,
+                      std::size_t& consumed, std::vector<std::uint32_t>& elements) -> const Leaf* {
         std::vector<std::uint32_t> path;
+        elements.clear();
+        std::uint32_t typeId = root;
         for (std::size_t w = at; w < end; ++w) {
+            auto tIt = types.find(typeId);
+            if (tIt != types.end() && tIt->second.opcode == kOpTypeArray) {
+                elements.push_back(spirv[w]);
+                typeId = tIt->second.operands[0];
+                continue;
+            }
             auto cIt = intConstants.find(spirv[w]);
-            if (cIt == intConstants.end()) return nullptr;
+            if (tIt == types.end() || tIt->second.opcode != kOpTypeStruct || cIt == intConstants.end() ||
+                cIt->second >= tIt->second.operands.size())
+                return nullptr;
             path.push_back(cIt->second);
+            typeId = tIt->second.operands[cIt->second];
             for (const Leaf& leaf : leaves) {
                 if (leaf.path == path) {
-                    consumed = path.size();
+                    consumed = w - at + 1;
                     return &leaf;
                 }
             }
@@ -863,7 +1078,9 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
         } else if (opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain) {
             auto sIt = wc >= 4 ? split.find(spirv[pc + 3]) : split.end();
             std::size_t consumed = 0;
-            if (sIt != split.end() && leafOf(sIt->second, pc + 4, pc + wc, consumed) == nullptr)
+            std::vector<std::uint32_t> elements;
+            if (sIt != split.end() &&
+                leafOf(sIt->second, rootOf[sIt->first], pc + 4, pc + wc, consumed, elements) == nullptr)
                 split.erase(sIt);
         } else if (opcode == kOpLoad || opcode == kOpCopyObject || opcode == kOpImageTexelPointer ||
                    opcode == kOpPtrAccessChain || opcode == kOpInBoundsPtrAccessChain) {
@@ -885,15 +1102,34 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
 
     std::uint32_t nextId = spirv[3];
     std::vector<std::pair<std::uint32_t, std::uint32_t>> newPointers;  // (id, pointee)
+    // A hoisted leaf's array over its enclosing arrays: each level an array
+    // type of the same length as the enclosing one, an existing one when the
+    // module declares it.
+    std::vector<std::array<std::uint32_t, 3>> newArrays;  // (id, element, length)
+    auto arrayOf = [&](std::uint32_t element, std::uint32_t lengthId) {
+        std::uint32_t declared = 0;
+        for (const auto& [id, info] : types)
+            if (info.opcode == kOpTypeArray && info.operands.size() >= 2 && info.operands[0] == element &&
+                info.operands[1] == lengthId && (declared == 0 || id < declared))
+                declared = id;
+        if (declared != 0) return declared;
+        for (const auto& a : newArrays)
+            if (a[1] == element && a[2] == lengthId) return a[0];
+        newArrays.push_back({nextId++, element, lengthId});
+        return newArrays.back()[0];
+    };
     for (auto& [var, leaves] : split) {
         for (Leaf& leaf : leaves) {
             leaf.var = nextId++;
-            auto pIt = pointerFor.find(std::make_pair(kStorageUniformConstant, leaf.type));
+            for (std::size_t k = leaf.enclosing.size(); k > 0; --k)
+                leaf.varType = arrayOf(leaf.varType, types[leaf.enclosing[k - 1]].operands[1]);
+            auto pIt = pointerFor.find(std::make_pair(kStorageUniformConstant, leaf.varType));
             if (pIt == pointerFor.end()) {
-                pIt = pointerFor.emplace(std::make_pair(kStorageUniformConstant, leaf.type), nextId++).first;
-                newPointers.emplace_back(pIt->second, leaf.type);
+                pIt = pointerFor.emplace(std::make_pair(kStorageUniformConstant, leaf.varType), nextId++).first;
+                newPointers.emplace_back(pIt->second, leaf.varType);
             }
             leaf.pointerType = pIt->second;
+            if (leaf.hoisted && hoistedLeaves != nullptr) hoistedLeaves->push_back(leaf.record);
         }
     }
 
@@ -920,13 +1156,30 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
     };
     std::unordered_set<std::uint32_t> namesEmitted, locationsEmitted;
     bool globalsEmitted = false;
+    bool hoistedNamesEmitted = false;
     for (std::size_t pc = 5; pc < spirv.size();) {
         const std::uint16_t opcode = static_cast<std::uint16_t>(spirv[pc] & 0xFFFFu);
         const std::uint16_t wc = static_cast<std::uint16_t>(spirv[pc] >> 16);
         const std::vector<std::uint32_t> operands(spirv.begin() + pc + 1, spirv.begin() + pc + wc);
         pc += wc;
+        // A hoisted leaf is named whether or not the module names its
+        // uniform: the names go in before the debug section ends (before an
+        // OpModuleProcessed, an annotation or anything later).
+        if (!hoistedNamesEmitted && opcode != 0 && (opcode < 2 || opcode > 7) && opcode != 10 &&
+            opcode != 11 && (opcode < 14 || opcode > 17) && opcode != 331) {
+            hoistedNamesEmitted = true;
+            for (const auto& [var, leaves] : split)
+                for (const Leaf& leaf : leaves) {
+                    if (!leaf.hoisted) continue;
+                    std::vector<std::uint32_t> words{leaf.var};
+                    packString(leaf.name, words);
+                    emitVec(kOpName, words);
+                }
+        }
         if (opcode == kOpFunction && !globalsEmitted) {
             globalsEmitted = true;
+            for (const auto& a : newArrays)
+                emitVec(kOpTypeArray, {a[0], a[1], a[2]});
             for (const auto& [id, pointee] : newPointers)
                 emitVec(kOpTypePointer, {id, kStorageUniformConstant, pointee});
             for (const auto& [var, leaves] : split)
@@ -959,7 +1212,7 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
         if (opcode == kOpName && !operands.empty() && split.count(operands[0])) {
             if (namesEmitted.insert(operands[0]).second) {
                 for (const Leaf& leaf : split[operands[0]]) {
-                    if (leaf.name.empty()) continue;
+                    if (leaf.name.empty() || leaf.hoisted) continue;
                     std::vector<std::uint32_t> words{leaf.var};
                     packString(leaf.name, words);
                     emitVec(kOpName, words);
@@ -969,8 +1222,9 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
         }
         if (opcode == kOpDecorate && !operands.empty() && split.count(operands[0])) {
             if (locationsEmitted.insert(operands[0]).second) {
+                // A hoisted leaf's locations are its record's, not one Location.
                 for (const Leaf& leaf : split[operands[0]])
-                    if (leaf.location >= 0)
+                    if (leaf.location >= 0 && !leaf.hoisted)
                         emitVec(kOpDecorate, {leaf.var, kDecorationLocation, static_cast<std::uint32_t>(leaf.location)});
             }
             continue;  // the struct's own decorations retire with it
@@ -979,8 +1233,12 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
         if ((opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain) && operands.size() >= 3 &&
             split.count(operands[2])) {
             std::size_t consumed = 0;
-            const Leaf* leaf = leafOf(split[operands[2]], pc - wc + 4, pc, consumed);
+            std::vector<std::uint32_t> elements;
+            const Leaf* leaf = leafOf(split[operands[2]], rootOf[operands[2]], pc - wc + 4, pc, consumed, elements);
+            // The enclosing arrays' elements index the hoisted array first,
+            // then whatever the chain takes inside the leaf.
             std::vector<std::uint32_t> words{operands[0], operands[1], leaf->var};
+            words.insert(words.end(), elements.begin(), elements.end());
             words.insert(words.end(), operands.begin() + 3 + consumed, operands.end());
             emitVec(opcode, words);
             continue;
@@ -11002,6 +11260,11 @@ bool GLContext::linkProgramExecutable(GLuint program) {
     // member index (in _DefaultUniforms order) → location/initializer.
     std::unordered_map<std::string, std::vector<SpirvRepackedUniform>>
         spirvRepackedByStage;
+    // ... and the sampler members the intake hoisted out of struct uniforms
+    // under arrays, by the hoisted array's name (every stage that declares
+    // the struct hoists it alike).
+    std::unordered_map<std::string, SpirvHoistedOpaqueLeaf>
+        spirvHoistedOpaqueLeaves;
     auto translateStage = [&](const char* stageName,
                               const std::uint32_t* spirvData,
                               std::size_t spirvWords,
@@ -11024,8 +11287,13 @@ bool GLContext::linkProgramExecutable(GLuint program) {
             repackedSpirv.assign(spirvData, spirvData + spirvWords);
             // A struct uniform holding a sampler or image becomes one
             // uniform per member first; its plain members then repack.
+            std::vector<SpirvHoistedOpaqueLeaf> hoistedOpaqueLeaves;
             const bool splitOpaqueStructs =
-                splitSpirvOpaqueStructUniforms(repackedSpirv);
+                splitSpirvOpaqueStructUniforms(repackedSpirv, &hoistedOpaqueLeaves);
+            for (auto& hoisted : hoistedOpaqueLeaves) {
+                const std::string key = hoisted.variableName;
+                spirvHoistedOpaqueLeaves[key] = std::move(hoisted);
+            }
             // A draw parameter the module reads through a built-in input
             // becomes a uniform first; it then repacks with the others.
             const bool loweredDrawParameters =
@@ -16235,6 +16503,61 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 const GLenum glType = binding.glType != 0 ? binding.glType : fallbackType;
                 if (glType == 0) {
                     return;
+                }
+                // A sampler member the intake hoisted out of a struct
+                // uniform under arrays: GL's uniforms for it and their
+                // locations are the split's (one for each element of the
+                // enclosing arrays, where Uniform1i on each location sets
+                // that element's texture unit, initially 0), and so are its
+                // resources; the hoisted array's elements find them by name
+                // at the draw, as a GLSL front end's hoisted member's do.
+                if (linkedFromSpirvBinary && !binding.name.empty()) {
+                    auto hoistedIt = spirvHoistedOpaqueLeaves.find(binding.name);
+                    if (hoistedIt != spirvHoistedOpaqueLeaves.end()) {
+                        for (const auto& u : hoistedIt->second.uniforms) {
+                            const bool registered = std::any_of(
+                                programObject->uniforms.begin(), programObject->uniforms.end(),
+                                [&](const GLProgramUniformInfo& info) { return info.location == u.location; });
+                            if (registered) continue;  // the same struct in another stage
+                            const GLint count = std::max<GLint>(u.arraySize, 1);
+                            GLProgramUniformInfo info;
+                            info.name = u.name;
+                            info.type = glType;
+                            info.arraySize = count;
+                            info.isArray = u.isArray;
+                            info.arrayDimensions = u.arrayDimensions;
+                            info.location = u.location;
+                            info.explicitLocation = u.location;
+                            GLProgramUniformValue value;
+                            value.type = glType;
+                            value.arraySize = count;
+                            value.ints.assign(static_cast<std::size_t>(count), 0);
+                            programObject->uniformValues[u.location] = std::move(value);
+                            supplementNextLoc = std::max<GLint>(supplementNextLoc, u.location + count);
+                            if (!u.name.empty()) knownUniformNames.insert(u.name);
+                            programObject->uniforms.push_back(std::move(info));
+                        }
+                        for (const auto& r : hoistedIt->second.resources) {
+                            auto existing = std::find_if(
+                                programObject->resourceUniforms.begin(), programObject->resourceUniforms.end(),
+                                [&](const GLProgramResourceEntry& e) {
+                                    return e.location == r.location && e.type == glType;
+                                });
+                            if (existing != programObject->resourceUniforms.end()) {
+                                existing->referencedBy |= stageBit;
+                                continue;
+                            }
+                            GLProgramResourceEntry entry;
+                            entry.name = r.name;
+                            entry.type = glType;
+                            entry.location = r.location;
+                            entry.arraySize = r.arraySize;
+                            entry.isArray = r.isArray;
+                            entry.referencedBy = stageBit;
+                            programObject->resourceUniforms.push_back(std::move(entry));
+                        }
+                        return;
+                    }
                 }
                 const GLint arraySize =
                     static_cast<GLint>(std::max<std::uint32_t>(binding.arraySize, 1u));
