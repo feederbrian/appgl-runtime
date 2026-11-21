@@ -1374,6 +1374,7 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
     };
     std::unordered_map<std::uint32_t, VarInfo> uniformConstVars;
     std::unordered_map<std::uint32_t, GLint> locations;
+    std::unordered_set<std::uint32_t> structsWithMemberNames;
     std::uint32_t version = spirv[1];
 
     auto readString = [&](std::size_t at, std::size_t end) {
@@ -1397,6 +1398,9 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
         switch (opcode) {
             case kOpName:
                 if (wc >= 3) names[spirv[pc + 1]] = readString(pc + 2, pc + wc);
+                break;
+            case kOpMemberName:
+                if (wc >= 4) structsWithMemberNames.insert(spirv[pc + 1]);
                 break;
             case kOpTypePointer:
                 if (wc >= 4)
@@ -1870,6 +1874,43 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
                                          static_cast<std::uint32_t>(i)};
             packString(memberName, w);
             emitVec(kOpMemberName, w);
+        }
+        // The same joins see each leaf of a struct-typed member under the
+        // name composed from the member names on its path; when the module
+        // names no member of the struct, every leaf of one element composes
+        // the same name (each member of s[1] in a nameless `S s[2]` reflects
+        // as "_appgl_spv_u6[1].") and would take the first leaf's value.
+        // The members of such a struct, reached from a uniform that has no
+        // name either, take internal names of their own, which the public
+        // query surface blanks with the rest.
+        std::unordered_set<std::uint32_t> internallyNamed;
+        std::function<void(std::uint32_t)> nameNamelessMembers =
+            [&](std::uint32_t typeId) {
+                auto tIt = types.find(typeId);
+                if (tIt == types.end()) return;
+                if (tIt->second.opcode == kOpTypeArray) {
+                    if (!tIt->second.operands.empty())
+                        nameNamelessMembers(tIt->second.operands[0]);
+                    return;
+                }
+                if (tIt->second.opcode != kOpTypeStruct ||
+                    !internallyNamed.insert(typeId).second)
+                    return;
+                const bool named = structsWithMemberNames.count(typeId) != 0;
+                for (std::size_t m = 0; m < tIt->second.operands.size(); ++m) {
+                    if (!named) {
+                        std::vector<std::uint32_t> w{
+                            typeId, static_cast<std::uint32_t>(m)};
+                        packString("_appgl_spv_m" + std::to_string(m), w);
+                        emitVec(kOpMemberName, w);
+                    }
+                    nameNamelessMembers(tIt->second.operands[m]);
+                }
+            };
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            auto nameIt = names.find(candidates[i].varId);
+            if (nameIt == names.end() || nameIt->second.empty())
+                nameNamelessMembers(candidates[i].pointee);
         }
     };
     // The matrix a type reaches through any number of array dimensions (0 when
