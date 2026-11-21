@@ -4635,6 +4635,11 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashU64(hash, tdi.frontFace);
     phase2PlanHashBool(hash, tdi.wireframe);
     phase2PlanHashBool(hash, tdi.depthClampEnabled);
+    // GL_AMD_depth_clamp_separate: the plane that stays clipped chooses the
+    // vertex function variant; draws that clip neither keep their keys.
+    if (tdi.depthClampClippedPlane != kDepthClampClipsNoPlane) {
+        phase2PlanHashU64(hash, tdi.depthClampClippedPlane);
+    }
     phase2PlanHashBool(hash, tdi.polygonModePoints);
     phase2PlanHashU64(hash, tdi.sampleMask);
     phase2PlanHashBool(hash, tdi.stencilTestEnabled);
@@ -4715,6 +4720,11 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashU64(hash, tdi.frontFace);
     phase2PlanHashBool(hash, tdi.wireframe);
     phase2PlanHashBool(hash, tdi.depthClampEnabled);
+    // GL_AMD_depth_clamp_separate: the plane that stays clipped chooses the
+    // vertex function variant; draws that clip neither keep their keys.
+    if (tdi.depthClampClippedPlane != kDepthClampClipsNoPlane) {
+        phase2PlanHashU64(hash, tdi.depthClampClippedPlane);
+    }
     phase2PlanHashBool(hash, tdi.polygonModePoints);
     phase2PlanHashU64(hash, tdi.sampleMask);
     phase2PlanHashBool(hash, tdi.stencilTestEnabled);
@@ -5268,6 +5278,7 @@ struct Phase2PlanKeyMemoSignature {
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
     bool depthClampEnabled = false;
+    std::uint8_t depthClampClippedPlane = kDepthClampClipsNoPlane;
     bool polygonModePoints = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     bool multisampleRasterizationEnabled = true;
@@ -5412,6 +5423,7 @@ struct Phase2PlanKeyMemoSignature {
                frontFace == other.frontFace &&
                wireframe == other.wireframe &&
                depthClampEnabled == other.depthClampEnabled &&
+               depthClampClippedPlane == other.depthClampClippedPlane &&
                polygonModePoints == other.polygonModePoints &&
                sampleMask == other.sampleMask &&
                multisampleRasterizationEnabled ==
@@ -5729,6 +5741,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.frontFace = tdi.frontFace;
     out.wireframe = tdi.wireframe;
     out.depthClampEnabled = tdi.depthClampEnabled;
+    out.depthClampClippedPlane = tdi.depthClampClippedPlane;
     out.polygonModePoints = tdi.polygonModePoints;
     out.sampleMask = tdi.sampleMask;
     out.multisampleRasterizationEnabled = tdi.multisampleRasterizationEnabled;
@@ -58570,6 +58583,10 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.wireframe = (state.rasterState().polygonFillMode == GL_LINE);
     // GL 4.6 section 13.7: the clip mode of the draw's encoder.
     tdi.depthClampEnabled = state.isEnabled(GL_DEPTH_CLAMP);
+    // GL_AMD_depth_clamp_separate: the plane that stays clipped.
+    tdi.depthClampClippedPlane = appglDepthClampClippedPlane(
+        state.isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
+        state.isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
     tdi.sampleMask = combinedFragmentSampleMask(state);
     tdi.multisampleRasterizationEnabled = state.isEnabled(GL_MULTISAMPLE);
     tdi.sampleLocations = DrawSampleLocations{};
@@ -59526,6 +59543,9 @@ SolidColorDrawSetup buildSolidColorDrawSetup(GLStateTracker& state,
     setup.info.frontFace = state.rasterState().frontFace;
     setup.info.wireframe = (state.rasterState().polygonFillMode == GL_LINE);
     setup.info.depthClampEnabled = state.isEnabled(GL_DEPTH_CLAMP);
+    setup.info.depthClampClippedPlane = appglDepthClampClippedPlane(
+        state.isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
+        state.isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
     setup.info.sampleMask = combinedFragmentSampleMask(state);
     setup.info.multisampleRasterizationEnabled =
         state.isEnabled(GL_MULTISAMPLE);
@@ -62967,6 +62987,9 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     info.frontFace = state->rasterState().frontFace;
     info.wireframe = (state->rasterState().polygonFillMode == GL_LINE);
     info.depthClampEnabled = state->isEnabled(GL_DEPTH_CLAMP);
+    info.depthClampClippedPlane = appglDepthClampClippedPlane(
+        state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
+        state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
     info.sampleMask = combinedFragmentSampleMask(*state);
     info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
     info.sampleLocations = drawFramebufferSampleLocations();
@@ -63397,6 +63420,25 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     // route, which tests each fragment.
     if (state->boundDrawFramebuffer() != 0 && windowRectangles.restricts()) {
         return false;
+    }
+    // GL_AMD_depth_clamp_separate: this route's mesh function is built with
+    // the program and writes no clip distance for the plane that stays
+    // clipped while depth clamping is enabled at the other plane only. The
+    // interpreted route, where the program has one, draws through the
+    // translated route, which writes it; without one the draw is made here
+    // with depth clamping at both planes, and the first such draw is named.
+    if (state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD) !=
+        state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD)) {
+        if (program.geometryEmulated) {
+            return false;
+        }
+        static bool namedBothPlanes = false;
+        if (!namedBothPlanes) {
+            namedBothPlanes = true;
+            std::fprintf(stderr,
+                "[APPGL] depth clamping at one plane: route=geometry-mesh "
+                "clamps both planes (no-interpreted-route)\n");
+        }
     }
     // MVP envelope guard. Phase 2 currently handles GL_POINTS draws
     // only — covers all 6 conversion-target failing tests

@@ -4873,6 +4873,14 @@ static bool translatedDrawParallelStructuralReject(
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
+    // GL_AMD_depth_clamp_separate: the serial encoder draws a draw that clamps
+    // at one plane and clips at the other through a variant of its vertex
+    // function that writes the plane's clip distance; the batched encoders
+    // draw the program's own.
+    if (info.depthClampClippedPlane != kDepthClampClipsNoPlane) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
     // GL 4.6 core section 8.14.2: the serial encoder draws a stage whose
     // bindings hold a border colour that a Metal sampler cannot hold
     // through its two-sample text; the batched encoders draw the
@@ -10536,6 +10544,404 @@ static std::string rewriteFragmentMSLForDepthClamp(const std::string& fsMsl,
     return out;
 }
 
+// GL_AMD_depth_clamp_separate (GL 4.6 core section 13.7 as the extension
+// changes it): while depth clamping is enabled at one plane only, the plane
+// equation of that plane (zmin <= zc for the near plane, zc <= wc for the
+// far one) is ignored by view volume clipping and the other plane still
+// clips. A draw's encoder has one clip mode for both planes: the draw takes
+// the clamping one (appglSetDepthClipModeForDraw, as for DEPTH_CLAMP), and
+// its last vertex processing stage writes one more clip distance, the
+// distance to the plane that stays clipped. It is written in Metal's clip
+// space after the stage's clip-space epilogue (kClipSpaceDepthMarker) has
+// mapped z; there the clip volume is 0 <= z <= w under either clip depth
+// mode, so the near plane's distance is z and the far plane's w - z,
+// positive multiples of zc - zmin and wc - zc, which clip at the same points
+// and give the outputs of a clipped vertex the same weights (section
+// 13.7.1). It takes the element after the others of the stage's
+// [[clip_distance]] array (its clip distances, then the cull distances the
+// translator routes there), or an array of its own when the stage writes
+// none: Metal takes one [[clip_distance]] member, and the stage's clip and
+// cull distances already use up to the eight the runtime offers
+// (MAX_COMBINED_CLIP_AND_CULL_DISTANCES). Where no element is free (eight
+// are written, as the clip distances the runtime makes from the legacy clip
+// planes are), or where the stage hands the array whole to a function, it
+// takes the element of a clip half-space that is not enabled, which has no
+// effect on clipping (section 13.7): the write comes after the copy of that
+// element to the fragment stage's input, so a fragment shader still reads
+// the stage's own value. With every half-space enabled there is none.
+static constexpr unsigned kDepthClampPlaneClipDistances = 8u;
+static constexpr const char kDepthClampPlaneMarker[] =
+    "// Clip the plane depth clamping leaves";
+static constexpr const char kDepthClampPlaneMember[] = "appgl_DepthClampPlane";
+
+struct AppGLDepthClampPlaneEdit {
+    std::size_t at = 0;
+    std::size_t erase = 0;
+    std::string text;
+};
+
+// The edits that give an output structure, text[open] to text[close] (its
+// braces), the plane's clip distance. *position is its [[position]] member
+// and *element the member expression of the new distance. enabledMask holds
+// the draw's enabled clip half-spaces, bit i for CLIP_DISTANCEi. The reason
+// when the structure's form is not one taken or no element can take it.
+static const char* appglDepthClampPlaneOutputEdits(
+    const std::string& text,
+    std::size_t open,
+    std::size_t close,
+    std::uint8_t enabledMask,
+    std::vector<AppGLDepthClampPlaneEdit>& edits,
+    std::string& position,
+    std::string& element)
+{
+    const auto memberBefore = [&](std::size_t attribute) {
+        std::size_t end = attribute;
+        while (end > open && text[end - 1] == ' ') {
+            --end;
+        }
+        std::size_t begin = end;
+        while (begin > open && appglMslIdentifierChar(text[begin - 1])) {
+            --begin;
+        }
+        return text.substr(begin, end - begin);
+    };
+    for (std::size_t at = text.find("[[position", open);
+         at != std::string::npos && at < close;
+         at = text.find("[[position", at + 1)) {
+        const char after = at + 10 < text.size() ? text[at + 10] : '\0';
+        if (after == ']' || after == ',') {
+            position = memberBefore(at);
+            break;
+        }
+    }
+    if (position.empty()) {
+        return "position-form";
+    }
+    static constexpr char kClipAttribute[] = "[[clip_distance]]";
+    const std::size_t clip = text.find(kClipAttribute, open);
+    if (clip == std::string::npos || clip > close) {
+        const std::size_t lineEnd = text.rfind('\n', close);
+        if (lineEnd == std::string::npos || lineEnd < open) {
+            return "output-form";
+        }
+        edits.push_back({lineEnd + 1, 0,
+                         std::string("    float ") + kDepthClampPlaneMember +
+                             " [[clip_distance]] [1];\n"});
+        element = std::string(kDepthClampPlaneMember) + "[0]";
+        return nullptr;
+    }
+    const std::size_t second = text.find(kClipAttribute, clip + 1);
+    if (second != std::string::npos && second < close) {
+        return "clip-distance-form";
+    }
+    const std::string member = memberBefore(clip);
+    std::size_t bracket = clip + sizeof(kClipAttribute) - 1;
+    while (bracket < close && text[bracket] == ' ') {
+        ++bracket;
+    }
+    if (member.empty() || bracket >= close || text[bracket] != '[') {
+        return "clip-distance-form";
+    }
+    const std::size_t digits = bracket + 1;
+    std::size_t end = digits;
+    unsigned count = 0;
+    while (end < close && text[end] >= '0' && text[end] <= '9' && count <= 64u) {
+        count = count * 10u + static_cast<unsigned>(text[end] - '0');
+        ++end;
+    }
+    if (end == digits || end >= close || text[end] != ']' || count > 64u) {
+        return "clip-distance-form";
+    }
+    // A stage that hands the array whole to a function would hand it at
+    // another length than the function takes.
+    bool passed = false;
+    const std::string access = "." + member;
+    for (std::size_t at = text.find(access); at != std::string::npos && !passed;
+         at = text.find(access, at + 1)) {
+        const std::size_t next = at + access.size();
+        const char c = next < text.size() ? text[next] : ';';
+        passed = c != '[' && !appglMslIdentifierChar(c);
+    }
+    if (count < kDepthClampPlaneClipDistances && !passed) {
+        edits.push_back({digits, end - digits, std::to_string(count + 1u)});
+        element = member + "[" + std::to_string(count) + "]";
+        return nullptr;
+    }
+    // The clip distances are the elements with a per-element input of the
+    // fragment stage, <member>_K [[user(clipK)]], or every element of a
+    // stage that carries no cull distance (as
+    // translatedVertexMslDisabledClipDistances counts them); the elements
+    // after them carry cull distances, which no enable governs.
+    unsigned clipCount = 0;
+    for (unsigned k = 0; k < count && k < kDepthClampPlaneClipDistances; ++k) {
+        const std::string varying = member + "_" + std::to_string(k) +
+            " [[user(clip" + std::to_string(k) + ")]]";
+        if (text.find(varying) == std::string::npos) {
+            break;
+        }
+        clipCount = k + 1u;
+    }
+    if (clipCount == 0u && text.find("[[user(cull") == std::string::npos) {
+        clipCount = std::min(count, kDepthClampPlaneClipDistances);
+    }
+    for (unsigned k = 0; k < clipCount; ++k) {
+        if ((enabledMask & (1u << k)) == 0u) {
+            element = member + "[" + std::to_string(k) + "]";
+            return nullptr;
+        }
+    }
+    return count >= kDepthClampPlaneClipDistances ? "clip-distances-full"
+                                                  : "clip-distances-passed";
+}
+
+static std::string appglApplyDepthClampPlaneEdits(
+    const std::string& text,
+    std::vector<AppGLDepthClampPlaneEdit> edits)
+{
+    std::stable_sort(edits.begin(), edits.end(),
+                     [](const AppGLDepthClampPlaneEdit& a,
+                        const AppGLDepthClampPlaneEdit& b) { return a.at < b.at; });
+    std::string out;
+    out.reserve(text.size() + 64 * edits.size());
+    std::size_t copied = 0;
+    for (const AppGLDepthClampPlaneEdit& edit : edits) {
+        out.append(text, copied, edit.at - copied);
+        out.append(edit.text);
+        copied = edit.at + edit.erase;
+    }
+    out.append(text, copied, std::string::npos);
+    return out;
+}
+
+static std::string appglDepthClampPlaneDistance(const std::string& position,
+                                                std::uint8_t clippedPlane)
+{
+    return clippedPlane == kDepthClampClipsNearPlane
+        ? position + ".z"
+        : position + ".w - " + position + ".z";
+}
+
+// The vertex text (a vertex function, or the post-tessellation vertex
+// function of the evaluation stage) with the plane's clip distance written
+// before each `return out;` of its entry function. An empty string when
+// nothing is to change (no plane, a function that returns nothing to
+// rasterize, a text that writes it already), and also, with *declined
+// naming why, when the text's form is not one taken.
+static std::string translatedVertexMslWithDepthClampPlane(
+    const std::string& vertexMSL,
+    std::uint8_t clippedPlane,
+    std::uint8_t enabledMask,
+    const char** declined)
+{
+    *declined = nullptr;
+    if ((clippedPlane != kDepthClampClipsNearPlane &&
+         clippedPlane != kDepthClampClipsFarPlane) ||
+        vertexMSL.find(kDepthClampPlaneMarker) != std::string::npos) {
+        return std::string();
+    }
+    const auto decline = [&](const char* why) {
+        *declined = why;
+        return std::string();
+    };
+    std::size_t entry = std::string::npos;
+    for (std::size_t at = vertexMSL.find(" main0(");
+         at != std::string::npos;
+         at = vertexMSL.find(" main0(", at + 1)) {
+        const std::size_t newline = vertexMSL.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        const std::size_t word = vertexMSL.find("vertex ", lineBegin);
+        if (word != std::string::npos && word < at &&
+            (word == lineBegin || vertexMSL[word - 1] == ' ')) {
+            entry = at;
+            break;
+        }
+    }
+    std::size_t bodyBegin = std::string::npos;
+    std::size_t bodyEnd = std::string::npos;
+    if (entry == std::string::npos ||
+        !translatedVertexMslEntryBody(vertexMSL, bodyBegin, bodyEnd)) {
+        return decline("entry-form");
+    }
+    std::size_t typeBegin = entry;
+    while (typeBegin > 0 && appglMslIdentifierChar(vertexMSL[typeBegin - 1])) {
+        --typeBegin;
+    }
+    const std::string type = vertexMSL.substr(typeBegin, entry - typeBegin);
+    if (type.empty() || type == "void") {
+        return std::string();
+    }
+    const std::string head = "struct " + type;
+    std::size_t open = std::string::npos;
+    for (std::size_t at = vertexMSL.find(head);
+         at != std::string::npos && at < typeBegin;
+         at = vertexMSL.find(head, at + 1)) {
+        std::size_t p = at + head.size();
+        if (p < vertexMSL.size() && appglMslIdentifierChar(vertexMSL[p])) {
+            continue;
+        }
+        while (p < vertexMSL.size() &&
+               std::isspace(static_cast<unsigned char>(vertexMSL[p]))) {
+            ++p;
+        }
+        if (p < vertexMSL.size() && vertexMSL[p] == '{') {
+            open = p;
+            break;
+        }
+    }
+    const std::size_t close = appglFindMatchingBrace(vertexMSL, open);
+    if (close == std::string::npos || close > typeBegin) {
+        return decline("output-form");
+    }
+    std::vector<AppGLDepthClampPlaneEdit> edits;
+    std::string position;
+    std::string element;
+    if (const char* why = appglDepthClampPlaneOutputEdits(
+            vertexMSL, open, close, enabledMask, edits, position, element)) {
+        return decline(why);
+    }
+    const std::string statement = "out." + element + " = " +
+        appglDepthClampPlaneDistance("out." + position, clippedPlane) +
+        ";       " + kDepthClampPlaneMarker + "\n";
+    std::size_t returns = 0;
+    for (std::size_t at = vertexMSL.find("return out;", bodyBegin);
+         at != std::string::npos && at < bodyEnd;
+         at = vertexMSL.find("return out;", at + 1)) {
+        const std::size_t newline = vertexMSL.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        std::string indent = vertexMSL.substr(lineBegin, at - lineBegin);
+        if (indent.find_first_not_of(" \t") != std::string::npos) {
+            indent = "    ";
+        }
+        edits.push_back({at, 0, statement + indent});
+        ++returns;
+    }
+    if (returns == 0) {
+        return decline("return-form");
+    }
+    return appglApplyDepthClampPlaneEdits(vertexMSL, std::move(edits));
+}
+
+// The mesh function's text with the plane's clip distance written into each
+// vertex it hands over, `spvMesh.set_vertex(<index>, <vertex>);` (the form
+// meshTasksMslWithClipControlEpilogue reads), after the clip-space
+// epilogue's statement that precedes the handover. As
+// translatedVertexMslWithDepthClampPlane for the vertex text.
+static std::string meshTasksMslWithDepthClampPlane(const std::string& meshMSL,
+                                                   std::uint8_t clippedPlane,
+                                                   std::uint8_t enabledMask,
+                                                   const char** declined)
+{
+    *declined = nullptr;
+    if ((clippedPlane != kDepthClampClipsNearPlane &&
+         clippedPlane != kDepthClampClipsFarPlane) ||
+        meshMSL.find(kDepthClampPlaneMarker) != std::string::npos) {
+        return std::string();
+    }
+    const auto decline = [&](const char* why) {
+        *declined = why;
+        return std::string();
+    };
+    static constexpr const char kMeshType[] = "using spvMesh_t = mesh<";
+    const std::size_t meshType = meshMSL.find(kMeshType);
+    if (meshType == std::string::npos) {
+        return decline("mesh-form");
+    }
+    const std::size_t typeBegin = meshType + sizeof(kMeshType) - 1;
+    std::size_t typeEnd = typeBegin;
+    while (typeEnd < meshMSL.size() && appglMslIdentifierChar(meshMSL[typeEnd])) {
+        ++typeEnd;
+    }
+    if (typeEnd == typeBegin) {
+        return decline("mesh-form");
+    }
+    const std::string vertexStruct =
+        "struct " + meshMSL.substr(typeBegin, typeEnd - typeBegin) + "\n";
+    const std::size_t structAt = meshMSL.find(vertexStruct);
+    const std::size_t open = structAt == std::string::npos
+        ? std::string::npos
+        : meshMSL.find('{', structAt);
+    const std::size_t close = appglFindMatchingBrace(meshMSL, open);
+    if (close == std::string::npos || close > meshType) {
+        return decline("output-form");
+    }
+    std::vector<AppGLDepthClampPlaneEdit> edits;
+    std::string position;
+    std::string element;
+    if (const char* why = appglDepthClampPlaneOutputEdits(
+            meshMSL, open, close, enabledMask, edits, position, element)) {
+        return decline(why);
+    }
+    static constexpr const char kSetVertex[] = "spvMesh.set_vertex(";
+    std::size_t handovers = 0;
+    for (std::size_t at = meshMSL.find(kSetVertex); at != std::string::npos;
+         at = meshMSL.find(kSetVertex, at + 1)) {
+        const std::size_t newline = meshMSL.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        const std::string indent = meshMSL.substr(lineBegin, at - lineBegin);
+        const std::size_t comma = meshMSL.find(',', at);
+        const std::size_t paren = meshMSL.find(')', at);
+        if (indent.find_first_not_of(" \t") != std::string::npos ||
+            comma == std::string::npos || paren == std::string::npos ||
+            comma > paren || paren + 1 >= meshMSL.size() ||
+            meshMSL[paren + 1] != ';') {
+            return decline("handover-form");
+        }
+        std::size_t valueBegin = comma + 1;
+        while (valueBegin < paren && meshMSL[valueBegin] == ' ') {
+            ++valueBegin;
+        }
+        std::size_t valueEnd = valueBegin;
+        while (valueEnd < paren && appglMslIdentifierChar(meshMSL[valueEnd])) {
+            ++valueEnd;
+        }
+        if (valueEnd == valueBegin || valueEnd != paren) {
+            return decline("handover-form");
+        }
+        const std::string vertex = meshMSL.substr(valueBegin, valueEnd - valueBegin);
+        edits.push_back({at, 0,
+                         vertex + "." + element + " = " +
+                             appglDepthClampPlaneDistance(vertex + "." + position,
+                                                          clippedPlane) +
+                             ";       " + kDepthClampPlaneMarker + "\n" + indent});
+        ++handovers;
+    }
+    if (handovers == 0) {
+        return decline("handover-form");
+    }
+    return appglApplyDepthClampPlaneEdits(meshMSL, std::move(edits));
+}
+
+// The draws that are made with depth clamping at both planes where it is
+// enabled at one only (a stage text whose form the rewrites above do not
+// take, or a route that has no clip distance to add) are named on stderr
+// with their route and the reason, the first sixteen of a process; with
+// APPGL_TRACE_DEPTH_CLAMP=1 each draw that writes the plane's clip distance
+// is named too.
+static void appglNoteDepthClampPlane(const char* route,
+                                     std::uint8_t clippedPlane,
+                                     const char* declined)
+{
+    if (declined != nullptr) {
+        static std::atomic<unsigned> named{0};
+        if (named.fetch_add(1u, std::memory_order_relaxed) < 16u) {
+            std::fprintf(stderr,
+                         "[APPGL] depth clamping at one plane: route=%s clamps "
+                         "both planes (%s)\n",
+                         route, declined);
+        }
+        return;
+    }
+    if (appglTraceDepthClampEnabled()) {
+        std::fprintf(stderr,
+                     "[DEPTH-CLAMP] route=%s clipped-plane=%s clip-distance=written\n",
+                     route,
+                     clippedPlane == kDepthClampClipsNearPlane ? "near" : "far");
+    }
+}
+
 // GL_ARM_shader_framebuffer_fetch_depth_stencil: gl_LastFragDepthARM and
 // gl_LastFragStencilARM hold the values the depth and stencil buffers hold
 // for the pixel the fragment is destined for, after every earlier fragment
@@ -14034,6 +14440,13 @@ struct MetalFrameGraph::Impl {
         [encoder setFrontFacingWinding:info.frontFace == GL_CW ? MTLWindingClockwise : MTLWindingCounterClockwise];
         [encoder setTriangleFillMode:info.wireframe ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
         appglSetDepthClipModeForDraw(encoder, info.depthClampEnabled, "solid-colour");
+        // GL_AMD_depth_clamp_separate: this route's vertex function writes no
+        // clip distance, so a draw with depth clamping at one plane only is
+        // clamped at both; it is named.
+        if (info.depthClampClippedPlane != kDepthClampClipsNoPlane) {
+            appglNoteDepthClampPlane("solid-colour", info.depthClampClippedPlane,
+                                     "no-clip-distance");
+        }
 
         // Vertex positions are pushed as inline bytes (fits in Metal's 4KB limit
         // for every fixture we ship in Phase A). Attribute 0 lives in buffer 0.
@@ -14524,6 +14937,40 @@ struct MetalFrameGraph::Impl {
                 info.metalVertexFunction = nullptr;
                 info.metalVertexFunctionOut = nullptr;
             }
+        }
+        // GL_AMD_depth_clamp_separate: while depth clamping is enabled at one
+        // plane only the encoder clamps at both (depthClampEnabled) and the
+        // vertex function writes the distance to the plane that stays
+        // clipped, after the clip-space epilogue above
+        // (translatedVertexMslWithDepthClampPlane). The variant lives in this
+        // frame, as the epilogue's does, and keys its own pipeline; no plan
+        // is kept for it. A text the rewrite does not take is drawn with
+        // both planes clamped, and named.
+        std::string depthClampPlaneVertexMSL;
+        bool depthClampPlaneVertexRewritten = false;
+        ClipControlVertexRestore depthClampPlaneVertexRestore{info};
+        if (info.depthClampClippedPlane != kDepthClampClipsNoPlane &&
+            info.vertexMSL != nullptr) {
+            const char* declined = nullptr;
+            depthClampPlaneVertexMSL = translatedVertexMslWithDepthClampPlane(
+                *info.vertexMSL, info.depthClampClippedPlane,
+                info.clipDistanceEnableMask, &declined);
+            if (!depthClampPlaneVertexMSL.empty()) {
+                depthClampPlaneVertexRestore.vertexMSL = info.vertexMSL;
+                depthClampPlaneVertexRestore.programMslVolatile =
+                    info.programMslVolatile;
+                depthClampPlaneVertexRestore.metalVertexFunction =
+                    info.metalVertexFunction;
+                depthClampPlaneVertexRestore.metalVertexFunctionOut =
+                    info.metalVertexFunctionOut;
+                info.vertexMSL = &depthClampPlaneVertexMSL;
+                info.programMslVolatile = true;
+                info.metalVertexFunction = nullptr;
+                info.metalVertexFunctionOut = nullptr;
+                depthClampPlaneVertexRewritten = true;
+            }
+            appglNoteDepthClampPlane("translated", info.depthClampClippedPlane,
+                                     declined);
         }
         // C52 rider: latched — getenv was paid per draw (Stage-A d3e62ea class).
         static const bool traceViewportLayerArrayEnv =
@@ -15293,6 +15740,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("fragment_depth_output");
             } else if (depthClampFragmentRewritten) {
                 rejectTranslatedPlan("depth_clamp");
+            } else if (depthClampPlaneVertexRewritten) {
+                rejectTranslatedPlan("depth_clamp_plane");
             } else if (depthStencilReadRewritten) {
                 rejectTranslatedPlan("depth_stencil_read");
             } else if (twoSampleBorderRewritten) {
@@ -15399,13 +15848,15 @@ struct MetalFrameGraph::Impl {
         // A fragment variant taken for state that the plan key does not hold
         // keeps no plan, as the depth clamp and two-sample border variants
         // do: a later draw of the same key without that state would take the
-        // variant's pipeline from it.
+        // variant's pipeline from it. The depth clamp plane's vertex variant
+        // keeps none either.
         const char* const unkeyedFragmentVariant =
             alphaTestFragmentRewritten ? "alpha_test"
             : coordReplaceFragmentRewritten ? "coord_replace"
             : polygonStippleFragmentRewritten ? "polygon_stipple"
             : depthStencilReadRewritten ? "depth_stencil_read"
             : windowRectanglesFragmentRewritten ? "window_rectangles"
+            : depthClampPlaneVertexRewritten ? "depth_clamp_plane"
             : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
@@ -33547,6 +33998,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             [encoder setDepthBias:bias slopeScale:slope clamp:clampV];
         }
         appglSetDepthClipModeForDraw(encoder, info.depthClampEnabled, "immediate");
+        // GL_AMD_depth_clamp_separate: the fixed-function vertex function
+        // writes no clip distance, so a draw with depth clamping at one plane
+        // only is clamped at both; it is named.
+        if (info.depthClampClippedPlane != kDepthClampClipsNoPlane) {
+            appglNoteDepthClampPlane("immediate", info.depthClampClippedPlane,
+                                     "no-clip-distance");
+        }
         const NSUInteger rtWidth = static_cast<NSUInteger>(
             isFBODraw && info.fboWidth > 0
                 ? info.fboWidth
@@ -37919,6 +38377,22 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 tessEvalSource = &clipControlTessEvalMSL;
             }
         }
+        // GL_AMD_depth_clamp_separate: the evaluation stage writes the
+        // distance to the plane that stays clipped while depth clamping is
+        // enabled at the other plane only, as on the translated route; this
+        // route keeps every clip distance the stage writes, so only a free
+        // element takes it.
+        std::string depthClampPlaneTessEvalMSL;
+        if (info.depthClampClippedPlane != kDepthClampClipsNoPlane) {
+            const char* declined = nullptr;
+            depthClampPlaneTessEvalMSL = translatedVertexMslWithDepthClampPlane(
+                *tessEvalSource, info.depthClampClippedPlane, 0xFFu, &declined);
+            if (!depthClampPlaneTessEvalMSL.empty()) {
+                tessEvalSource = &depthClampPlaneTessEvalMSL;
+            }
+            appglNoteDepthClampPlane("tessellation", info.depthClampClippedPlane,
+                                     declined);
+        }
         id<MTLLibrary> tesLib = getOrCompileLibrary(*tessEvalSource);
         if (tesLib == nil) return false;
         // GL 4.6 section 17.3.4 with depth clamping at a depth range other
@@ -40004,6 +40478,21 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             clipControlMeshMSL = meshTasksMslWithClipControlEpilogue(
                 *meshMSLForDraw, mapDepth, meshUpperLeftDraw,
                 &meshUpperLeftInClipSpace);
+        }
+        // GL_AMD_depth_clamp_separate: the mesh stage writes the distance to
+        // the plane that stays clipped while depth clamping is enabled at the
+        // other plane only, in the variant made and kept as above.
+        if (state.depthClampClippedPlane != kDepthClampClipsNoPlane) {
+            const char* declined = nullptr;
+            std::string depthClampPlaneMeshMSL = meshTasksMslWithDepthClampPlane(
+                clipControlMeshMSL.empty() ? *meshMSLForDraw : clipControlMeshMSL,
+                state.depthClampClippedPlane, state.clipDistanceEnableMask,
+                &declined);
+            if (!depthClampPlaneMeshMSL.empty()) {
+                clipControlMeshMSL = std::move(depthClampPlaneMeshMSL);
+            }
+            appglNoteDepthClampPlane("mesh-tasks", state.depthClampClippedPlane,
+                                     declined);
         }
         if (!clipControlMeshMSL.empty() && info.variantMeshFunctions != nullptr) {
             auto made = info.variantMeshFunctions->find(clipControlMeshMSL);

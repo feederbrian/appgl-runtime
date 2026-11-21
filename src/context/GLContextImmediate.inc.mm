@@ -1299,12 +1299,17 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
     // [min(n, f), max(n, f)] below. The near plane is zc = -wc under the
     // NEGATIVE_ONE_TO_ONE clip depth mode and zc = 0 under ZERO_TO_ONE, and
     // the mode maps zd to the depth range (sections 13.7 and 13.8.1).
+    // GL_AMD_depth_clamp_separate: each plane is ignored while depth
+    // clamping is enabled at it, and the other one still clips.
     const bool depthClamped = impl_->state->isEnabled(GL_DEPTH_CLAMP);
+    const bool nearClamped = impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD);
+    const bool farClamped = impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD);
     const bool zeroToOne = impl_->state->clipDepthMode() == GL_ZERO_TO_ONE;
     if (ndcX < -1.0f || ndcX > 1.0f ||
         ndcY < -1.0f || ndcY > 1.0f ||
-        (depthClamped ? clip[3] <= 0.0f
-                      : (ndcZ < (zeroToOne ? 0.0f : -1.0f) || ndcZ > 1.0f))) {
+        (depthClamped && clip[3] <= 0.0f) ||
+        (!nearClamped && ndcZ < (zeroToOne ? 0.0f : -1.0f)) ||
+        (!farClamped && ndcZ > 1.0f)) {
         impl_->fixedFunctionRasterPositionValid = false;
         return;
     }
@@ -7764,11 +7769,18 @@ void GLContext::endImmediate() {
             // GL 4.6 section 13.7: with depth clamping enabled the near and
             // far planes do not clip, and the hit's window depths are those
             // of the primitive clamped to [min(n, f), max(n, f)].
+            // GL_AMD_depth_clamp_separate: a plane at which depth clamping is
+            // disabled still clips.
             const bool selectDepthClamped =
                 impl_->state->isEnabled(GL_DEPTH_CLAMP);
+            const bool selectNearClamped =
+                impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD);
+            const bool selectFarClamped =
+                impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD);
             if (minX > 1.0f || maxX < -1.0f ||
                 minY > 1.0f || maxY < -1.0f ||
-                (!selectDepthClamped && (minZ > 1.0f || maxZ < -1.0f))) {
+                (!selectFarClamped && minZ > 1.0f) ||
+                (!selectNearClamped && maxZ < -1.0f)) {
                 return;
             }
             if (selectDepthClamped) {
@@ -9952,12 +9964,16 @@ void GLContext::endImmediate() {
             // GL 4.6 section 13.7: unless depth clamping is enabled the
             // near and far planes clip the primitive. This mirror paints
             // whole rectangles, so a vertex beyond either plane leaves the
-            // draw to the GPU, which clips it.
-            if (!impl_->state->isEnabled(GL_DEPTH_CLAMP)) {
+            // draw to the GPU, which clips it. GL_AMD_depth_clamp_separate:
+            // each plane clips unless depth clamping is enabled at it.
+            {
                 const float ndcZ = clip[2] * invW;
                 const float zClipMin =
                     impl_->state->clipDepthMode() == GL_ZERO_TO_ONE ? 0.0f : -1.0f;
-                if (ndcZ < zClipMin || ndcZ > 1.0f) {
+                if ((!impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD) &&
+                     ndcZ < zClipMin) ||
+                    (!impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD) &&
+                     ndcZ > 1.0f)) {
                     return out;
                 }
             }
@@ -11072,6 +11088,9 @@ void GLContext::endImmediate() {
             ? impl_->windowRectangles
             : WindowRectangles{};
         info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
+        info.depthClampClippedPlane = appglDepthClampClippedPlane(
+            impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
+            impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
         info.depthWriteMask = (impl_->state->depthState().writeMask != GL_FALSE);
@@ -13447,11 +13466,18 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             // GL 4.6 section 13.7: with depth clamping enabled the near and
             // far planes do not clip, and the hit's window depths are those
             // of the primitive clamped to [min(n, f), max(n, f)].
+            // GL_AMD_depth_clamp_separate: a plane at which depth clamping is
+            // disabled still clips.
             const bool selectDepthClamped =
                 impl_->state->isEnabled(GL_DEPTH_CLAMP);
+            const bool selectNearClamped =
+                impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD);
+            const bool selectFarClamped =
+                impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD);
             if (minX > 1.0f || maxX < -1.0f ||
                 minY > 1.0f || maxY < -1.0f ||
-                (!selectDepthClamped && (minZ > 1.0f || maxZ < -1.0f))) {
+                (!selectFarClamped && minZ > 1.0f) ||
+                (!selectNearClamped && maxZ < -1.0f)) {
                 return;
             }
             if (selectDepthClamped) {
@@ -14555,6 +14581,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             ? impl_->windowRectangles
             : WindowRectangles{};
         info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
+        info.depthClampClippedPlane = appglDepthClampClippedPlane(
+            impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
+            impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
         info.depthWriteMask = (impl_->state->depthState().writeMask != GL_FALSE);
@@ -14789,7 +14818,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 // GL 4.6 section 13.7: with depth clamping enabled the near
                 // and far planes do not clip, and this mirror does not
                 // clamp the depth it would write: the draw is left to the GPU.
-                if (impl_->state->isEnabled(GL_DEPTH_CLAMP)) {
+                // GL_AMD_depth_clamp_separate: a plane at which depth
+                // clamping is disabled still clips.
+                if (impl_->state->isEnabled(ndcZ < zClipMin
+                                                ? GL_DEPTH_CLAMP_NEAR_AMD
+                                                : GL_DEPTH_CLAMP_FAR_AMD)) {
                     return out;
                 }
                 out.clippedByDepth = true;

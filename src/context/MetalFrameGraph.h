@@ -240,6 +240,20 @@ struct WindowRectangles {
     }
 };
 
+// GL_AMD_depth_clamp_separate: with depth clamping enabled at one plane only,
+// a draw's clip mode clamps at both planes and the plane whose clamping is
+// disabled stays clipped, by a clip distance the last vertex processing
+// stage writes (the depthClampClippedPlane fields of the draw records).
+inline constexpr std::uint8_t kDepthClampClipsNoPlane = 0;
+inline constexpr std::uint8_t kDepthClampClipsNearPlane = 1;
+inline constexpr std::uint8_t kDepthClampClipsFarPlane = 2;
+inline std::uint8_t appglDepthClampClippedPlane(bool clampNear, bool clampFar) {
+    if (clampNear == clampFar) {
+        return kDepthClampClipsNoPlane;
+    }
+    return clampNear ? kDepthClampClipsFarPlane : kDepthClampClipsNearPlane;
+}
+
 // Describes a single draw call. Phase A Group 7 delivers a minimal draw path:
 // one vertex attribute (vec3 position at attribute 0) and one fragment uniform
 // (vec4 color). Later groups extend this to cover the full vertex/fragment
@@ -269,6 +283,9 @@ struct MetalDrawInfo {
     bool wireframe = false;
     // GL_DEPTH_CLAMP (GL 4.6 section 13.7).
     bool depthClampEnabled = false;
+    // GL_AMD_depth_clamp_separate: the plane that stays clipped
+    // (kDepthClampClips*).
+    std::uint8_t depthClampClippedPlane = kDepthClampClipsNoPlane;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     // GL_MULTISAMPLE cap, threaded per draw. When false and the target is
     // multisample, the pass collapses every sample position to the pixel
@@ -632,6 +649,9 @@ struct TranslatedDrawInfo {
     // GL_DEPTH_CLAMP (GL 4.6 sections 13.7 and 17.3.4): the clip mode of the
     // draw's encoder.
     bool depthClampEnabled = false;
+    // GL_AMD_depth_clamp_separate: the plane that stays clipped
+    // (kDepthClampClips*).
+    std::uint8_t depthClampClippedPlane = kDepthClampClipsNoPlane;
     // GL 4.6 compatibility section 14.6.4: both faces in polygon mode POINT,
     // set for a draw of the vertex arrays whose vertex numbers the builder
     // knows. The frame graph draws the vertices that begin a boundary edge
@@ -1346,6 +1366,9 @@ struct ImmediateDrawInfo {
     GLfloat polygonOffsetClamp = 0.0f;
     // GL_DEPTH_CLAMP (GL 4.6 section 13.7).
     bool depthClampEnabled = false;
+    // GL_AMD_depth_clamp_separate: the plane that stays clipped
+    // (kDepthClampClips*).
+    std::uint8_t depthClampClippedPlane = kDepthClampClipsNoPlane;
     bool alphaTestEnabled = false;
     GLenum alphaTestFunc = GL_ALWAYS;
     GLfloat alphaTestRef = 0.0f;
@@ -1671,6 +1694,9 @@ struct MetalTessDrawInfo {
     bool wireframe = false;
     // GL_DEPTH_CLAMP (GL 4.6 section 13.7).
     bool depthClampEnabled = false;
+    // GL_AMD_depth_clamp_separate: the plane that stays clipped
+    // (kDepthClampClips*).
+    std::uint8_t depthClampClippedPlane = kDepthClampClipsNoPlane;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     // GL_MULTISAMPLE cap, threaded per draw. When false and the target is
     // multisample, the pass collapses every sample position to the pixel
