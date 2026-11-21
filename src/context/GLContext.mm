@@ -6606,9 +6606,9 @@ void releaseRetainedMetalObject(void* object) {
 }
 
 // GL_EXT_mesh_shader: release the Metal objects of a program's mesh-pipeline
-// executable, its three functions, the mesh function of split grids and the
-// render pipeline states the draw path made for it. The executable's other
-// fields stay as they are.
+// executable, its three functions, the mesh functions of split grids and of
+// draw-time variants and the render pipeline states the draw path made for
+// it. The executable's other fields stay as they are.
 void releaseMeshPipelineMetalObjects(GLProgramObject::MeshPipelineExecutable& mesh) {
     releaseRetainedMetalObject(mesh.taskFunction);
     mesh.taskFunction = nullptr;
@@ -6618,6 +6618,10 @@ void releaseMeshPipelineMetalObjects(GLProgramObject::MeshPipelineExecutable& me
     mesh.fragmentFunction = nullptr;
     releaseRetainedMetalObject(mesh.gridSplitMeshFunction);
     mesh.gridSplitMeshFunction = nullptr;
+    for (auto& entry : mesh.variantMeshFunctions) {
+        releaseRetainedMetalObject(entry.second);
+    }
+    mesh.variantMeshFunctions.clear();
     releaseRetainedMetalObject(mesh.taskGridReport);
     mesh.taskGridReport = nullptr;
     releaseRetainedMetalObject(mesh.gridSplitCountingMeshFunction);

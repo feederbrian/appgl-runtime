@@ -2442,6 +2442,11 @@ public:
         void** gridSplitMeshFunction = nullptr;
         std::string* gridSplitMeshMSL = nullptr;
         std::string* gridSplitRefusal = nullptr;
+        // The program's mesh functions made from the text a draw draws for a
+        // draw whose state asks for another epilogue of the vertices it hands
+        // to the rasterizer, under the variant's text (retained, +1): filled
+        // by the encoder, kept by the program.
+        std::unordered_map<std::string, void*>* variantMeshFunctions = nullptr;
         // The program's buffer the object function counts its cut mesh grid
         // launches in (retained, +1; made at the first draw that binds it,
         // kept by the program), and the drawing command, named with them.

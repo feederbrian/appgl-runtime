@@ -2572,6 +2572,11 @@ struct GLProgramObject {
         void* gridSplitMeshFunction = nullptr;
         std::string gridSplitMeshMSL;
         std::string gridSplitRefusal;
+        // Mesh functions (+1) made at a draw from the text it draws (meshMSL,
+        // or a split-grid or counting text made from it) with the epilogue of
+        // the vertices the draw's state asks for, under that variant's text;
+        // released with the other functions.
+        std::unordered_map<std::string, void*> variantMeshFunctions;
         // The task stage's object function keeps each mesh grid it launches
         // within the device's limit and counts the launches it cut in this
         // buffer (retained, +1; made at the first draw that binds it), which

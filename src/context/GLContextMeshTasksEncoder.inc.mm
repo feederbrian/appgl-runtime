@@ -576,6 +576,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     info.gridSplitMeshFunction = &mesh.gridSplitMeshFunction;
     info.gridSplitMeshMSL = &mesh.gridSplitMeshMSL;
     info.gridSplitRefusal = &mesh.gridSplitRefusal;
+    info.variantMeshFunctions = &mesh.variantMeshFunctions;
     info.taskGridReport = &mesh.taskGridReport;
     info.command = call.command;
     if (hasTaskStage && !mesh.taskGridClampRefusal.empty() &&
