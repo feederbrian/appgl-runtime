@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 8 Nov 2026 00:06:55 -0800
-Subject: [PATCH 086/102] Keep the GLSL 1.10 conversion rules for a source
+Subject: [PATCH 086/103] Keep the GLSL 1.10 conversion rules for a source
  declared at 1.10
 
 GLSL 1.10 has no implicit conversions: "There are no implicit

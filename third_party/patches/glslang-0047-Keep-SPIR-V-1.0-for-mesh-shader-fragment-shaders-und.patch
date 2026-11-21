@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 14:47:20 -0700
-Subject: [PATCH 047/102] Keep SPIR-V 1.0 for mesh-shader fragment shaders
+Subject: [PATCH 047/103] Keep SPIR-V 1.0 for mesh-shader fragment shaders
  under relaxed rules
 
 The extension table asks for SPIR-V 1.4 whenever GL_EXT_mesh_shader

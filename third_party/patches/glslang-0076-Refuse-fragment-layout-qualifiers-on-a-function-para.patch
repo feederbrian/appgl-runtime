@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 01:35:32 -0800
-Subject: [PATCH 076/102] Refuse fragment layout qualifiers on a function
+Subject: [PATCH 076/103] Refuse fragment layout qualifiers on a function
  parameter
 
 "Layout qualifiers cannot be used on formal function parameters" (GLSL

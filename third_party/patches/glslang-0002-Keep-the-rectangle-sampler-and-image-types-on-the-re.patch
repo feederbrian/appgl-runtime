@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 19 Nov 2026 16:54:42 -0800
-Subject: [PATCH 002/102] Keep the rectangle sampler and image types on the
+Subject: [PATCH 002/103] Keep the rectangle sampler and image types on the
  relaxed client
 
 GL_KHR_vulkan_glsl removes the rectangle sampler and image types from

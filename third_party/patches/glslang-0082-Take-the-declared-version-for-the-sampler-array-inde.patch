@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 08:56:08 -0800
-Subject: [PATCH 082/102] Take the declared version for the sampler array index
+Subject: [PATCH 082/103] Take the declared version for the sampler array index
  rule
 
 GLSL 1.10 and 1.20 place no restriction on the index of an array of

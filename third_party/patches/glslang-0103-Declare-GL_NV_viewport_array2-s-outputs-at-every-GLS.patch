@@ -1,0 +1,237 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 21 Nov 2026 10:07:31 -0800
+Subject: [PATCH 103/103] Declare GL_NV_viewport_array2's outputs at every GLSL
+ version
+
+GL_NV_viewport_array2 gives the vertex, tessellation and geometry
+stages gl_ViewportIndex, gl_ViewportMask[] and gl_Layer with no
+shading-language version condition. They were declared from GLSL
+4.10 (gl_ViewportIndex and gl_Layer) and 4.30 (gl_ViewportMask[]), so
+a 1.50 shader that enabled the extension found them undeclared:
+"gl_ViewportMask[0] = 1;" named an undeclared identifier, and
+"layout(viewport_relative) out int gl_Layer;" a reserved one.
+
+- The vertex stage declares the three from 1.30, the tessellation
+  evaluation stage from 1.50, and the geometry stage's
+  gl_ViewportMask[] and the gl_ViewportMask[] member of the
+  tessellation control stage's gl_out[] are declared wherever the
+  stage is. Below 4.10 only this extension enables gl_ViewportIndex
+  and gl_Layer of the vertex and evaluation stages;
+  GL_ARB_shader_viewport_layer_array enables them from 4.10, as
+  before.
+- viewport_relative is a layout of the redeclaration of gl_Layer
+  alone (the extension's text; GLSL 4.60 section 4.4 allows a layout
+  only where a section indicates it). It is refused on any other
+  variable, on a block or a block member, and in a default
+  declaration.
+- Under the relaxed rules that compile OpenGL GLSL, where the
+  extension is enabled, an output redeclaration of gl_Layer that
+  changes nothing is accepted, as GLSL accepts one of gl_FragCoord
+  and gl_FragDepth; the shaders of one stage that redeclare gl_Layer
+  must agree on viewport_relative at link.
+
+A shader that does not enable the extension compiles as before.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp   | 56 +++++++++++++--------
+ glslang/MachineIndependent/ParseHelper.cpp  | 33 +++++++++++-
+ glslang/MachineIndependent/linkValidate.cpp |  6 +++
+ 3 files changed, 72 insertions(+), 23 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index f54ba22..1efb048 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -6612,7 +6612,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 "in int gl_DrawIDARB;"
+                 );
+         }
+-        if (version >= 410) {
++        // [appgl-local] GL_NV_viewport_array2 adds gl_ViewportIndex, gl_ViewportMask[] and gl_Layer to the vertex
++        // stage with no version condition: declared from 1.30, the first version whose stage outputs are 'out'.
++        // Below 4.10 only that extension enables the first and the last (identifyBuiltIns).
++        if (version >= 130) {
+             stageBuiltins[EShLangVertex].append(
+                 "out int gl_ViewportIndex;"
+                 "out int gl_Layer;"
+@@ -6626,7 +6629,7 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 );
+         }
+ 
+-        if (version >= 430)
++        if (version >= 130)
+             stageBuiltins[EShLangVertex].append(
+                 "out int gl_ViewportMask[];"             // GL_NV_viewport_array2
+                 );
+@@ -6766,10 +6769,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+             "in int gl_InvocationID;"
+             );
+ 
+-        if (version >= 430)
+-            stageBuiltins[EShLangGeometry].append(
+-                "out int gl_ViewportMask[];"               // GL_NV_viewport_array2
+-            );
++        // [appgl-local] at every version, like the other stages' (GL_NV_viewport_array2 has no version condition)
++        stageBuiltins[EShLangGeometry].append(
++            "out int gl_ViewportMask[];"               // GL_NV_viewport_array2
++        );
+ 
+         if (version >= 450)
+             stageBuiltins[EShLangGeometry].append(
+@@ -6850,10 +6853,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 "vec4 gl_TexCoord[];"
+                 "float gl_FogFragCoord;"
+                 );
+-        if (version >= 430)
+-            stageBuiltins[EShLangTessControl].append(
+-                "int  gl_ViewportMask[];"             // GL_NV_viewport_array2
+-            );
++        // [appgl-local] GL_NV_viewport_array2 adds gl_ViewportMask[] to gl_out[] with no version condition (here from
++        // 1.50, where the stage is declared).
++        stageBuiltins[EShLangTessControl].append(
++            "int  gl_ViewportMask[];"             // GL_NV_viewport_array2
++        );
+         if (version >= 450)
+             stageBuiltins[EShLangTessControl].append(
+                 "vec4 gl_SecondaryPositionNV;"        // GL_NV_stereo_view_rendering
+@@ -6960,16 +6964,16 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+             "};"
+             "\n");
+ 
+-        if (version >= 410)
+-            stageBuiltins[EShLangTessEvaluation].append(
+-                "out int gl_ViewportIndex;"
+-                "out int gl_Layer;"
+-                "\n");
++        // [appgl-local] GL_NV_viewport_array2 adds the three with no version condition (here from 1.50, where the
++        // stage is declared); below 4.10 only that extension enables gl_ViewportIndex and gl_Layer (identifyBuiltIns).
++        stageBuiltins[EShLangTessEvaluation].append(
++            "out int gl_ViewportIndex;"
++            "out int gl_Layer;"
++            "\n");
+ 
+-        if (version >= 430)
+-            stageBuiltins[EShLangTessEvaluation].append(
+-                "out int  gl_ViewportMask[];"             // GL_NV_viewport_array2
+-            );
++        stageBuiltins[EShLangTessEvaluation].append(
++            "out int  gl_ViewportMask[];"             // GL_NV_viewport_array2
++        );
+ 
+         if (version >= 450)
+             stageBuiltins[EShLangTessEvaluation].append(
+@@ -9669,8 +9673,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
+ 
+         if (language != EShLangGeometry) {
+-            symbolTable.setVariableExtensions("gl_Layer",         Num_viewportEXTs, viewportEXTs);
+-            symbolTable.setVariableExtensions("gl_ViewportIndex", Num_viewportEXTs, viewportEXTs);
++            // [appgl-local] declared below 4.10 for GL_NV_viewport_array2, which alone enables them there;
++            // GL_ARB_shader_viewport_layer_array keeps the version they were declared from before
++            if (profile != EEsProfile && version < 410) {
++                symbolTable.setVariableExtensions("gl_Layer",         1, &E_GL_NV_viewport_array2);
++                symbolTable.setVariableExtensions("gl_ViewportIndex", 1, &E_GL_NV_viewport_array2);
++            } else {
++                symbolTable.setVariableExtensions("gl_Layer",         Num_viewportEXTs, viewportEXTs);
++                symbolTable.setVariableExtensions("gl_ViewportIndex", Num_viewportEXTs, viewportEXTs);
++            }
+         }
+         symbolTable.setVariableExtensions("gl_ViewportMask",            1, &E_GL_NV_viewport_array2);
+         symbolTable.setVariableExtensions("gl_SecondaryPositionNV",     1, &E_GL_NV_stereo_view_rendering);
+@@ -9715,7 +9726,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         BuiltInVariable("gl_TessLevelInner",  EbvTessLevelInner, symbolTable);
+         BuiltInVariable("gl_TessCoord",       EbvTessCoord,      symbolTable);
+ 
+-        if (version < 410)
++        // [appgl-local] the geometry stage's: the other stages' are bound to GL_NV_viewport_array2 above
++        if (version < 410 && language == EShLangGeometry)
+             symbolTable.setVariableExtensions("gl_ViewportIndex", 1, &E_GL_ARB_viewport_array);
+ 
+         // Compatibility variables
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 31ec14e..17e59f8 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -7210,7 +7210,21 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+             intermediate.setLayoutOverrideCoverage();
+         }
+         else if (identifier == "gl_Layer") {
+-            if (!qualifier.layoutViewportRelative && qualifier.layoutSecondaryViewportRelativeOffset == -2048)
++            // [appgl-local] GL_NV_viewport_array2 makes the output gl_Layer redeclarable for its viewport_relative
++            // layout. Under the relaxed rules that compile OpenGL GLSL, where the extension is enabled, an output
++            // redeclaration that changes nothing is accepted as well, as GLSL accepts one of gl_FragCoord and
++            // gl_FragDepth; the shaders of a stage that redeclare it must then agree at link. (A vertex output with
++            // no interpolation qualifier is given smooth by the grammar: only flat, noperspective and an explicit
++            // interpolation change something.)
++            const bool appglUnchangedLayerRedeclaration =
++                spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile() &&
++                extensionTurnedOn(E_GL_NV_viewport_array2) &&
++                qualifier.storage == EvqVaryingOut && symbolQualifier.storage == EvqVaryingOut &&
++                ! qualifier.hasLayout() && ! qualifier.isMemory() && ! qualifier.isAuxiliary() &&
++                ! qualifier.flat && ! qualifier.nopersp && ! qualifier.isExplicitInterpolation() &&
++                ! qualifier.invariant && ! qualifier.isNoContraction();
++            if (!qualifier.layoutViewportRelative && qualifier.layoutSecondaryViewportRelativeOffset == -2048 &&
++                ! appglUnchangedLayerRedeclaration)
+                 error(loc, "redeclaration only allowed for viewport_relative or secondary_view_offset layout", "redeclaration", "%s", symbol->getName().c_str());
+             symbolQualifier.layoutViewportRelative = qualifier.layoutViewportRelative;
+             symbolQualifier.layoutSecondaryViewportRelativeOffset = qualifier.layoutSecondaryViewportRelativeOffset;
+@@ -11599,6 +11613,10 @@ TIntermNode* TParseContext::declareVariable(const TSourceLoc& loc, TString& iden
+         error(loc, "can only apply depth layout to gl_FragDepth", "layout qualifier", "");
+     if (identifier != "gl_FragStencilRefARB" && publicType.shaderQualifiers.getStencil() != ElsNone)
+         error(loc, "can only apply depth layout to gl_FragStencilRefARB", "layout qualifier", "");
++    // [appgl-local] GL_NV_viewport_array2 gives viewport_relative to the redeclaration of gl_Layer alone (GLSL 4.60
++    // section 4.4: layout qualifiers only where a section indicates them)
++    if (identifier != "gl_Layer" && publicType.qualifier.layoutViewportRelative)
++        error(loc, "can only apply viewport_relative to gl_Layer", "layout qualifier", "");
+ 
+     // Check for redeclaration of built-ins and/or attempting to declare a reserved name
+     TSymbol* symbol = redeclareBuiltinVariable(loc, identifier, type.getQualifier(), publicType.shaderQualifiers);
+@@ -13064,6 +13082,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+             error(memberLoc, "member of block cannot be or contain a sub-byte type", typeList[member].type->getFieldName().c_str(), "");
+     }
+ 
++    // [appgl-local] GL_NV_viewport_array2: viewport_relative belongs to the redeclaration of gl_Layer alone, so
++    // neither a block nor a block member, built-in blocks included, takes it (see declareVariable)
++    if (currentBlockQualifier.layoutViewportRelative)
++        error(loc, "can only apply viewport_relative to gl_Layer", "layout qualifier", "");
++    for (unsigned int member = 0; member < typeList.size(); ++member) {
++        if (typeList[member].type->getQualifier().layoutViewportRelative)
++            error(typeList[member].loc, "can only apply viewport_relative to gl_Layer", "layout qualifier", "");
++    }
++
+     // This might be a redeclaration of a built-in block.  If so, redeclareBuiltinBlock() will
+     // do all the rest.
+     if (! symbolTable.atBuiltInLevel() && builtInName(*blockName)) {
+@@ -14296,6 +14323,10 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+ 
+     layoutQualifierCheck(loc, qualifier);
+ 
++    // [appgl-local] GL_NV_viewport_array2: viewport_relative belongs to the redeclaration of gl_Layer alone
++    if (qualifier.layoutViewportRelative)
++        error(loc, "can only apply viewport_relative to gl_Layer", "layout qualifier", "");
++
+     // [appgl-local] GL_ARB_bindless_texture section 4.4.6 as it edits GLSL: the four layouts "may be specified at
+     // global scope" on `uniform`; on any other storage they are an error. The ones declared are recorded for the
+     // link, which refuses both forms of one kind (finalCheck).
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index 3065d34..baaff4f 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -1626,6 +1626,12 @@ void TIntermediate::mergeErrorCheck(TInfoSink& infoSink, const TIntermSymbol& sy
+         error(infoSink, "Layout offset qualifier must match:", unitStage);
+         layoutQualifierError = true;
+     }
++    // [appgl-local] GL_NV_viewport_array2: the shaders of one stage that redeclare gl_Layer agree on viewport_relative
++    if (! crossStage && symbol.getQualifier().builtIn == EbvLayer &&
++        symbol.getQualifier().layoutViewportRelative != unitSymbol.getQualifier().layoutViewportRelative) {
++        error(infoSink, "Layout viewport_relative qualifier must match:", unitStage);
++        layoutQualifierError = true;
++    }
+     if (layoutQualifierError) {
+         writeTypeComparison = true;
+         printQualifiers = true;
+-- 
+2.50.1 (Apple Git-155)
+

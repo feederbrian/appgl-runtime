@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 15 Nov 2026 03:09:37 -0800
-Subject: [PATCH 099/102] Check a derivative group's workgroup size on the
+Subject: [PATCH 099/103] Check a derivative group's workgroup size on the
  whole program
 
 GL_NV_compute_shader_derivatives makes it an error to use
