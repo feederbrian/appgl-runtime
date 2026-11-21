@@ -9783,6 +9783,36 @@ static inline int3 appgl_texred_sample_offset_3d(int3 offset, uint packedMode) {
     return (packedMode & 0x80000000u) != 0u ? int3(offset.x, -offset.y, offset.z) : offset;
 }
 
+// A gather returns the four texels a bilinear lookup would read, whatever
+// their weights, (i0, j1), (i1, j1), (i1, j0), (i0, j0) with j1 = j0 + 1
+// and j0 = floor(v - 0.5) (GL 4.6 core section 8.14.2). For a level whose
+// rows are stored in reverse, the coordinate is put at the corner between
+// the stored rows of j1 and j0, h - 1 - j0 texels from the bottom: Metal's
+// gather there returns the same texels with the rows of the footprint
+// exchanged, which appgl_texred_gather_rows puts back.
+static inline float2 appgl_texred_gather_coord_2d(float2 coord, uint packedMode, float h) {
+    if ((packedMode & 0x40000000u) != 0u) {
+        return float2(coord.x, h - 1.0f - floor(coord.y - 0.5f));
+    }
+    if ((packedMode & 0x80000000u) != 0u) {
+        float hh = h > 0.0f ? h : 1.0f;
+        return float2(coord.x, (hh - 1.0f - floor(coord.y * hh - 0.5f)) / hh);
+    }
+    return coord;
+}
+
+static inline float4 appgl_texred_gather_rows(float4 texels, uint packedMode) {
+    return (packedMode & 0xc0000000u) != 0u ? texels.wzyx : texels;
+}
+
+static inline int4 appgl_texred_gather_rows(int4 texels, uint packedMode) {
+    return (packedMode & 0xc0000000u) != 0u ? texels.wzyx : texels;
+}
+
+static inline uint4 appgl_texred_gather_rows(uint4 texels, uint packedMode) {
+    return (packedMode & 0xc0000000u) != 0u ? texels.wzyx : texels;
+}
+
 static inline float4 appgl_texture_minmax_1d(texture1d<float> tex, sampler smp, float coord, constant uint* modes, uint slot) {
     uint mode = appgl_texred_mode(modes[slot]);
     if (mode == 0x9367u) return tex.sample(smp, coord);
@@ -9995,7 +10025,8 @@ bool injectTextureReductionMinmax(std::string& msl,
     static constexpr const char* kImplicitCorrectionName =
         "_appgl_ImplicitLodBiasCorrection";
     if (msl.find(kParamName) != std::string::npos ||
-        msl.find(".sample(") == std::string::npos) {
+        (msl.find(".sample(") == std::string::npos &&
+         msl.find(".gather(") == std::string::npos)) {
         return false;
     }
     const std::vector<TextureReductionParam> params =
@@ -10168,6 +10199,75 @@ bool injectTextureReductionMinmax(std::string& msl,
                 }
                 replacements.push_back({pos, close + 1, std::move(replacement)});
             }
+            pos = close + 1;
+        }
+    }
+    // A gather of a two-dimensional or array texture (a rectangle texture
+    // is a two-dimensional Metal texture): the coordinate moved to the
+    // reflected footprint, the offset's y negated and the footprint's rows
+    // exchanged when the binding's mode word says the gathered level is
+    // stored in the render order. The forms SPIRV-Cross writes are
+    // (sampler, coordinate[, offset][, component]) and, for an array,
+    // (sampler, coordinate, layer[, offset][, component]).
+    for (const TextureReductionParam& param : params) {
+        if (param.kind != TextureReductionTextureKind::Texture2D &&
+            param.kind != TextureReductionTextureKind::Texture2DArray) {
+            continue;
+        }
+        const std::string needle = param.name + ".gather(";
+        const std::size_t offsetIndex =
+            param.kind == TextureReductionTextureKind::Texture2DArray ? 3u : 2u;
+        const std::string mode =
+            std::string(kParamName) + "[" + std::to_string(param.slot) + "u]";
+        std::size_t pos = 0;
+        while ((pos = msl.find(needle, pos)) != std::string::npos) {
+            if (pos > 0 && (isIdentifierChar(msl[pos - 1]) || msl[pos - 1] == '.')) {
+                pos += needle.size();
+                continue;
+            }
+            const std::size_t open = pos + param.name.size() + std::strlen(".gather");
+            std::size_t close = 0;
+            if (!findMatchingParen(msl, open, close)) {
+                pos += needle.size();
+                continue;
+            }
+            std::vector<std::string> args =
+                splitTopLevelCommas(msl.substr(open + 1, close - open - 1));
+            // A call inside a template of the translator's helpers (a pack
+            // of parameters) and a call that overlaps another rewritten
+            // call are left as they are.
+            bool leaveCall = args.size() < offsetIndex;
+            for (std::string& arg : args) {
+                arg = trimCopy(arg);
+                if (arg.find("...") != std::string::npos) {
+                    leaveCall = true;
+                }
+            }
+            for (const Replacement& other : replacements) {
+                if (pos < other.end && other.begin < close + 1) {
+                    leaveCall = true;
+                }
+            }
+            if (leaveCall) {
+                pos = close + 1;
+                continue;
+            }
+            args[1] = "appgl_texred_gather_coord_2d(" + args[1] + ", " + mode +
+                ", float(" + param.name + ".get_height()))";
+            if (args.size() > offsetIndex &&
+                args[offsetIndex].rfind("component::", 0) != 0) {
+                args[offsetIndex] = "appgl_texred_sample_offset_2d(" +
+                    args[offsetIndex] + ", " + mode + ")";
+            }
+            std::string text = "appgl_texred_gather_rows(" + param.name + ".gather(";
+            for (std::size_t i = 0; i < args.size(); ++i) {
+                if (i > 0) {
+                    text += ", ";
+                }
+                text += args[i];
+            }
+            text += "), " + mode + ")";
+            replacements.push_back({pos, close + 1, std::move(text)});
             pos = close + 1;
         }
     }
