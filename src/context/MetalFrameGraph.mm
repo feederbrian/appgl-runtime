@@ -11495,6 +11495,156 @@ static std::string rewriteFragmentMSLForCoordReplace(const std::string& fsMsl,
     return working;
 }
 
+// The fragment text with each member of its [[stage_in]] structure whose
+// name begins with `prefix`, whose type is float4 and whose attribute is not
+// among `written` (the attributes of the outputs the stage before it writes)
+// taken out of the structure, each read of it reading (0, 0, 0, 1) instead,
+// and the input parameter taken out of the entry point when no member is
+// left. Metal links a fragment function only with a stage before it that
+// writes every input the function declares, and GL leaves such an input's
+// value undefined. The text is returned as it is when its entry point, its
+// stage input or that structure is not found.
+static std::string fragmentMslWithoutUnwrittenStageInputs(
+    const std::string& fsMsl,
+    const std::string& prefix,
+    const std::vector<std::string>& written)
+{
+    const std::size_t fragmentPos = fsMsl.find("fragment ");
+    const std::size_t entryPos = fragmentPos == std::string::npos
+        ? std::string::npos
+        : fsMsl.find(" main0(", fragmentPos);
+    if (entryPos == std::string::npos) {
+        return fsMsl;
+    }
+    const std::size_t paramStart = entryPos + 7;
+    std::size_t depth = 1;
+    std::size_t paramEnd = paramStart;
+    while (paramEnd < fsMsl.size() && depth > 0) {
+        if (fsMsl[paramEnd] == '(') {
+            ++depth;
+        } else if (fsMsl[paramEnd] == ')' && --depth == 0) {
+            break;
+        }
+        ++paramEnd;
+    }
+    const std::size_t stageIn = fsMsl.find(" [[stage_in]]", paramStart);
+    if (depth != 0 || stageIn == std::string::npos || stageIn > paramEnd) {
+        return fsMsl;
+    }
+    // `<type> <name> [[stage_in]]`, between two commas or the parentheses.
+    std::size_t nameBegin = stageIn;
+    while (nameBegin > paramStart && appglMslIdentifierChar(fsMsl[nameBegin - 1])) {
+        --nameBegin;
+    }
+    std::size_t typeEnd = nameBegin;
+    while (typeEnd > paramStart && fsMsl[typeEnd - 1] == ' ') {
+        --typeEnd;
+    }
+    std::size_t typeBegin = typeEnd;
+    while (typeBegin > paramStart && appglMslIdentifierChar(fsMsl[typeBegin - 1])) {
+        --typeBegin;
+    }
+    if (nameBegin == stageIn || typeBegin == typeEnd) {
+        return fsMsl;
+    }
+    const std::string inputName = fsMsl.substr(nameBegin, stageIn - nameBegin);
+    const std::size_t structAt =
+        fsMsl.find("struct " + fsMsl.substr(typeBegin, typeEnd - typeBegin) + "\n");
+    const std::size_t structOpen = structAt == std::string::npos
+        ? std::string::npos
+        : fsMsl.find('{', structAt);
+    const std::size_t structClose = structOpen == std::string::npos
+        ? std::string::npos
+        : fsMsl.find("};", structOpen);
+    if (structClose == std::string::npos || structClose > typeBegin) {
+        return fsMsl;
+    }
+    // The members to take out, and the structure without them.
+    std::vector<std::string> dropped;
+    std::string members;
+    bool memberLeft = false;
+    std::size_t lineBegin = fsMsl.find('\n', structOpen);
+    lineBegin = lineBegin == std::string::npos ? structClose : lineBegin + 1;
+    for (std::size_t line = lineBegin; line < structClose;) {
+        const std::size_t newline = fsMsl.find('\n', line);
+        const std::size_t next =
+            (newline == std::string::npos || newline >= structClose) ? structClose
+                                                                     : newline + 1;
+        const std::string text = fsMsl.substr(line, next - line);
+        bool drop = false;
+        const std::size_t attributeOpen = text.find(" [[");
+        const std::size_t attributeClose = attributeOpen == std::string::npos
+            ? std::string::npos
+            : text.find("]]", attributeOpen);
+        if (attributeClose != std::string::npos) {
+            std::size_t begin = attributeOpen;
+            while (begin > 0 && appglMslIdentifierChar(text[begin - 1])) {
+                --begin;
+            }
+            const std::string member = text.substr(begin, attributeOpen - begin);
+            const std::string attribute =
+                text.substr(attributeOpen + 3, attributeClose - attributeOpen - 3);
+            const std::size_t typeAt = text.find_first_not_of(" \t");
+            drop = member.compare(0, prefix.size(), prefix) == 0 &&
+                   typeAt != std::string::npos &&
+                   text.compare(typeAt, 7, "float4 ") == 0 &&
+                   std::find(written.begin(), written.end(), attribute) == written.end();
+            if (drop) {
+                dropped.push_back(member);
+            } else {
+                memberLeft = true;
+            }
+        }
+        if (!drop) {
+            members += text;
+        }
+        line = next;
+    }
+    if (dropped.empty()) {
+        return fsMsl;
+    }
+    std::string working = fsMsl.substr(0, lineBegin) + members;
+    std::size_t parameterBegin = typeBegin;
+    std::size_t parameterEnd = stageIn + 13;
+    if (!memberLeft) {
+        // The parameter and the comma that joins it to its neighbours.
+        std::size_t before = parameterBegin;
+        while (before > paramStart && fsMsl[before - 1] == ' ') {
+            --before;
+        }
+        std::size_t after = parameterEnd;
+        while (after < paramEnd && fsMsl[after] == ' ') {
+            ++after;
+        }
+        if (after < paramEnd && fsMsl[after] == ',') {
+            parameterEnd = after + 1;
+            while (parameterEnd < paramEnd && fsMsl[parameterEnd] == ' ') {
+                ++parameterEnd;
+            }
+        } else if (before > paramStart && fsMsl[before - 1] == ',') {
+            parameterBegin = before - 1;
+        }
+        working.append(fsMsl, structClose, parameterBegin - structClose);
+        working.append(fsMsl, parameterEnd, std::string::npos);
+    } else {
+        working.append(fsMsl, structClose, std::string::npos);
+    }
+    // Each read of a member taken out reads (0, 0, 0, 1).
+    for (const std::string& member : dropped) {
+        const std::string read = inputName + "." + member;
+        for (std::size_t at = working.find(read); at != std::string::npos;
+             at = working.find(read, at + 1)) {
+            const std::size_t after = at + read.size();
+            if ((at > 0 && appglMslIdentifierChar(working[at - 1])) ||
+                (after < working.size() && appglMslIdentifierChar(working[after]))) {
+                continue;
+            }
+            working.replace(at, read.size(), "float4(0.0, 0.0, 0.0, 1.0)");
+        }
+    }
+    return working;
+}
+
 static const char* appglAdvancedBlendMSLHelpers()
 {
     return R"MSL(
@@ -40093,6 +40243,52 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                     translatedFragmentMslWithLowerLeftPointCoord(source);
                 if (!rewritten.empty()) {
                     source = std::move(rewritten);
+                    changed = true;
+                }
+            }
+            // Point sprite coordinate replacement (GL 4.6 compatibility
+            // section 14.4.1): each texture coordinate set whose COORD_REPLACE
+            // is TRUE takes the sprite coordinates (s, t, 0, 1), t turned over
+            // under the LOWER_LEFT sprite origin as gl_PointCoord is above. A
+            // mesh shader writes no texture coordinate set, so the inputs of
+            // the sets the function then no longer reads leave its interface.
+            if (info.outputType == GL_POINTS &&
+                state.pointSpriteCoordReplaceMask != 0u) {
+                bool replaced = false;
+                std::string rewritten = rewriteFragmentMSLForCoordReplace(
+                    source, state.pointSpriteCoordReplaceMask,
+                    state.pointSpriteCoordOrigin == GL_LOWER_LEFT, &replaced);
+                if (replaced) {
+                    // The user outputs of the vertices the mesh hands over.
+                    std::vector<std::string> written;
+                    const std::size_t meshType =
+                        meshMSLForDraw->find("using spvMesh_t = mesh<");
+                    const std::size_t vertexEnd = meshType == std::string::npos
+                        ? std::string::npos
+                        : meshMSLForDraw->find(',', meshType);
+                    if (vertexEnd != std::string::npos) {
+                        const std::size_t typeBegin = meshType + 23;
+                        const std::size_t structAt = meshMSLForDraw->find(
+                            "struct " +
+                            meshMSLForDraw->substr(typeBegin, vertexEnd - typeBegin) +
+                            "\n");
+                        const std::size_t structClose = structAt == std::string::npos
+                            ? std::string::npos
+                            : meshMSLForDraw->find("};", structAt);
+                        for (std::size_t at = structAt == std::string::npos
+                                 ? std::string::npos
+                                 : meshMSLForDraw->find("[[user(", structAt);
+                             at != std::string::npos && at < structClose;
+                             at = meshMSLForDraw->find("[[user(", at + 1)) {
+                            const std::size_t close = meshMSLForDraw->find("]]", at);
+                            if (close != std::string::npos) {
+                                written.push_back(
+                                    meshMSLForDraw->substr(at + 2, close - at - 2));
+                            }
+                        }
+                    }
+                    source = fragmentMslWithoutUnwrittenStageInputs(
+                        rewritten, "appgl_TexCoord_", written);
                     changed = true;
                 }
             }
