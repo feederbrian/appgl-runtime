@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 11 Nov 2026 02:05:50 -0800
-Subject: [PATCH 84/99] MSL: keep emulated double arithmetic in range past
+Subject: [PATCH 084/100] MSL: keep emulated double arithmetic in range past
  float32
 
 The helpers that emulate doubles compute sums, products, quotients

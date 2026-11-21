@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 26 Sep 2026 05:59:27 -0700
-Subject: [PATCH 45/99] MSL: flatten an array of arrays of blocks only for
+Subject: [PATCH 045/100] MSL: flatten an array of arrays of blocks only for
  buffers
 
 The predicate that declares an array of arrays of resources as one

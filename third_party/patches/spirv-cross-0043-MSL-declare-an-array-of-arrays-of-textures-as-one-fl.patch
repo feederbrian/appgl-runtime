@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 22 Sep 2026 14:23:17 -0700
-Subject: [PATCH 43/99] MSL: declare an array of arrays of textures as one
+Subject: [PATCH 043/100] MSL: declare an array of arrays of textures as one
  flattened array
 
 Metal has no arrays of arrays of textures or samplers, and the MSL

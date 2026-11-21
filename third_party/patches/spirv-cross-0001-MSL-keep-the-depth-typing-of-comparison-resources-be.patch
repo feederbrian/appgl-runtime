@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 19 Nov 2026 13:26:28 -0800
-Subject: [PATCH 01/99] MSL: keep the depth typing of comparison resources
+Subject: [PATCH 001/100] MSL: keep the depth typing of comparison resources
  behind an option
 
 Upstream declares every sampled resource as its plain texture type
