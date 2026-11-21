@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 19 Nov 2026 15:32:30 -0800
-Subject: [PATCH 001/103] Keep the GL version rules for location on the relaxed
+Subject: [PATCH 001/104] Keep the GL version rules for location on the relaxed
  client
 
 When it generates SPIR-V, glslang no longer checks the version or

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 8 Nov 2026 17:46:55 -0800
-Subject: [PATCH 093/103] Accept a structure defined with a vertex input
+Subject: [PATCH 093/104] Accept a structure defined with a vertex input
  qualifier alone
 
 A structure definition may carry a qualifier: "The optional

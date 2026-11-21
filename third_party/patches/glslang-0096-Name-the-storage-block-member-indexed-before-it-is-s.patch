@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 9 Nov 2026 15:35:59 -0800
-Subject: [PATCH 096/103] Name the storage block member indexed before it is
+Subject: [PATCH 096/104] Name the storage block member indexed before it is
  sized
 
 GLSL 4.60 section 4.1.9: "Except for the last declared member of a
