@@ -66,6 +66,48 @@ static constexpr NSUInteger kAppGLComputeTextureBufferSizesBufferSlot = 29;
 static constexpr NSUInteger kAppGLFragmentShadingRateParamsBufferSlot = 30;
 static constexpr NSUInteger kAppGLAdvancedBlendSourceTextureSlot = 62;
 
+// GL_NV_shader_atomic_int64: the lock table of the 64-bit atomics' buffer
+// memory, one for the process, so that a 64-bit atomic on one address takes
+// the same lock in every program and context: 4096 lock words, then the
+// count of the operations made without the lock after their bounded tries ran
+// out (the cross-compiler's appgl_atomic64 helpers). Zeroed when made; only
+// kernels write it. Made on the device of the first dispatch that needs it.
+static constexpr NSUInteger kAppGLAtomic64LockWords = 4096;
+static id<MTLBuffer> appglAtomic64LockTable(id<MTLDevice> device) {
+    static id<MTLBuffer> const table = [device] {
+        const NSUInteger bytes = (kAppGLAtomic64LockWords + 4) * sizeof(std::uint32_t);
+        id<MTLBuffer> made = [device newBufferWithLength:bytes
+                                                 options:MTLResourceStorageModeShared];
+        if (made != nil) {
+            std::memset([made contents], 0, bytes);
+            made.label = @"AppGL 64-bit atomic locks";
+        }
+        return made;
+    }();
+    return table;
+}
+
+// The count of the operations made without the lock, printed when it grows
+// (such an operation is not atomic, at most 64 lines a process), and after
+// every dispatch that binds the table under APPGL_TRACE_ATOMIC64=1.
+static void appglReportAtomic64Locks(id<MTLBuffer> table, NSUInteger slot) {
+    static std::atomic<std::uint32_t> seen{0};
+    static std::atomic<unsigned> printed{0};
+    static const bool trace = [] {
+        const char* value = std::getenv("APPGL_TRACE_ATOMIC64");
+        return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
+    }();
+    const std::uint32_t now =
+        static_cast<const volatile std::uint32_t*>([table contents])[kAppGLAtomic64LockWords];
+    const std::uint32_t before = seen.exchange(now);
+    if (trace || (now != before && printed.fetch_add(1u) < 64u)) {
+        std::fprintf(stderr,
+                     "[APPGL] atomic64 locks: table at buffer %lu, operations made without the lock %u (%u new)\n",
+                     static_cast<unsigned long>(slot), now, now - before);
+        std::fflush(stderr);
+    }
+}
+
 static void releaseOwnedObjCObject(id object) {
 #if __has_feature(objc_arc)
     (void)object;
@@ -42351,6 +42393,16 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         if (pso == nil) {
             return false;
         }
+        // GL_NV_shader_atomic_int64: a kernel with a 64-bit atomic declares
+        // the lock table, bound below; without the table it is not
+        // dispatched.
+        id<MTLBuffer> atomic64LockTable = nil;
+        if (info.atomic64LockTableSlot <= 30u) {
+            atomic64LockTable = appglAtomic64LockTable(device);
+            if (atomic64LockTable == nil) {
+                return false;
+            }
+        }
         // GL 4.6 core section 8.14.2: a kernel whose bindings hold a border
         // colour that a Metal sampler cannot hold runs its two-sample text
         // (appglRewriteMslForTwoSampleBorder); the pipeline of a text is
@@ -42768,6 +42820,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                            usage:(MTLResourceUsageRead | MTLResourceUsageWrite)];
             }
         }
+        if (atomic64LockTable != nil) {
+            [enc setBuffer:atomic64LockTable
+                    offset:0
+                   atIndex:static_cast<NSUInteger>(info.atomic64LockTableSlot)];
+        }
 
         // GL's glDispatchCompute(gx, gy, gz) spec: (gx, gy, gz) is the
         // number of work groups; per-group thread count is the shader's
@@ -42791,6 +42848,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         [enc endEncoding];
         computeLease.commitAndWait(AppGLCommandReason::ComputeDispatch);
+        if (atomic64LockTable != nil) {
+            appglReportAtomic64Locks(atomic64LockTable, info.atomic64LockTableSlot);
+        }
         return true;
     }
 

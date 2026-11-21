@@ -395,7 +395,10 @@ bool extVertexArrayBgraRequested();
 bool extBgraRequested();
 
 // GL_NV_shader_atomic_int64: the atomic memory functions on 64-bit signed and
-// unsigned integers in buffer and shared variables. False unless
+// unsigned integers in buffer and shared variables, made under a lock word (a
+// shared variable's under its workgroup's lock, buffer memory's under a lock
+// of the process's lock table, chosen by the address) by a compute program; a
+// program of another kind with such a function fails to link. False unless
 // APPGL_ADVERTISE_NV_SHADER_ATOMIC_INT64=1: while it is false the name is not
 // advertised, and the front end refuses the extension's directive and leaves
 // its macro undefined, as for a name the implementation does not have.

@@ -15648,6 +15648,28 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         }
     }
 
+    // GL_NV_shader_atomic_int64: the lock table of a 64-bit atomic's buffer
+    // memory is bound by the compute dispatch only. A program of any other
+    // kind whose stage makes an atomic memory function on a 64-bit integer
+    // fails to link, with the reason in its log.
+    std::string atomic64RouteRefusal;
+    if (extensions::nvShaderAtomicInt64Requested() && kind != ProgramKind::Compute) {
+        for (GLuint shaderId : programObject->attachedShaders) {
+            const GLShaderObject* stageShader = impl_->objects->shaders().get(shaderId);
+            if (stageShader == nullptr || stageShader->spirv.empty()) {
+                continue;
+            }
+            if (spirvModuleHasInt64Atomics(stageShader->spirv.data(),
+                                           stageShader->spirv.size())) {
+                atomic64RouteRefusal =
+                    std::string(shaderStageName(stageShader->stage)) +
+                    ": an atomic memory function on a 64-bit integer is run "
+                    "only by a compute program";
+                break;
+            }
+        }
+    }
+
     // Surface any stage that failed to translate. Until now this was dropped
     // entirely: the link reported success, GL_LINK_STATUS stayed TRUE, and the
     // only evidence a draw had been discarded was a framebuffer that still held
@@ -15720,6 +15742,17 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         // program linked before keeps its executable. Returning here matters:
         // the end of a link that runs on records a success.
         programObject->linkLog = bindlessRouteRefusal;
+        programObject->linked = false;
+        Runtime::shared().recordShaderTranslation({
+            programTag, "link", "", "", "",
+            programObject->linkLog, "", false
+        });
+        restorePriorExecutableForFailedRelink();
+        return false;
+    }
+    if (!atomic64RouteRefusal.empty()) {
+        // The same exit as the refusal above.
+        programObject->linkLog = atomic64RouteRefusal;
         programObject->linked = false;
         Runtime::shared().recordShaderTranslation({
             programTag, "link", "", "", "",

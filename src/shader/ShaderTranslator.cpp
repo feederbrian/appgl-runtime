@@ -11625,6 +11625,85 @@ std::size_t glslPreambleInsertOffset(const std::string& source) {
 
 }  // namespace
 
+// GL_NV_shader_atomic_int64: the buffer slot at which a translated stage
+// declares the lock table of its 64-bit atomics (`device uint*
+// spvAtomic64Locks [[buffer(N)]]`), or kMaxMetalBufferSlot + 1 when it
+// declares none.
+std::uint32_t atomic64LockTableBufferSlot(const std::string& msl) {
+    static constexpr char kDecl[] = "spvAtomic64Locks [[buffer(";
+    const std::size_t at = msl.find(kDecl);
+    if (at == std::string::npos) {
+        return kMaxMetalBufferSlot + 1u;
+    }
+    std::size_t cursor = at + sizeof(kDecl) - 1u;
+    std::uint32_t slot = 0;
+    bool haveDigit = false;
+    while (cursor < msl.size() &&
+           std::isdigit(static_cast<unsigned char>(msl[cursor])) &&
+           slot <= kMaxMetalBufferSlot) {
+        haveDigit = true;
+        slot = slot * 10u + static_cast<std::uint32_t>(msl[cursor] - '0');
+        ++cursor;
+    }
+    return haveDigit && slot <= kMaxMetalBufferSlot ? slot : kMaxMetalBufferSlot + 1u;
+}
+
+// True when a SPIR-V module declares the Int64Atomics capability, which an
+// atomic memory function on a 64-bit integer needs.
+bool spirvModuleHasInt64Atomics(const std::uint32_t* spirv,
+                                std::size_t wordCount) {
+    if (spirv == nullptr || wordCount <= 5) {
+        return false;
+    }
+    std::size_t cursor = 5;  // SPIR-V header.
+    while (cursor < wordCount) {
+        const std::uint32_t first = spirv[cursor];
+        const std::uint16_t op = static_cast<std::uint16_t>(first & 0xffffu);
+        const std::uint16_t length = static_cast<std::uint16_t>(first >> 16u);
+        if (length == 0 || cursor + length > wordCount) {
+            break;
+        }
+        if (static_cast<spv::Op>(op) == spv::OpCapability && length >= 2 &&
+            spirv[cursor + 1] == static_cast<std::uint32_t>(spv::CapabilityInt64Atomics)) {
+            return true;
+        }
+        cursor += length;
+    }
+    return false;
+}
+
+namespace {
+
+// GL_NV_shader_atomic_int64: the lock table is declared at the slot the
+// translator gave the cross-compiler; when another argument of the final text
+// declares that slot too, the table takes a slot the text leaves free. False
+// when no slot is free.
+bool relocateAtomic64LockTable(std::string& msl) {
+    const std::uint32_t slot = atomic64LockTableBufferSlot(msl);
+    if (slot > kMaxMetalBufferSlot) {
+        return msl.find("spvAtomic64Locks [[buffer(") == std::string::npos;
+    }
+    const std::string own =
+        "spvAtomic64Locks [[buffer(" + std::to_string(slot) + ")]]";
+    const std::size_t ownAt = msl.find(own);
+    if (ownAt == std::string::npos) {
+        return false;
+    }
+    std::string others = msl;
+    others.replace(ownAt, own.size(), "spvAtomic64Locks");
+    const std::uint32_t freeSlot = chooseFreeBufferSlot(others, slot);
+    if (others.find("[[buffer(" + std::to_string(freeSlot) + ")") != std::string::npos) {
+        return false;
+    }
+    if (freeSlot != slot) {
+        msl.replace(ownAt, own.size(),
+                    "spvAtomic64Locks [[buffer(" + std::to_string(freeSlot) + ")]]");
+    }
+    return true;
+}
+
+}  // namespace
+
 namespace {
 
 // F74 vertex-attribute budget helpers (see finalizeVertexAttributeBudget).
@@ -15192,6 +15271,15 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // runs only on a texture that is there, and the retry loop of a native
         // compare exchange is bounded.
         mslOpts.appgl_native_image_atomic_guard = true;
+        // GL_NV_shader_atomic_int64: an atomic memory function on a 64-bit
+        // integer is made under a lock word (the cross-compiler's
+        // appgl_atomic64_lock): a shared variable's under its workgroup's
+        // lock word, buffer memory's under a lock of the table every such
+        // stage declares (placed at a free buffer slot at the end of the
+        // translation, bound by the compute dispatch). While the extension is
+        // not requested a 64-bit atomic is refused, as before.
+        mslOpts.appgl_atomic64_lock = extensions::nvShaderAtomicInt64Requested();
+        mslOpts.appgl_atomic64_lock_buffer_index = kMaxMetalBufferSlot;
         compiler.set_msl_options(mslOpts);
 
         // Phase 7 [metal-tess-TF]: cross-stage wiring (Track 2 scaffold).
@@ -17911,6 +17999,17 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 }
                 return {};
             }
+        }
+
+        // GL_NV_shader_atomic_int64: the lock table of the stage's 64-bit
+        // atomics takes a buffer slot the final text leaves free (see
+        // relocateAtomic64LockTable); with none free the stage is not
+        // translated.
+        if (mslOpts.appgl_atomic64_lock && !relocateAtomic64LockTable(msl)) {
+            if (log != nullptr) {
+                *log = "the lock table of the 64-bit atomics has no free buffer slot";
+            }
+            return {};
         }
 
         // GL_EXT_mesh_shader: the copy of a mesh function's index array can

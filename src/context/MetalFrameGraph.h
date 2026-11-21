@@ -1483,6 +1483,9 @@ struct ComputeDispatchInfo {
     std::uint32_t localY = 1;
     std::uint32_t localZ = 1;
     bool needsSSBOSizeBuffer = false;
+    // GL_NV_shader_atomic_int64: the buffer slot of the kernel's lock table
+    // (spvAtomic64Locks), above 30 when the kernel declares none.
+    std::uint32_t atomic64LockTableSlot = 0xFFFFFFFFu;
 
     struct BufferBinding {
         void* metalBuffer = nullptr; // id<MTLBuffer>

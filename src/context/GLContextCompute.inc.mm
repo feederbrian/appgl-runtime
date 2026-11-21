@@ -238,6 +238,7 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
     info.metalComputeFunction = programObject->metalComputeFunction;
     info.needsSSBOSizeBuffer =
         programObject->computeMSL.find("spvBufferSizeConstants") != std::string::npos;
+    info.atomic64LockTableSlot = atomic64LockTableBufferSlot(programObject->computeMSL);
     info.groupsX = num_groups_x;
     info.groupsY = num_groups_y;
     info.groupsZ = num_groups_z;
@@ -1323,6 +1324,7 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
     info.metalComputeFunction = programObject->metalComputeFunction;
     info.needsSSBOSizeBuffer =
         programObject->computeMSL.find("spvBufferSizeConstants") != std::string::npos;
+    info.atomic64LockTableSlot = atomic64LockTableBufferSlot(programObject->computeMSL);
     info.localX = programObject->computeLocalSizeX;
     info.localY = programObject->computeLocalSizeY;
     info.localZ = programObject->computeLocalSizeZ;

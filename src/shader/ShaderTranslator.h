@@ -1136,4 +1136,12 @@ inline bool meshFunctionWritesViewportIndex(const std::string& msl) {
     return msl.find("spvP.gl_ViewportIndex = ") != std::string::npos;
 }
 
+// GL_NV_shader_atomic_int64: the buffer slot at which a translated stage
+// declares the lock table of its 64-bit atomics (spvAtomic64Locks), or 31 when
+// it declares none; and whether a SPIR-V module declares the Int64Atomics
+// capability (an atomic memory function on a 64-bit integer).
+std::uint32_t atomic64LockTableBufferSlot(const std::string& msl);
+bool spirvModuleHasInt64Atomics(const std::uint32_t* spirv,
+                                std::size_t wordCount);
+
 }  // namespace appgl
