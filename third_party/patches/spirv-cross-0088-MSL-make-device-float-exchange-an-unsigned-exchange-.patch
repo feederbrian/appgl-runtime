@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 17 Nov 2026 15:38:31 -0800
-Subject: [PATCH 88/98] MSL: make device float exchange an unsigned exchange of
+Subject: [PATCH 88/99] MSL: make device float exchange an unsigned exchange of
  the bits
 
 An atomic exchange of a 32-bit float in device memory (a storage

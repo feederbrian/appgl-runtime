@@ -1,0 +1,423 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 20 Nov 2026 13:33:03 -0800
+Subject: [PATCH 99/99] MSL: remove appgl_depth_typed_comparison_samplers
+
+The option declared a resource the shader uses with a depth comparison
+as a depth texture (depth2d<T>, depthcube<T>, ...) and called the
+comparison on it, where SPIRV-Cross declares every sampled resource as
+its plain texture type and casts it with spvDepthCast() at each call
+with a depth reference. Its user no longer sets it, so its branches
+are removed: the gather helpers choose their comparison forms by the
+call's depth reference, the texture reference and the gather texture
+arguments are cast at a call with a depth reference, a gather with a
+depth reference takes no component argument, and image_type_glsl
+types a depth image as any other, each place as upstream has it. The
+rectangle comparison gather casts its texture as the other calls do,
+and the comment of the rectangle case, which moves with the switch,
+is reworded.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 300 +++++++++++++++++---------------------------------
+ spirv_msl.hpp |   5 -
+ 2 files changed, 103 insertions(+), 202 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 6ec5c0d9..9e142270 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -19227,11 +19227,7 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+ 	if (msl_options.swizzle_texture_samples && args.base.is_gather && !is_dynamic_img_sampler &&
+ 	    (!constexpr_sampler || !constexpr_sampler->ycbcr_conversion_enable))
+ 	{
+-		bool is_compare;
+-		if (msl_options.appgl_depth_typed_comparison_samplers)
+-			is_compare = comparison_ids.count(img);
+-		else
+-			is_compare = args.has_dref;
++		bool is_compare = args.has_dref;
+ 		add_spv_func_and_recompile(is_compare ? SPVFuncImplGatherCompareSwizzle : SPVFuncImplGatherSwizzle);
+ 		return is_compare ? "spvGatherCompareSwizzle" : "spvGatherSwizzle";
+ 	}
+@@ -19240,11 +19236,7 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+ 	if (args.has_array_offsets && !is_dynamic_img_sampler &&
+ 	    (!constexpr_sampler || !constexpr_sampler->ycbcr_conversion_enable))
+ 	{
+-		bool is_compare;
+-		if (msl_options.appgl_depth_typed_comparison_samplers)
+-			is_compare = comparison_ids.count(img);
+-		else
+-			is_compare = args.has_dref;
++		bool is_compare = args.has_dref;
+ 		add_spv_func_and_recompile(is_compare ? SPVFuncImplGatherCompareConstOffsets : SPVFuncImplGatherConstOffsets);
+ 		return is_compare ? "spvGatherCompareConstOffsets" : "spvGatherConstOffsets";
+ 	}
+@@ -19359,25 +19351,18 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+ 	}
+ 	else
+ 	{
+-		if (msl_options.appgl_depth_typed_comparison_samplers)
++		string img_expr = to_expression(combined ? combined->image : img);
++
++		// Vulkan ignores Depth as part of the SPIR-V type, and we cannot rely on it.
++		// We also cannot rely on deduction through code analysis since a texture can be consumed
++		// in both Dref and non-Dref contexts, which MSL normally does not allow without hackery.
++		if (args.has_dref)
+ 		{
+-			fname = to_expression(combined ? combined->image : img) + ".";
++			add_spv_func_and_recompile(SPVFuncImplDepthCast);
++			img_expr = join("spvDepthCast(", img_expr, ")");
+ 		}
+-		else
+-		{
+-			string img_expr = to_expression(combined ? combined->image : img);
+-
+-			// Vulkan ignores Depth as part of the SPIR-V type, and we cannot rely on it.
+-			// We also cannot rely on deduction through code analysis since a texture can be consumed
+-			// in both Dref and non-Dref contexts, which MSL normally does not allow without hackery.
+-			if (args.has_dref)
+-			{
+-				add_spv_func_and_recompile(SPVFuncImplDepthCast);
+-				img_expr = join("spvDepthCast(", img_expr, ")");
+-			}
+ 
+-			fname = img_expr + ".";
+-		}
++		fname = img_expr + ".";
+ 
+ 		// Texture function and sampler. When sparse-feedback emission is
+ 		// requested (OpImageSparseSample/Fetch/Gather), prefix `sparse_` so we
+@@ -19444,8 +19429,8 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+ 			auto *combined = maybe_get<SPIRCombinedImageSampler>(img);
+ 			string img_expr = to_expression(combined ? combined->image : img);
+ 			// The comparison helper calls gather_compare, which Metal defines on depth2d<T>:
+-			// a texture declared with its plain type is cast as every other Dref call casts it.
+-			if (args.dref && !msl_options.appgl_depth_typed_comparison_samplers)
++			// the texture is cast as every other Dref call casts it.
++			if (args.dref)
+ 			{
+ 				add_spv_func_and_recompile(SPVFuncImplDepthCast);
+ 				img_expr = join("spvDepthCast(", img_expr, ")");
+@@ -19469,43 +19454,29 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+ 		         msl_options.swizzle_texture_samples && args.base.is_gather)
+ 		{
+ 			auto *combined = maybe_get<SPIRCombinedImageSampler>(img);
+-			if (msl_options.appgl_depth_typed_comparison_samplers)
++			auto img_expr = to_expression(combined ? combined->image : img);
++			if (args.dref)
+ 			{
+-				farg_str += to_expression(combined ? combined->image : img);
+-			}
+-			else
+-			{
+-				auto img_expr = to_expression(combined ? combined->image : img);
+-				if (args.dref)
+-				{
+-					add_spv_func_and_recompile(SPVFuncImplDepthCast);
+-					img_expr = join("spvDepthCast(", img_expr, ")");
+-				}
+-				farg_str += img_expr;
++				add_spv_func_and_recompile(SPVFuncImplDepthCast);
++				img_expr = join("spvDepthCast(", img_expr, ")");
+ 			}
++			farg_str += img_expr;
+ 		}
+ 
+ 		// Gathers with constant offsets call a special function, so include the texture.
+ 		if (!uses_rect_gather_helper && args.has_array_offsets)
+ 		{
+-			if (msl_options.appgl_depth_typed_comparison_samplers)
++			// Vulkan ignores Depth as part of the SPIR-V type, and we cannot rely on it.
++			// We also cannot rely on deduction through code analysis since a texture can be consumed
++			// in both Dref and non-Dref contexts, which MSL normally does not allow without hackery.
++			if (args.dref)
+ 			{
+-				farg_str += to_expression(img);
++				add_spv_func_and_recompile(SPVFuncImplDepthCast);
++				farg_str += join("spvDepthCast(", to_expression(img), ")");
+ 			}
+ 			else
+ 			{
+-				// Vulkan ignores Depth as part of the SPIR-V type, and we cannot rely on it.
+-				// We also cannot rely on deduction through code analysis since a texture can be consumed
+-				// in both Dref and non-Dref contexts, which MSL normally does not allow without hackery.
+-				if (args.dref)
+-				{
+-					add_spv_func_and_recompile(SPVFuncImplDepthCast);
+-					farg_str += join("spvDepthCast(", to_expression(img), ")");
+-				}
+-				else
+-				{
+-					farg_str += to_expression(img);
+-				}
++				farg_str += to_expression(img);
+ 			}
+ 		}
+ 
+@@ -20081,32 +20052,13 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+ 		{
+ 			forward = forward && should_forward(args.component);
+ 
+-			if (msl_options.appgl_depth_typed_comparison_samplers)
+-			{
+-				uint32_t image_var = 0;
+-				if (const auto *combined = maybe_get<SPIRCombinedImageSampler>(img))
+-				{
+-					if (const auto *img_var = maybe_get_backing_variable(combined->image))
+-						image_var = img_var->self;
+-				}
+-				else if (const auto *var = maybe_get_backing_variable(img))
+-				{
+-					image_var = var->self;
+-				}
+-
+-				if (image_var == 0 || !is_depth_image(expression_type(image_var), image_var))
+-					farg_str += ", " + to_component_argument(args.component);
+-			}
+-			else
+-			{
+-				// gather_compare (Dref) takes no component argument, and neither does plain gather()
+-				// on a resource that's genuinely depth-typed at this call site.
+-				// Cast to a depthXXX<T> via spvDepthCast
+-				// because this specific call has a Dref. A resource that's only comparison_ids-tracked
+-				// but has no Dref on THIS call stays texture2d<T> here and does take a component.
+-				if (!args.dref)
+-					farg_str += ", " + to_component_argument(args.component);
+-			}
++			// gather_compare (Dref) takes no component argument, and neither does plain gather()
++			// on a resource that's genuinely depth-typed at this call site.
++			// Cast to a depthXXX<T> via spvDepthCast
++			// because this specific call has a Dref. A resource that's only comparison_ids-tracked
++			// but has no Dref on THIS call stays texture2d<T> here and does take a component.
++			if (!args.dref)
++				farg_str += ", " + to_component_argument(args.component);
+ 		}
+ 	}
+ 
+@@ -25538,135 +25490,89 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+ 
+ 	auto &img_type = type.image;
+ 
+-	if (msl_options.appgl_depth_typed_comparison_samplers && is_depth_image(type, id))
++	switch (img_type.dim)
+ 	{
+-		switch (img_type.dim)
+-		{
+-		case Dim1D:
+-		case Dim2D:
+-		case DimRect:
+-			if (img_type.dim == Dim1D && !msl_options.texture_1D_as_2D)
+-			{
+-				// Use a native Metal 1D texture
+-				img_type_name += "depth1d_unsupported_by_metal";
+-				break;
+-			}
++	case DimBuffer:
++		if (img_type.ms || img_type.arrayed)
++			SPIRV_CROSS_THROW("Cannot use texel buffers with multisampling or array layers.");
+ 
+-			if (img_type.ms && img_type.arrayed)
+-			{
+-				if (!msl_options.supports_msl_version(2, 1))
+-					SPIRV_CROSS_THROW("Multisampled array textures are supported from 2.1.");
+-				img_type_name += "depth2d_ms_array";
+-			}
+-			else if (img_type.ms)
+-				img_type_name += "depth2d_ms";
+-			else if (img_type.arrayed)
+-				img_type_name += "depth2d_array";
+-			else
+-				img_type_name += "depth2d";
+-			break;
+-		case Dim3D:
+-			img_type_name += "depth3d_unsupported_by_metal";
+-			break;
+-		case DimCube:
+-			if (!msl_options.emulate_cube_array)
+-				img_type_name += (img_type.arrayed ? "depthcube_array" : "depthcube");
+-			else
+-				img_type_name += (img_type.arrayed ? "depth2d_array" : "depthcube");
+-			break;
+-		default:
+-			img_type_name += "unknown_depth_texture_type";
+-			break;
++		if (msl_options.texture_buffer_native)
++		{
++			if (!msl_options.supports_msl_version(2, 1))
++				SPIRV_CROSS_THROW("Native texture_buffer type is only supported in MSL 2.1.");
++			img_type_name = "texture_buffer";
+ 		}
+-	}
+-	else
++		else
++			img_type_name += "texture2d";
++		break;
++	case Dim1D:
++	case Dim2D:
++	case DimSubpassData:
+ 	{
+-		switch (img_type.dim)
++		bool subpass_array =
++			img_type.dim == DimSubpassData && (msl_options.multiview || msl_options.arrayed_subpass_input);
++		if (img_type.dim == Dim1D && !msl_options.texture_1D_as_2D)
+ 		{
+-		case DimBuffer:
+-			if (img_type.ms || img_type.arrayed)
+-				SPIRV_CROSS_THROW("Cannot use texel buffers with multisampling or array layers.");
+-
+-			if (msl_options.texture_buffer_native)
+-			{
+-				if (!msl_options.supports_msl_version(2, 1))
+-					SPIRV_CROSS_THROW("Native texture_buffer type is only supported in MSL 2.1.");
+-				img_type_name = "texture_buffer";
+-			}
+-			else
+-				img_type_name += "texture2d";
++			// Use a native Metal 1D texture
++			img_type_name += (img_type.arrayed ? "texture1d_array" : "texture1d");
+ 			break;
+-		case Dim1D:
+-		case Dim2D:
+-		case DimSubpassData:
+-		{
+-			bool subpass_array =
+-			    img_type.dim == DimSubpassData && (msl_options.multiview || msl_options.arrayed_subpass_input);
+-			if (img_type.dim == Dim1D && !msl_options.texture_1D_as_2D)
+-			{
+-				// Use a native Metal 1D texture
+-				img_type_name += (img_type.arrayed ? "texture1d_array" : "texture1d");
+-				break;
+-			}
++		}
+ 
+-			// Use Metal's native frame-buffer fetch API for subpass inputs.
+-			if (type_is_msl_framebuffer_fetch(type))
+-			{
+-				auto img_type_4 = get<SPIRType>(img_type.type);
+-				img_type_4.vecsize = 4;
+-				return type_to_glsl(img_type_4);
+-			}
+-			if (img_type.ms && (img_type.arrayed || subpass_array))
+-			{
+-				if (!msl_options.supports_msl_version(2, 1))
+-					SPIRV_CROSS_THROW("Multisampled array textures are supported from 2.1.");
+-				if (get_execution_model() == ExecutionModelGLCompute &&
+-				    type.basetype == SPIRType::Image &&
+-				    img_type.sampled == 2)
+-					img_type_name += "texture2d_array";
+-				else
+-					img_type_name += "texture2d_ms_array";
+-			}
+-			else if (img_type.ms)
+-			{
+-				if (get_execution_model() == ExecutionModelGLCompute &&
+-				    type.basetype == SPIRType::Image &&
+-				    img_type.sampled == 2)
+-					img_type_name += "texture2d_array";
+-				else
+-					img_type_name += "texture2d_ms";
+-			}
+-			else if (img_type.arrayed || subpass_array)
++		// Use Metal's native frame-buffer fetch API for subpass inputs.
++		if (type_is_msl_framebuffer_fetch(type))
++		{
++			auto img_type_4 = get<SPIRType>(img_type.type);
++			img_type_4.vecsize = 4;
++			return type_to_glsl(img_type_4);
++		}
++		if (img_type.ms && (img_type.arrayed || subpass_array))
++		{
++			if (!msl_options.supports_msl_version(2, 1))
++				SPIRV_CROSS_THROW("Multisampled array textures are supported from 2.1.");
++			if (get_execution_model() == ExecutionModelGLCompute &&
++			    type.basetype == SPIRType::Image &&
++			    img_type.sampled == 2)
+ 				img_type_name += "texture2d_array";
+ 			else
+-				img_type_name += "texture2d";
+-			break;
++				img_type_name += "texture2d_ms_array";
+ 		}
+-		case Dim3D:
+-			img_type_name += "texture3d";
+-			break;
+-		case DimCube:
+-			if (!msl_options.emulate_cube_array)
+-				img_type_name += (img_type.arrayed ? "texturecube_array" : "texturecube");
++		else if (img_type.ms)
++		{
++			if (get_execution_model() == ExecutionModelGLCompute &&
++			    type.basetype == SPIRType::Image &&
++			    img_type.sampled == 2)
++				img_type_name += "texture2d_array";
+ 			else
+-				img_type_name += (img_type.arrayed ? "texture2d_array" : "texturecube");
+-			break;
+-		// AppGL CKPT82: Metal has no rectangle texture type — both
+-		// GL `sampler2DRect` and a regular `sampler2D` map to the same
+-		// MSL `texture2d<T>` underlying object (the only runtime
+-		// difference is normalized vs unnormalized coords, handled
+-		// via the sampler's `coord::pixel` mode). Without this case
+-		// the SPIR-V `Dim` of `Rect` fell through to `default:` and
+-		// emitted `unknown_texture_type<T>`, an invalid MSL token
+-		// that silently failed pipeline build. Required by
+-		// KHR-GL46.shading_language_420pack.binding_samplers_texture_type_2D_rectangle.
+-		case DimRect:
+-			img_type_name += "texture2d";
+-			break;
+-		default:
+-			img_type_name += "unknown_texture_type";
+-			break;
++				img_type_name += "texture2d_ms";
+ 		}
++		else if (img_type.arrayed || subpass_array)
++			img_type_name += "texture2d_array";
++		else
++			img_type_name += "texture2d";
++		break;
++	}
++	case Dim3D:
++		img_type_name += "texture3d";
++		break;
++	case DimCube:
++		if (!msl_options.emulate_cube_array)
++			img_type_name += (img_type.arrayed ? "texturecube_array" : "texturecube");
++		else
++			img_type_name += (img_type.arrayed ? "texture2d_array" : "texturecube");
++		break;
++	// Metal has no rectangle texture type: GL's `sampler2DRect` and a
++	// regular `sampler2D` map to the same MSL `texture2d<T>` object (the
++	// only difference at run time is normalized or unnormalized
++	// coordinates, which the sampler's `coord::pixel` mode handles).
++	// Without this case the SPIR-V `Dim` of `Rect` fell through to
++	// `default:` and emitted `unknown_texture_type<T>`, an invalid MSL
++	// token that failed the pipeline build.
++	case DimRect:
++		img_type_name += "texture2d";
++		break;
++	default:
++		img_type_name += "unknown_texture_type";
++		break;
+ 	}
+ 
+ 	// Append the pixel type
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 6ba7d198..9be087a9 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -874,11 +874,6 @@ public:
+ 		// LOD lowering.
+ 		bool sample_dref_lod_cube_as_nearest_level = false;
+ 
+-		// AppGL fork: true types a resource the shader uses with a depth comparison as a depth texture
+-		// (depth2d<T>, depthcube<T>, ...) and calls the comparison on it directly; false declares every
+-		// sampled resource as its plain texture type and casts it with spvDepthCast() at each Dref call.
+-		bool appgl_depth_typed_comparison_samplers = false;
+-
+ 		// MSL doesn't guarantee coherence between writes and subsequent reads of read_write textures.
+ 		// This inserts fences before each read of a read_write texture to ensure coherency.
+ 		// If you're sure you never rely on this, you can set this to false for a possible performance improvement.
+-- 
+2.54.0 (Apple Git-157)
+

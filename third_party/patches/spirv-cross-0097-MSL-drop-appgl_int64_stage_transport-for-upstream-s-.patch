@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 20 Nov 2026 08:12:40 -0800
-Subject: [PATCH 97/98] MSL: drop appgl_int64_stage_transport for upstream's
+Subject: [PATCH 97/99] MSL: drop appgl_int64_stage_transport for upstream's
  word lowering
 
 SPIRV-Cross lowers a 64-bit integer stage variable that is neither an
