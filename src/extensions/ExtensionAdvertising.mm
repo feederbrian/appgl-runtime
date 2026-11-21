@@ -1005,7 +1005,7 @@ bool intelBlackholeRenderRequested() {
 bool arbRobustnessRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-robustness", {},
-        {"APPGL_ADVERTISE_ARB_ROBUSTNESS"}, false);
+        {"APPGL_ADVERTISE_ARB_ROBUSTNESS"}, true);
     return enabled;
 }
 

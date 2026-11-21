@@ -142,8 +142,8 @@ bool intelBlackholeRenderRequested();
 // and in a context of the compatibility profile GetnMap*ARB,
 // GetnPixelMap*ARB and GetnPolygonStippleARB), with
 // RESET_NOTIFICATION_STRATEGY_ARB, in either profile. The extension's
-// imaging-subset commands are not supported, as ARB_imaging is not. False
-// unless APPGL_ADVERTISE_ARB_ROBUSTNESS=1: while it is false the name is not
+// imaging-subset commands are not supported, as ARB_imaging is not. True
+// unless APPGL_ADVERTISE_ARB_ROBUSTNESS=0: while it is false the name is not
 // advertised, its shading-language macro is undefined and
 // appglGetProcAddress resolves the ARB names to null (ReadnPixelsARB, an
 // alias in the registry, excepted); the core commands are there either way.
