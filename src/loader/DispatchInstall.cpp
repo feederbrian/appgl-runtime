@@ -1,5 +1,6 @@
 #include "DispatchInstall.h"
 
+#include "../runtime/AppGLExternalObjects.h"
 #include "../runtime/AppGLRuntime.h"
 
 namespace appgl {
@@ -1279,6 +1280,11 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
                     FunctionId::glGetVertexAttribLui64vARB}) {
         coverage.markImplemented(id, "GL_ARB_bindless_texture command.");
     }
+
+    // GL_EXT_memory_object and GL_EXT_semaphore. appglGetProcAddress
+    // resolves their commands only while the names are requested at launch
+    // (extensions::extMemoryObjectRequested, extSemaphoreRequested).
+    installExternalObjectsDispatch(dispatch, coverage);
 
     // Phase A Group 8: wire the remaining <=3.3 entry points so the dispatch
     // table has no unimplementedReturn<> fallback for any manifest function in

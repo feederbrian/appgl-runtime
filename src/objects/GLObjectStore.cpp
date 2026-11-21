@@ -82,6 +82,14 @@ ObjectTable<GLProgramPipelineObject>& GLObjectStore::programPipelines() {
     return programPipelines_;
 }
 
+ObjectTable<GLMemoryObject>& GLObjectStore::memoryObjects() {
+    return memoryObjects_;
+}
+
+ObjectTable<GLSemaphoreName>& GLObjectStore::semaphoreNames() {
+    return semaphoreNames_;
+}
+
 GLsizei GLObjectStore::maxVertexAttribs() const {
     return maxVertexAttribs_;
 }

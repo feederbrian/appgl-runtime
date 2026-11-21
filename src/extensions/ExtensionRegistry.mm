@@ -366,6 +366,15 @@ void seedBaseExtensions(RegistryState& state) {
     if (mesaPackInvertRequested()) {
         appendExtensionIfMissing(state, "GL_MESA_pack_invert");
     }
+    // GL_EXT_memory_object and GL_EXT_semaphore, in either profile, each
+    // while its own flag is on: the objects, their queries and errors, with
+    // no import command (the fd and win32 names are not advertised).
+    if (extMemoryObjectRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_memory_object");
+    }
+    if (extSemaphoreRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_semaphore");
+    }
     // GL_EXT_framebuffer_multisample_blit_scaled, in either profile, while
     // its flag is on: the scaled resolve filters of BlitFramebuffer.
     if (extFramebufferMultisampleBlitScaledRequested()) {

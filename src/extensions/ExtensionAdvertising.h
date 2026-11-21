@@ -81,6 +81,28 @@ bool extSeparateShaderObjectsRequested();
 inline constexpr unsigned int kSubgroupPartitionedFeatureBit = 0x100u;
 bool subgroupPartitionedRequested();
 
+// GL_EXT_memory_object and GL_EXT_semaphore (EXT_external_objects): memory
+// objects and semaphores, their parameters and queries, the storage commands
+// that take a memory object, the wait and signal commands, and the device and
+// driver identifiers, in either profile. The extensions import nothing
+// themselves, and no import command is implemented (neither
+// GL_EXT_memory_object_fd nor GL_EXT_semaphore_fd is advertised): a memory
+// object never has memory, so every storage command that names one generates
+// INVALID_OPERATION, and a semaphore name never becomes a semaphore, so the
+// wait and signal commands generate INVALID_VALUE. The texture parameter
+// TEXTURE_TILING_EXT and the tiling queries of GetInternalformativ are not
+// accepted yet (INVALID_ENUM); a tiling would take effect only on storage
+// from a memory object. While a function is false its name is not
+// advertised, its shading-language macro is undefined, appglGetProcAddress
+// resolves its commands to null and each returns at once if called through
+// its exported symbol; the two unsigned byte queries and NUM_DEVICE_UUIDS_EXT
+// follow extExternalObjectsRequested, which is true while either is.
+// False unless APPGL_ADVERTISE_EXT_MEMORY_OBJECT=1.
+bool extMemoryObjectRequested();
+// False unless APPGL_ADVERTISE_EXT_SEMAPHORE=1.
+bool extSemaphoreRequested();
+bool extExternalObjectsRequested();
+
 // GL_EXT_mesh_shader: its task and mesh stages, limits, program queries and
 // drawing commands, and its name in the extension string on a device with
 // Metal object and mesh functions (GLCapabilities::meshShaderStagesAvailable).

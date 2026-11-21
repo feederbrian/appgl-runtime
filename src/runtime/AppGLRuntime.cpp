@@ -1,6 +1,7 @@
 #include "AppGLRuntime.h"
 
 #include "AppGLEnv.h"
+#include "AppGLExternalObjects.h"
 #include "AppGLFeatureFlags.h"
 #include "AppGLMemoryPressure.h"
 
@@ -5864,7 +5865,13 @@ void APIENTRY glGetBooleanv(GLenum pname, GLboolean* data) {
     if (context == nullptr) {
         return;
     }
-    (void)context->queryBoolean(pname, data);
+    // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
+    GLint64 externalObjectsValue = 0;
+    if (queryExternalObjectsState(pname, externalObjectsValue)) {
+        if (data != nullptr) data[0] = externalObjectsValue != 0 ? GL_TRUE : GL_FALSE;
+    } else {
+        (void)context->queryBoolean(pname, data);
+    }
     markStateFunction(FunctionId::glGetBooleanv, "Boolean state and capability queries route through the context.");
     Runtime::shared().recordBootstrapTrace("glGetBooleanv(" + std::to_string(pname) + ")");
 }
@@ -5874,7 +5881,13 @@ void APIENTRY glGetIntegerv(GLenum pname, GLint* data) {
     if (context == nullptr) {
         return;
     }
-    (void)context->queryInteger(pname, data);
+    // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
+    GLint64 externalObjectsValue = 0;
+    if (queryExternalObjectsState(pname, externalObjectsValue)) {
+        if (data != nullptr) data[0] = static_cast<GLint>(externalObjectsValue);
+    } else {
+        (void)context->queryInteger(pname, data);
+    }
     Runtime::shared().coverageStore().markSmokeTested(
         FunctionId::glGetIntegerv,
         "phase-a.capabilities",
@@ -5889,7 +5902,13 @@ void APIENTRY glGetInteger64v(GLenum pname, GLint64* data) {
     if (context == nullptr) {
         return;
     }
-    (void)context->queryInteger64(pname, data);
+    // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
+    GLint64 externalObjectsValue = 0;
+    if (queryExternalObjectsState(pname, externalObjectsValue)) {
+        if (data != nullptr) data[0] = externalObjectsValue;
+    } else {
+        (void)context->queryInteger64(pname, data);
+    }
     Runtime::shared().coverageStore().markSmokeTested(
         FunctionId::glGetInteger64v,
         "phase-a.capabilities",
@@ -5904,7 +5923,13 @@ void APIENTRY glGetFloatv(GLenum pname, GLfloat* data) {
     if (context == nullptr) {
         return;
     }
-    (void)context->queryFloat(pname, data);
+    // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
+    GLint64 externalObjectsValue = 0;
+    if (queryExternalObjectsState(pname, externalObjectsValue)) {
+        if (data != nullptr) data[0] = static_cast<GLfloat>(externalObjectsValue);
+    } else {
+        (void)context->queryFloat(pname, data);
+    }
     Runtime::shared().coverageStore().markSmokeTested(
         FunctionId::glGetFloatv,
         "phase-a.capabilities",
@@ -5919,7 +5944,13 @@ void APIENTRY glGetDoublev(GLenum pname, GLdouble* data) {
     if (context == nullptr) {
         return;
     }
-    (void)context->queryDouble(pname, data);
+    // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
+    GLint64 externalObjectsValue = 0;
+    if (queryExternalObjectsState(pname, externalObjectsValue)) {
+        if (data != nullptr) data[0] = static_cast<GLdouble>(externalObjectsValue);
+    } else {
+        (void)context->queryDouble(pname, data);
+    }
     markStateFunction(FunctionId::glGetDoublev, "Double state and capability queries route through the context.");
     Runtime::shared().recordBootstrapTrace("glGetDoublev(" + std::to_string(pname) + ")");
 }

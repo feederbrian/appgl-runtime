@@ -6982,6 +6982,238 @@ extern "C" void APIENTRY glEvaluateDepthValuesARB(void) {
     appgl::unimplementedReturn<void>(appgl::FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB");
 }
 
+extern "C" void APIENTRY glGetUnsignedBytevEXT(GLenum pname, GLubyte *data) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUnsignedBytevEXT, "glGetUnsignedBytevEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetUnsignedBytevEXT) {
+        fn(pname, data);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetUnsignedBytevEXT, "glGetUnsignedBytevEXT");
+}
+
+extern "C" void APIENTRY glGetUnsignedBytei_vEXT(GLenum target, GLuint index, GLubyte *data) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUnsignedBytei_vEXT, "glGetUnsignedBytei_vEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetUnsignedBytei_vEXT) {
+        fn(target, index, data);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetUnsignedBytei_vEXT, "glGetUnsignedBytei_vEXT");
+}
+
+extern "C" void APIENTRY glCreateMemoryObjectsEXT(GLsizei n, GLuint *memoryObjects) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateMemoryObjectsEXT, "glCreateMemoryObjectsEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glCreateMemoryObjectsEXT) {
+        fn(n, memoryObjects);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glCreateMemoryObjectsEXT, "glCreateMemoryObjectsEXT");
+}
+
+extern "C" void APIENTRY glDeleteMemoryObjectsEXT(GLsizei n, const GLuint *memoryObjects) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteMemoryObjectsEXT, "glDeleteMemoryObjectsEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteMemoryObjectsEXT) {
+        fn(n, memoryObjects);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDeleteMemoryObjectsEXT, "glDeleteMemoryObjectsEXT");
+}
+
+extern "C" GLboolean APIENTRY glIsMemoryObjectEXT(GLuint memoryObject) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsMemoryObjectEXT, "glIsMemoryObjectEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glIsMemoryObjectEXT) {
+        return fn(memoryObject);
+    }
+    return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsMemoryObjectEXT, "glIsMemoryObjectEXT");
+}
+
+extern "C" void APIENTRY glMemoryObjectParameterivEXT(GLuint memoryObject, GLenum pname, const GLint *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMemoryObjectParameterivEXT, "glMemoryObjectParameterivEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glMemoryObjectParameterivEXT) {
+        fn(memoryObject, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glMemoryObjectParameterivEXT, "glMemoryObjectParameterivEXT");
+}
+
+extern "C" void APIENTRY glGetMemoryObjectParameterivEXT(GLuint memoryObject, GLenum pname, GLint *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetMemoryObjectParameterivEXT, "glGetMemoryObjectParameterivEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetMemoryObjectParameterivEXT) {
+        fn(memoryObject, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetMemoryObjectParameterivEXT, "glGetMemoryObjectParameterivEXT");
+}
+
+extern "C" void APIENTRY glTexStorageMem1DEXT(GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem1DEXT, "glTexStorageMem1DEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem1DEXT) {
+        fn(target, levels, internalFormat, width, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTexStorageMem1DEXT, "glTexStorageMem1DEXT");
+}
+
+extern "C" void APIENTRY glTexStorageMem2DEXT(GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem2DEXT, "glTexStorageMem2DEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem2DEXT) {
+        fn(target, levels, internalFormat, width, height, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTexStorageMem2DEXT, "glTexStorageMem2DEXT");
+}
+
+extern "C" void APIENTRY glTexStorageMem2DMultisampleEXT(GLenum target, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem2DMultisampleEXT, "glTexStorageMem2DMultisampleEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem2DMultisampleEXT) {
+        fn(target, samples, internalFormat, width, height, fixedSampleLocations, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTexStorageMem2DMultisampleEXT, "glTexStorageMem2DMultisampleEXT");
+}
+
+extern "C" void APIENTRY glTexStorageMem3DEXT(GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem3DEXT, "glTexStorageMem3DEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem3DEXT) {
+        fn(target, levels, internalFormat, width, height, depth, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTexStorageMem3DEXT, "glTexStorageMem3DEXT");
+}
+
+extern "C" void APIENTRY glTexStorageMem3DMultisampleEXT(GLenum target, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem3DMultisampleEXT, "glTexStorageMem3DMultisampleEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem3DMultisampleEXT) {
+        fn(target, samples, internalFormat, width, height, depth, fixedSampleLocations, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTexStorageMem3DMultisampleEXT, "glTexStorageMem3DMultisampleEXT");
+}
+
+extern "C" void APIENTRY glBufferStorageMemEXT(GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferStorageMemEXT, "glBufferStorageMemEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glBufferStorageMemEXT) {
+        fn(target, size, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glBufferStorageMemEXT, "glBufferStorageMemEXT");
+}
+
+extern "C" void APIENTRY glTextureStorageMem1DEXT(GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem1DEXT, "glTextureStorageMem1DEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem1DEXT) {
+        fn(texture, levels, internalFormat, width, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTextureStorageMem1DEXT, "glTextureStorageMem1DEXT");
+}
+
+extern "C" void APIENTRY glTextureStorageMem2DEXT(GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem2DEXT, "glTextureStorageMem2DEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem2DEXT) {
+        fn(texture, levels, internalFormat, width, height, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTextureStorageMem2DEXT, "glTextureStorageMem2DEXT");
+}
+
+extern "C" void APIENTRY glTextureStorageMem2DMultisampleEXT(GLuint texture, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem2DMultisampleEXT, "glTextureStorageMem2DMultisampleEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem2DMultisampleEXT) {
+        fn(texture, samples, internalFormat, width, height, fixedSampleLocations, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTextureStorageMem2DMultisampleEXT, "glTextureStorageMem2DMultisampleEXT");
+}
+
+extern "C" void APIENTRY glTextureStorageMem3DEXT(GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem3DEXT, "glTextureStorageMem3DEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem3DEXT) {
+        fn(texture, levels, internalFormat, width, height, depth, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTextureStorageMem3DEXT, "glTextureStorageMem3DEXT");
+}
+
+extern "C" void APIENTRY glTextureStorageMem3DMultisampleEXT(GLuint texture, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem3DMultisampleEXT, "glTextureStorageMem3DMultisampleEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem3DMultisampleEXT) {
+        fn(texture, samples, internalFormat, width, height, depth, fixedSampleLocations, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTextureStorageMem3DMultisampleEXT, "glTextureStorageMem3DMultisampleEXT");
+}
+
+extern "C" void APIENTRY glNamedBufferStorageMemEXT(GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferStorageMemEXT, "glNamedBufferStorageMemEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNamedBufferStorageMemEXT) {
+        fn(buffer, size, memory, offset);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedBufferStorageMemEXT, "glNamedBufferStorageMemEXT");
+}
+
+extern "C" void APIENTRY glGenSemaphoresEXT(GLsizei n, GLuint *semaphores) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenSemaphoresEXT, "glGenSemaphoresEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGenSemaphoresEXT) {
+        fn(n, semaphores);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGenSemaphoresEXT, "glGenSemaphoresEXT");
+}
+
+extern "C" void APIENTRY glDeleteSemaphoresEXT(GLsizei n, const GLuint *semaphores) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteSemaphoresEXT, "glDeleteSemaphoresEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteSemaphoresEXT) {
+        fn(n, semaphores);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDeleteSemaphoresEXT, "glDeleteSemaphoresEXT");
+}
+
+extern "C" GLboolean APIENTRY glIsSemaphoreEXT(GLuint semaphore) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsSemaphoreEXT, "glIsSemaphoreEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glIsSemaphoreEXT) {
+        return fn(semaphore);
+    }
+    return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsSemaphoreEXT, "glIsSemaphoreEXT");
+}
+
+extern "C" void APIENTRY glSemaphoreParameterui64vEXT(GLuint semaphore, GLenum pname, const GLuint64 *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSemaphoreParameterui64vEXT, "glSemaphoreParameterui64vEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glSemaphoreParameterui64vEXT) {
+        fn(semaphore, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glSemaphoreParameterui64vEXT, "glSemaphoreParameterui64vEXT");
+}
+
+extern "C" void APIENTRY glGetSemaphoreParameterui64vEXT(GLuint semaphore, GLenum pname, GLuint64 *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSemaphoreParameterui64vEXT, "glGetSemaphoreParameterui64vEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetSemaphoreParameterui64vEXT) {
+        fn(semaphore, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetSemaphoreParameterui64vEXT, "glGetSemaphoreParameterui64vEXT");
+}
+
+extern "C" void APIENTRY glWaitSemaphoreEXT(GLuint semaphore, GLuint numBufferBarriers, const GLuint *buffers, GLuint numTextureBarriers, const GLuint *textures, const GLenum *srcLayouts) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWaitSemaphoreEXT, "glWaitSemaphoreEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glWaitSemaphoreEXT) {
+        fn(semaphore, numBufferBarriers, buffers, numTextureBarriers, textures, srcLayouts);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glWaitSemaphoreEXT, "glWaitSemaphoreEXT");
+}
+
+extern "C" void APIENTRY glSignalSemaphoreEXT(GLuint semaphore, GLuint numBufferBarriers, const GLuint *buffers, GLuint numTextureBarriers, const GLuint *textures, const GLenum *dstLayouts) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSignalSemaphoreEXT, "glSignalSemaphoreEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glSignalSemaphoreEXT) {
+        fn(semaphore, numBufferBarriers, buffers, numTextureBarriers, textures, dstLayouts);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glSignalSemaphoreEXT, "glSignalSemaphoreEXT");
+}
+
 extern "C" void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint *box) {
     appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWindowRectanglesEXT, "glWindowRectanglesEXT");
     if (auto fn = appgl::Runtime::shared().dispatch().glWindowRectanglesEXT) {

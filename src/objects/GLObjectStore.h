@@ -2744,6 +2744,18 @@ struct GLSyncObject {
     GLuint64 signalValue = 0;
 };
 
+// GL_EXT_memory_object: a memory object made by CreateMemoryObjectsEXT, with
+// its parameter. Memory is associated with an object only by an import
+// command, which the runtime does not have, so an object has none.
+struct GLMemoryObject {
+    bool dedicated = false;  // DEDICATED_MEMORY_OBJECT_EXT, FALSE initially
+};
+
+// GL_EXT_semaphore: a name GenSemaphoresEXT returned. A name is associated
+// with semaphore state only when an external semaphore is imported to it, so
+// the table holds the names in use and no state.
+struct GLSemaphoreName {};
+
 struct GLTransformFeedbackObject {
     bool active = false;
     bool paused = false;
@@ -2909,6 +2921,8 @@ public:
     ObjectTable<GLSyncObject>& syncs();
     ObjectTable<GLTransformFeedbackObject>& transformFeedbacks();
     ObjectTable<GLProgramPipelineObject>& programPipelines();
+    ObjectTable<GLMemoryObject>& memoryObjects();
+    ObjectTable<GLSemaphoreName>& semaphoreNames();
 
     GLsizei maxVertexAttribs() const;
     void initializeVertexArray(GLVertexArrayObject& vertexArray) const;
@@ -2937,6 +2951,8 @@ private:
     ObjectTable<GLSyncObject> syncs_;
     ObjectTable<GLTransformFeedbackObject> transformFeedbacks_;
     ObjectTable<GLProgramPipelineObject> programPipelines_;
+    ObjectTable<GLMemoryObject> memoryObjects_;
+    ObjectTable<GLSemaphoreName> semaphoreNames_;
     std::vector<std::string> deferredDeletes_;
 };
 

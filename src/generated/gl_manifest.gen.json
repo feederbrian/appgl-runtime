@@ -7037,6 +7037,240 @@
       "notes": ""
     },
     {
+      "name": "glGetUnsignedBytevEXT",
+      "subsystem": "context and state",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetUnsignedBytei_vEXT",
+      "subsystem": "context and state",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glCreateMemoryObjectsEXT",
+      "subsystem": "buffers and memory",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glDeleteMemoryObjectsEXT",
+      "subsystem": "buffers and memory",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glIsMemoryObjectEXT",
+      "subsystem": "buffers and memory",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glMemoryObjectParameterivEXT",
+      "subsystem": "buffers and memory",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetMemoryObjectParameterivEXT",
+      "subsystem": "buffers and memory",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTexStorageMem1DEXT",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTexStorageMem2DEXT",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTexStorageMem2DMultisampleEXT",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTexStorageMem3DEXT",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTexStorageMem3DMultisampleEXT",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glBufferStorageMemEXT",
+      "subsystem": "buffers and memory",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTextureStorageMem1DEXT",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTextureStorageMem2DEXT",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTextureStorageMem2DMultisampleEXT",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTextureStorageMem3DEXT",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTextureStorageMem3DMultisampleEXT",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glNamedBufferStorageMemEXT",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_EXT_memory_object",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGenSemaphoresEXT",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_EXT_semaphore",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glDeleteSemaphoresEXT",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_EXT_semaphore",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glIsSemaphoreEXT",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_EXT_semaphore",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glSemaphoreParameterui64vEXT",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_EXT_semaphore",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetSemaphoreParameterui64vEXT",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_EXT_semaphore",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glWaitSemaphoreEXT",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_EXT_semaphore",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glSignalSemaphoreEXT",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_EXT_semaphore",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glWindowRectanglesEXT",
       "subsystem": "context and state",
       "introducedVersion": "GL_EXT_window_rectangles",

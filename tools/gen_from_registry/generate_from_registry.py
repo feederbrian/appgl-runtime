@@ -1524,6 +1524,199 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_ARB_sample_locations",
         ("appgl::extensions", "arbSampleLocationsRequested"),
     ),
+    # GL_EXT_memory_object and GL_EXT_semaphore (their New Procedures and
+    # Functions): the two unsigned byte queries of the device and driver
+    # identifiers, resolved while either name is requested
+    # (src/extensions/ExtensionAdvertising.h).
+    (
+        "glGetUnsignedBytevEXT",
+        "void",
+        "GLenum pname, GLubyte *data",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extExternalObjectsRequested"),
+    ),
+    (
+        "glGetUnsignedBytei_vEXT",
+        "void",
+        "GLenum target, GLuint index, GLubyte *data",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extExternalObjectsRequested"),
+    ),
+    # GL_EXT_memory_object: memory objects, their parameters and the storage
+    # commands that take one. No command imports external memory, so a
+    # memory object never has memory and each storage command ends in an
+    # error.
+    (
+        "glCreateMemoryObjectsEXT",
+        "void",
+        "GLsizei n, GLuint *memoryObjects",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glDeleteMemoryObjectsEXT",
+        "void",
+        "GLsizei n, const GLuint *memoryObjects",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glIsMemoryObjectEXT",
+        "GLboolean",
+        "GLuint memoryObject",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glMemoryObjectParameterivEXT",
+        "void",
+        "GLuint memoryObject, GLenum pname, const GLint *params",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glGetMemoryObjectParameterivEXT",
+        "void",
+        "GLuint memoryObject, GLenum pname, GLint *params",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTexStorageMem1DEXT",
+        "void",
+        "GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTexStorageMem2DEXT",
+        "void",
+        "GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTexStorageMem2DMultisampleEXT",
+        "void",
+        "GLenum target, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTexStorageMem3DEXT",
+        "void",
+        "GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTexStorageMem3DMultisampleEXT",
+        "void",
+        "GLenum target, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glBufferStorageMemEXT",
+        "void",
+        "GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTextureStorageMem1DEXT",
+        "void",
+        "GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTextureStorageMem2DEXT",
+        "void",
+        "GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTextureStorageMem2DMultisampleEXT",
+        "void",
+        "GLuint texture, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTextureStorageMem3DEXT",
+        "void",
+        "GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glTextureStorageMem3DMultisampleEXT",
+        "void",
+        "GLuint texture, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    (
+        "glNamedBufferStorageMemEXT",
+        "void",
+        "GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset",
+        "GL_EXT_memory_object",
+        ("appgl::extensions", "extMemoryObjectRequested"),
+    ),
+    # GL_EXT_semaphore: semaphore names, their parameters and the wait and
+    # signal commands. No command imports an external semaphore, so a name
+    # never becomes a semaphore.
+    (
+        "glGenSemaphoresEXT",
+        "void",
+        "GLsizei n, GLuint *semaphores",
+        "GL_EXT_semaphore",
+        ("appgl::extensions", "extSemaphoreRequested"),
+    ),
+    (
+        "glDeleteSemaphoresEXT",
+        "void",
+        "GLsizei n, const GLuint *semaphores",
+        "GL_EXT_semaphore",
+        ("appgl::extensions", "extSemaphoreRequested"),
+    ),
+    (
+        "glIsSemaphoreEXT",
+        "GLboolean",
+        "GLuint semaphore",
+        "GL_EXT_semaphore",
+        ("appgl::extensions", "extSemaphoreRequested"),
+    ),
+    (
+        "glSemaphoreParameterui64vEXT",
+        "void",
+        "GLuint semaphore, GLenum pname, const GLuint64 *params",
+        "GL_EXT_semaphore",
+        ("appgl::extensions", "extSemaphoreRequested"),
+    ),
+    (
+        "glGetSemaphoreParameterui64vEXT",
+        "void",
+        "GLuint semaphore, GLenum pname, GLuint64 *params",
+        "GL_EXT_semaphore",
+        ("appgl::extensions", "extSemaphoreRequested"),
+    ),
+    (
+        "glWaitSemaphoreEXT",
+        "void",
+        "GLuint semaphore, GLuint numBufferBarriers, const GLuint *buffers, GLuint numTextureBarriers, const GLuint *textures, const GLenum *srcLayouts",
+        "GL_EXT_semaphore",
+        ("appgl::extensions", "extSemaphoreRequested"),
+    ),
+    (
+        "glSignalSemaphoreEXT",
+        "void",
+        "GLuint semaphore, GLuint numBufferBarriers, const GLuint *buffers, GLuint numTextureBarriers, const GLuint *textures, const GLenum *dstLayouts",
+        "GL_EXT_semaphore",
+        ("appgl::extensions", "extSemaphoreRequested"),
+    ),
     # GL_EXT_window_rectangles (its New Procedures and Functions): the
     # window rectangles of the scissor group, behind the extension's own
     # launch flag (src/extensions/ExtensionAdvertising.h).
@@ -1783,6 +1976,29 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_PROGRAMMABLE_SAMPLE_LOCATION_ARB", "0x9341"),
     ("GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB", "0x9342"),
     ("GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB", "0x9343"),
+    # GL_EXT_memory_object and GL_EXT_semaphore: the tiling parameter and
+    # queries, the memory object parameters, the device and driver
+    # identifiers and the texture layouts of the semaphore commands.
+    ("GL_TEXTURE_TILING_EXT", "0x9580"),
+    ("GL_DEDICATED_MEMORY_OBJECT_EXT", "0x9581"),
+    ("GL_PROTECTED_MEMORY_OBJECT_EXT", "0x959B"),
+    ("GL_NUM_TILING_TYPES_EXT", "0x9582"),
+    ("GL_TILING_TYPES_EXT", "0x9583"),
+    ("GL_OPTIMAL_TILING_EXT", "0x9584"),
+    ("GL_LINEAR_TILING_EXT", "0x9585"),
+    ("GL_NUM_DEVICE_UUIDS_EXT", "0x9596"),
+    ("GL_DEVICE_UUID_EXT", "0x9597"),
+    ("GL_DRIVER_UUID_EXT", "0x9598"),
+    ("GL_UUID_SIZE_EXT", "16"),
+    ("GL_LAYOUT_GENERAL_EXT", "0x958D"),
+    ("GL_LAYOUT_COLOR_ATTACHMENT_EXT", "0x958E"),
+    ("GL_LAYOUT_DEPTH_STENCIL_ATTACHMENT_EXT", "0x958F"),
+    ("GL_LAYOUT_DEPTH_STENCIL_READ_ONLY_EXT", "0x9590"),
+    ("GL_LAYOUT_SHADER_READ_ONLY_EXT", "0x9591"),
+    ("GL_LAYOUT_TRANSFER_SRC_EXT", "0x9592"),
+    ("GL_LAYOUT_TRANSFER_DST_EXT", "0x9593"),
+    ("GL_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_EXT", "0x9530"),
+    ("GL_LAYOUT_DEPTH_ATTACHMENT_STENCIL_READ_ONLY_EXT", "0x9531"),
     # GL_EXT_window_rectangles: the two modes, the indexed box and the
     # three state values.
     ("GL_INCLUSIVE_EXT", "0x8F10"),
@@ -2988,6 +3204,14 @@ def classify_subsystem(name: str) -> str:
         "glQueryCounter",
         "glClientWaitSync",
         "glWaitSync",
+        # GL_EXT_semaphore
+        "glGenSemaphores",
+        "glDeleteSemaphores",
+        "glIsSemaphore",
+        "glSemaphoreParameter",
+        "glGetSemaphoreParameter",
+        "glWaitSemaphore",
+        "glSignalSemaphore",
     )
     if name.startswith(query_prefixes):
         return "queries and sync"
@@ -3056,6 +3280,12 @@ def classify_subsystem(name: str) -> str:
         "glMapBuffer",
         "glMapBufferRange",
         "glUnmapBuffer",
+        # GL_EXT_memory_object
+        "glCreateMemoryObjects",
+        "glDeleteMemoryObjects",
+        "glIsMemoryObject",
+        "glMemoryObjectParameter",
+        "glGetMemoryObjectParameter",
     )
     if name.startswith(buffer_prefixes) or (
         contains_any("Buffer") and not contains_any("Framebuffer", "Renderbuffer", "AtomicCounter")
@@ -3102,6 +3332,7 @@ def classify_subsystem(name: str) -> str:
         "glGetInternalform",
         "glGetPointer",
         "glGetString",
+        "glGetUnsignedByte",
         "glHint",
         "glIsEnabled",
         "glLineWidth",

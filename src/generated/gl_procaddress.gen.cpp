@@ -1310,6 +1310,18 @@ bool bindlessTextureRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool extExternalObjectsRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
+bool extMemoryObjectRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
+bool extSemaphoreRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool extSeparateShaderObjectsRequested();
 }  // namespace appgl::extensions
 
@@ -3273,20 +3285,26 @@ struct SwitchedProcEntry {
 const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glActiveProgramEXT", reinterpret_cast<AppGLProc>(&::glActiveProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glBindProgramARB", reinterpret_cast<AppGLProc>(&::glBindProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glBufferStorageMemEXT", reinterpret_cast<AppGLProc>(&::glBufferStorageMemEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glCreateMemoryObjectsEXT", reinterpret_cast<AppGLProc>(&::glCreateMemoryObjectsEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glCreateShaderProgramEXT", reinterpret_cast<AppGLProc>(&::glCreateShaderProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
+    {"glDeleteMemoryObjectsEXT", reinterpret_cast<AppGLProc>(&::glDeleteMemoryObjectsEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glDeleteObjectARB", reinterpret_cast<AppGLProc>(&::glDeleteObjectARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glDeleteProgramsARB", reinterpret_cast<AppGLProc>(&::glDeleteProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glDeleteSemaphoresEXT", reinterpret_cast<AppGLProc>(&::glDeleteSemaphoresEXT), &appgl::extensions::extSemaphoreRequested},
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glEvaluateDepthValuesARB", reinterpret_cast<AppGLProc>(&::glEvaluateDepthValuesARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glFramebufferFetchBarrierEXT", reinterpret_cast<AppGLProc>(&::glFramebufferFetchBarrierEXT), &appgl::extensions::extShaderFramebufferFetchNonCoherentRequested},
     {"glFramebufferSampleLocationsfvARB", reinterpret_cast<AppGLProc>(&::glFramebufferSampleLocationsfvARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glGenProgramsARB", reinterpret_cast<AppGLProc>(&::glGenProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGenSemaphoresEXT", reinterpret_cast<AppGLProc>(&::glGenSemaphoresEXT), &appgl::extensions::extSemaphoreRequested},
     {"glGetAttachedObjectsARB", reinterpret_cast<AppGLProc>(&::glGetAttachedObjectsARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glGetGraphicsResetStatusARB", reinterpret_cast<AppGLProc>(&::glGetGraphicsResetStatusARB), &appgl::extensions::arbRobustnessRequested},
     {"glGetHandleARB", reinterpret_cast<AppGLProc>(&::glGetHandleARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glGetImageHandleARB", reinterpret_cast<AppGLProc>(&::glGetImageHandleARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetInfoLogARB", reinterpret_cast<AppGLProc>(&::glGetInfoLogARB), &appgl::extensions::arbShaderObjectsRequested},
+    {"glGetMemoryObjectParameterivEXT", reinterpret_cast<AppGLProc>(&::glGetMemoryObjectParameterivEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glGetNamedProgramLocalParameterdvEXT", reinterpret_cast<AppGLProc>(&::glGetNamedProgramLocalParameterdvEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetNamedProgramLocalParameterfvEXT", reinterpret_cast<AppGLProc>(&::glGetNamedProgramLocalParameterfvEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetNamedProgramStringEXT", reinterpret_cast<AppGLProc>(&::glGetNamedProgramStringEXT), &appgl::extensions::assemblyProgramCommandsRequested},
@@ -3299,8 +3317,11 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glGetProgramLocalParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetProgramLocalParameterfvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramStringARB", reinterpret_cast<AppGLProc>(&::glGetProgramStringARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramivARB", reinterpret_cast<AppGLProc>(&::glGetProgramivARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetSemaphoreParameterui64vEXT", reinterpret_cast<AppGLProc>(&::glGetSemaphoreParameterui64vEXT), &appgl::extensions::extSemaphoreRequested},
     {"glGetTextureHandleARB", reinterpret_cast<AppGLProc>(&::glGetTextureHandleARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetTextureSamplerHandleARB", reinterpret_cast<AppGLProc>(&::glGetTextureSamplerHandleARB), &appgl::extensions::bindlessTextureRequested},
+    {"glGetUnsignedBytei_vEXT", reinterpret_cast<AppGLProc>(&::glGetUnsignedBytei_vEXT), &appgl::extensions::extExternalObjectsRequested},
+    {"glGetUnsignedBytevEXT", reinterpret_cast<AppGLProc>(&::glGetUnsignedBytevEXT), &appgl::extensions::extExternalObjectsRequested},
     {"glGetVertexAttribLui64vARB", reinterpret_cast<AppGLProc>(&::glGetVertexAttribLui64vARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetnCompressedTexImageARB", reinterpret_cast<AppGLProc>(&::glGetnCompressedTexImageARB), &appgl::extensions::arbRobustnessRequested},
     {"glGetnMapdvARB", reinterpret_cast<AppGLProc>(&::glGetnMapdvARB), &appgl::extensions::arbRobustnessRequested},
@@ -3316,14 +3337,18 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glGetnUniformivARB", reinterpret_cast<AppGLProc>(&::glGetnUniformivARB), &appgl::extensions::arbRobustnessRequested},
     {"glGetnUniformuivARB", reinterpret_cast<AppGLProc>(&::glGetnUniformuivARB), &appgl::extensions::arbRobustnessRequested},
     {"glIsImageHandleResidentARB", reinterpret_cast<AppGLProc>(&::glIsImageHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
+    {"glIsMemoryObjectEXT", reinterpret_cast<AppGLProc>(&::glIsMemoryObjectEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glIsProgramARB", reinterpret_cast<AppGLProc>(&::glIsProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glIsSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glIsSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
     {"glIsTextureHandleResidentARB", reinterpret_cast<AppGLProc>(&::glIsTextureHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glMakeImageHandleNonResidentARB", reinterpret_cast<AppGLProc>(&::glMakeImageHandleNonResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glMakeImageHandleResidentARB", reinterpret_cast<AppGLProc>(&::glMakeImageHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glMakeTextureHandleNonResidentARB", reinterpret_cast<AppGLProc>(&::glMakeTextureHandleNonResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glMakeTextureHandleResidentARB", reinterpret_cast<AppGLProc>(&::glMakeTextureHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
+    {"glMemoryObjectParameterivEXT", reinterpret_cast<AppGLProc>(&::glMemoryObjectParameterivEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glMultiDrawMeshTasksIndirectCountEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectCountEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glMultiDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glNamedBufferStorageMemEXT", reinterpret_cast<AppGLProc>(&::glNamedBufferStorageMemEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glNamedFramebufferSampleLocationsfvARB", reinterpret_cast<AppGLProc>(&::glNamedFramebufferSampleLocationsfvARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glNamedProgramLocalParameter4dEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4dEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramLocalParameter4dvEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4dvEXT), &appgl::extensions::assemblyProgramCommandsRequested},
@@ -3343,11 +3368,24 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glProgramStringARB", reinterpret_cast<AppGLProc>(&::glProgramStringARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glProgramUniformHandleui64ARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glProgramUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glSemaphoreParameterui64vEXT", reinterpret_cast<AppGLProc>(&::glSemaphoreParameterui64vEXT), &appgl::extensions::extSemaphoreRequested},
+    {"glSignalSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glSignalSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
+    {"glTexStorageMem1DEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem1DEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTexStorageMem2DEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem2DEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTexStorageMem2DMultisampleEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem2DMultisampleEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTexStorageMem3DEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem3DEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTexStorageMem3DMultisampleEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem3DMultisampleEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTextureStorageMem1DEXT", reinterpret_cast<AppGLProc>(&::glTextureStorageMem1DEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTextureStorageMem2DEXT", reinterpret_cast<AppGLProc>(&::glTextureStorageMem2DEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTextureStorageMem2DMultisampleEXT", reinterpret_cast<AppGLProc>(&::glTextureStorageMem2DMultisampleEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTextureStorageMem3DEXT", reinterpret_cast<AppGLProc>(&::glTextureStorageMem3DEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glTextureStorageMem3DMultisampleEXT", reinterpret_cast<AppGLProc>(&::glTextureStorageMem3DMultisampleEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glUniformHandleui64ARB", reinterpret_cast<AppGLProc>(&::glUniformHandleui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
     {"glUseShaderProgramEXT", reinterpret_cast<AppGLProc>(&::glUseShaderProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glVertexAttribL1ui64ARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glVertexAttribL1ui64vARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glWaitSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glWaitSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
     {"glWindowRectanglesEXT", reinterpret_cast<AppGLProc>(&::glWindowRectanglesEXT), &appgl::extensions::extWindowRectanglesRequested},
 };
 

@@ -976,6 +976,24 @@ bool nvComputeShaderDerivativesRequested() {
     return enabled;
 }
 
+bool extMemoryObjectRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-memory-object", {},
+        {"APPGL_ADVERTISE_EXT_MEMORY_OBJECT"}, false);
+    return enabled;
+}
+
+bool extSemaphoreRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-semaphore", {},
+        {"APPGL_ADVERTISE_EXT_SEMAPHORE"}, false);
+    return enabled;
+}
+
+bool extExternalObjectsRequested() {
+    return extMemoryObjectRequested() || extSemaphoreRequested();
+}
+
 bool meshShaderStagesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "ext-mesh-shader", {}, {"APPGL_EXT_MESH_SHADER"}, true);
