@@ -97,9 +97,9 @@ bool subgroupPartitionedRequested();
 // resolves its commands to null and each returns at once if called through
 // its exported symbol; the two unsigned byte queries and NUM_DEVICE_UUIDS_EXT
 // follow extExternalObjectsRequested, which is true while either is.
-// False unless APPGL_ADVERTISE_EXT_MEMORY_OBJECT=1.
+// True unless APPGL_ADVERTISE_EXT_MEMORY_OBJECT=0.
 bool extMemoryObjectRequested();
-// False unless APPGL_ADVERTISE_EXT_SEMAPHORE=1.
+// True unless APPGL_ADVERTISE_EXT_SEMAPHORE=0.
 bool extSemaphoreRequested();
 bool extExternalObjectsRequested();
 

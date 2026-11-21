@@ -979,14 +979,14 @@ bool nvComputeShaderDerivativesRequested() {
 bool extMemoryObjectRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-memory-object", {},
-        {"APPGL_ADVERTISE_EXT_MEMORY_OBJECT"}, false);
+        {"APPGL_ADVERTISE_EXT_MEMORY_OBJECT"}, true);
     return enabled;
 }
 
 bool extSemaphoreRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-semaphore", {},
-        {"APPGL_ADVERTISE_EXT_SEMAPHORE"}, false);
+        {"APPGL_ADVERTISE_EXT_SEMAPHORE"}, true);
     return enabled;
 }
 
