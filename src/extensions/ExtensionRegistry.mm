@@ -351,6 +351,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (intelBlackholeRenderRequested()) {
         appendExtensionIfMissing(state, "GL_INTEL_blackhole_render");
     }
+    // GL_ARB_pipeline_statistics_query, in either profile, while its flag is
+    // on: the name of the pipeline statistics query targets, which are core.
+    if (arbPipelineStatisticsQueryRequested()) {
+        appendExtensionIfMissing(state, "GL_ARB_pipeline_statistics_query");
+    }
     // GL_ARB_robustness, in either profile, while its flag is on: the
     // reset status and the bounded queries under their ARB names.
     if (arbRobustnessRequested()) {
