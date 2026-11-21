@@ -4967,6 +4967,10 @@ void GLContext::pushAttribCompat(GLbitfield mask) {
         snapshot.hasPolygonStipple = true;
         snapshot.polygonStipple = impl_->polygonStipple;
     }
+    if ((mask & GL_SCISSOR_BIT) != 0) {
+        snapshot.hasWindowRectangles = true;
+        snapshot.windowRectangles = impl_->windowRectangles;
+    }
     if ((mask & GL_TRANSFORM_BIT) != 0) {
         snapshot.hasClipControl = true;
         snapshot.clipOrigin = impl_->state->clipOrigin();
@@ -5023,6 +5027,9 @@ void GLContext::popAttribCompat() {
     }
     if (snapshot.hasPolygonStipple) {
         impl_->polygonStipple = snapshot.polygonStipple;
+    }
+    if (snapshot.hasWindowRectangles) {
+        impl_->windowRectangles = snapshot.windowRectangles;
     }
 }
 

@@ -13633,6 +13633,21 @@ void APIENTRY glEvaluateDepthValuesARB(void) {
                           "EvaluateDepthValuesARB: stored depth values are per sample.");
     }
 }
+// GL_EXT_window_rectangles: the window rectangles of the scissor group
+// (GLContextState.inc.mm). appglGetProcAddress resolves the command only
+// while extensions::extWindowRectanglesRequested() is true; while it is false
+// a call through the exported symbol returns at once.
+void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint* box) {
+    if (!extensions::extWindowRectanglesRequested()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glWindowRectanglesEXT");
+    if (!ctx) return;
+    if (ctx->setWindowRectangles(mode, count, box)) {
+        markStateFunction(FunctionId::glWindowRectanglesEXT,
+                          "WindowRectanglesEXT sets the window rectangles.");
+    }
+}
 void APIENTRY glGetQueryBufferObjectiv(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
     auto* ctx = requireCurrentContext("glGetQueryBufferObjectiv");
     if (!ctx) return;

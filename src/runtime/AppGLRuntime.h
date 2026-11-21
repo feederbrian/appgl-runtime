@@ -653,6 +653,8 @@ void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
 void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat* v);
 void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat* v);
 void APIENTRY glEvaluateDepthValuesARB(void);
+// GL_EXT_window_rectangles (1 function)
+void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint* box);
 // GL_ARB_shader_objects generic object commands (6 functions)
 void APIENTRY glDeleteObjectARB(GLhandleARB obj);
 GLhandleARB APIENTRY glGetHandleARB(GLenum pname);

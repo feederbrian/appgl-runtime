@@ -1164,6 +1164,13 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "GL_ARB_sample_locations command.");
     }
 
+    // GL_EXT_window_rectangles. appglGetProcAddress resolves its command
+    // only while the extension is requested at launch
+    // (extensions::extWindowRectanglesRequested).
+    dispatch.glWindowRectanglesEXT = &impl::glWindowRectanglesEXT;
+    coverage.markImplemented(FunctionId::glWindowRectanglesEXT,
+                             "GL_EXT_window_rectangles command.");
+
     // GL_ARB_vertex_program / GL_ARB_fragment_program program objects.
     // appglGetProcAddress resolves them while either extension is requested
     // (extensions::assemblyProgramCommandsRequested).

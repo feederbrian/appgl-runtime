@@ -36,6 +36,7 @@ struct AssemblyProgramObject;
 struct AssemblyProgramTarget;
 struct AssemblyDrawPair;
 struct DrawSampleLocations;
+struct WindowRectangles;
 namespace assembly {
 struct StateBinding;
 }  // namespace assembly
@@ -88,6 +89,21 @@ public:
     void setViewportArray(GLuint first, GLsizei count, const GLfloat* v);
     void setScissorIndexed(GLuint index, GLint left, GLint bottom, GLsizei width, GLsizei height);
     void setScissorArray(GLuint first, GLsizei count, const GLint* v);
+    // GL_EXT_window_rectangles: WindowRectanglesEXT (the extension's section
+    // 17.3.X), placed in a display list under construction; false when it
+    // raised an error. The state (MetalFrameGraph.h WindowRectangles) is read
+    // by the draws, clears, blits and pixel rectangles into a framebuffer
+    // object.
+    bool setWindowRectangles(GLenum mode, GLsizei count, const GLint* box);
+    const WindowRectangles& windowRectanglesState() const;
+    // Its state values while the extension is advertised:
+    // WINDOW_RECTANGLE_MODE_EXT, MAX_WINDOW_RECTANGLES_EXT and
+    // NUM_WINDOW_RECTANGLES_EXT. False for any other name.
+    bool queryWindowRectangleState(GLenum pname, GLdouble& value) const;
+    // WINDOW_RECTANGLE_EXT at `index` while the extension is advertised: 1
+    // with the box in `box`, -1 after INVALID_VALUE for an index of
+    // MAX_WINDOW_RECTANGLES_EXT or more, 0 for any other name.
+    int queryWindowRectangleBox(GLenum target, GLuint index, GLint box[4]);
     void setDepthRangeIndexed(GLuint index, GLdouble nearVal, GLdouble farVal);
     void setDepthRangeArray(GLuint first, GLsizei count, const GLdouble* v);
     bool queryFloatIndexed(GLenum target, GLuint index, GLfloat* data);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -96,6 +97,145 @@ struct DrawSampleLocations {
         return samples == other.samples && sixteenths == other.sixteenths;
     }
     bool operator!=(const DrawSampleLocations& other) const {
+        return !(*this == other);
+    }
+};
+
+// GL_EXT_window_rectangles: the window rectangles test (the extension's
+// section 17.3.X), state of the scissor group. A fragment of a framebuffer
+// object at window coordinates (xw, yw) is within box i, (x, y, w, h), when
+// x <= xw < x + w and y <= yw < y + h; under INCLUSIVE_EXT it passes when it
+// is within one of the first `count` boxes, under EXCLUSIVE_EXT when it is
+// within none. The test always passes for the default framebuffer. Initially
+// EXCLUSIVE_EXT with no box, which passes every fragment. Clears, blits and
+// pixel rectangles are tested as the fragments of a draw are.
+struct WindowRectangles {
+    // MAX_WINDOW_RECTANGLES_EXT (at least 4: the extension's issue 28).
+    static constexpr GLint kMaxRectangles = 8;
+    GLenum mode = GL_EXCLUSIVE_EXT;
+    GLint count = 0;
+    // x, y, width, height of each box; zero past `count` (issue 10).
+    std::array<std::array<GLint, 4>, kMaxRectangles> boxes{};
+
+    // True when the test can fail a fragment: inclusive mode, which with no
+    // box discards every fragment (issue 13), or exclusive mode with a box.
+    bool restricts() const {
+        return mode == GL_INCLUSIVE_EXT || count > 0;
+    }
+    bool within(std::size_t i, std::int64_t xw, std::int64_t yw) const {
+        const auto& b = boxes[i];
+        return xw >= b[0] && xw < static_cast<std::int64_t>(b[0]) + b[2] &&
+               yw >= b[1] && yw < static_cast<std::int64_t>(b[1]) + b[3];
+    }
+    bool passes(std::int64_t xw, std::int64_t yw) const {
+        bool inside = false;
+        for (GLint i = 0; i < count && !inside; ++i) {
+            inside = within(static_cast<std::size_t>(i), xw, yw);
+        }
+        return mode == GL_INCLUSIVE_EXT ? inside : !inside;
+    }
+    // The first `count` boxes as boxes of a target's pixels, each x0, y0,
+    // x1, y1 (half-open) and clipped to the width x height target, in the
+    // rows the draw's scissor box takes: window row yw is target row
+    // height - 1 - yw where the rows are stored top-first, and target row yw
+    // in window order. Returns the number written.
+    GLint targetBoxes(std::int64_t width,
+                      std::int64_t height,
+                      bool rowsInWindowOrder,
+                      std::int32_t (*out)[4]) const {
+        for (GLint i = 0; i < count; ++i) {
+            const auto& b = boxes[static_cast<std::size_t>(i)];
+            const std::int64_t x0 = std::clamp<std::int64_t>(b[0], 0, width);
+            const std::int64_t x1 = std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(b[0]) + b[2], 0, width);
+            const std::int64_t y0 = std::clamp<std::int64_t>(b[1], 0, height);
+            const std::int64_t y1 = std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(b[1]) + b[3], 0, height);
+            out[i][0] = static_cast<std::int32_t>(x0);
+            out[i][2] = static_cast<std::int32_t>(x1);
+            out[i][1] = static_cast<std::int32_t>(
+                rowsInWindowOrder ? y0 : height - y1);
+            out[i][3] = static_cast<std::int32_t>(
+                rowsInWindowOrder ? y1 : height - y0);
+        }
+        return count;
+    }
+    // The pixels of [x0, x1) x [y0, y1) in window coordinates that pass the
+    // test, as disjoint boxes x0, y0, x1, y1 (half-open), lowest rows first:
+    // the region cut at every box edge, the cells that pass joined along
+    // each row band, and a band's runs joined with the band below where
+    // they match it.
+    std::vector<std::array<std::int64_t, 4>> cover(std::int64_t x0,
+                                                   std::int64_t y0,
+                                                   std::int64_t x1,
+                                                   std::int64_t y1) const {
+        std::vector<std::array<std::int64_t, 4>> result;
+        if (x0 >= x1 || y0 >= y1) {
+            return result;
+        }
+        std::vector<std::int64_t> xs{x0, x1};
+        std::vector<std::int64_t> ys{y0, y1};
+        for (GLint i = 0; i < count; ++i) {
+            const auto& b = boxes[static_cast<std::size_t>(i)];
+            xs.push_back(std::clamp<std::int64_t>(b[0], x0, x1));
+            xs.push_back(std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(b[0]) + b[2], x0, x1));
+            ys.push_back(std::clamp<std::int64_t>(b[1], y0, y1));
+            ys.push_back(std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(b[1]) + b[3], y0, y1));
+        }
+        std::sort(xs.begin(), xs.end());
+        xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+        std::sort(ys.begin(), ys.end());
+        ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+        std::vector<std::array<std::int64_t, 4>> below;
+        for (std::size_t j = 0; j + 1 < ys.size(); ++j) {
+            std::vector<std::array<std::int64_t, 4>> band;
+            for (std::size_t i = 0; i + 1 < xs.size(); ++i) {
+                // A cell lies wholly inside or wholly outside every box.
+                if (!passes(xs[i], ys[j])) {
+                    continue;
+                }
+                if (!band.empty() && band.back()[2] == xs[i]) {
+                    band.back()[2] = xs[i + 1];
+                } else {
+                    band.push_back({xs[i], ys[j], xs[i + 1], ys[j + 1]});
+                }
+            }
+            std::vector<std::array<std::int64_t, 4>> open;
+            for (auto& run : band) {
+                bool joined = false;
+                for (auto& prev : below) {
+                    if (prev[0] == run[0] && prev[2] == run[2] &&
+                        prev[3] == run[1]) {
+                        prev[3] = run[3];
+                        open.push_back(prev);
+                        prev[0] = prev[2];  // taken
+                        joined = true;
+                        break;
+                    }
+                }
+                if (!joined) {
+                    open.push_back(run);
+                }
+            }
+            for (const auto& prev : below) {
+                if (prev[0] != prev[2]) {
+                    result.push_back(prev);
+                }
+            }
+            below = std::move(open);
+        }
+        for (const auto& prev : below) {
+            result.push_back(prev);
+        }
+        return result;
+    }
+    bool operator==(const WindowRectangles& other) const {
+        return mode == other.mode && count == other.count &&
+               boxes == other.boxes;
+    }
+    bool operator!=(const WindowRectangles& other) const {
         return !(*this == other);
     }
 };

@@ -436,6 +436,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (arbSampleLocationsRequested()) {
         appendExtensionIfMissing(state, "GL_ARB_sample_locations");
     }
+    // The window rectangles of the scissor group, in either profile, while
+    // the flag is on.
+    if (extWindowRectanglesRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_window_rectangles");
+    }
     // The sRGB decode parameter of texture and sampler objects, in either
     // profile, while its flag is on.
     if (extTextureSRGBDecodeRequested()) {

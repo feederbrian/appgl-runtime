@@ -4854,6 +4854,24 @@ typedef void(APIENTRY *GLVULKANPROCNV)(void);
 #ifndef GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB
 #define GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB 0x9343
 #endif
+#ifndef GL_INCLUSIVE_EXT
+#define GL_INCLUSIVE_EXT 0x8F10
+#endif
+#ifndef GL_EXCLUSIVE_EXT
+#define GL_EXCLUSIVE_EXT 0x8F11
+#endif
+#ifndef GL_WINDOW_RECTANGLE_EXT
+#define GL_WINDOW_RECTANGLE_EXT 0x8F12
+#endif
+#ifndef GL_WINDOW_RECTANGLE_MODE_EXT
+#define GL_WINDOW_RECTANGLE_MODE_EXT 0x8F13
+#endif
+#ifndef GL_MAX_WINDOW_RECTANGLES_EXT
+#define GL_MAX_WINDOW_RECTANGLES_EXT 0x8F14
+#endif
+#ifndef GL_NUM_WINDOW_RECTANGLES_EXT
+#define GL_NUM_WINDOW_RECTANGLES_EXT 0x8F15
+#endif
 #ifndef GL_LINES_ADJACENCY_ARB
 #define GL_LINES_ADJACENCY_ARB 0x000A
 #endif
@@ -5690,6 +5708,7 @@ typedef void (APIENTRYP PFNGLPRIMITIVERESTARTINDEXNVPROC)(GLuint index);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
 typedef void (APIENTRYP PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
 typedef void (APIENTRYP PFNGLEVALUATEDEPTHVALUESARBPROC)(void);
+typedef void (APIENTRYP PFNGLWINDOWRECTANGLESEXTPROC)(GLenum mode, GLsizei count, const GLint *box);
 typedef void (APIENTRYP PFNGLPROGRAMPARAMETERIARBPROC)(GLuint program, GLenum pname, GLint value);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERTEXTUREARBPROC)(GLenum target, GLenum attachment, GLuint texture, GLint level);
 
@@ -6474,6 +6493,7 @@ GLAPI void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
 GLAPI void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
 GLAPI void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
 GLAPI void APIENTRY glEvaluateDepthValuesARB(void);
+GLAPI void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint *box);
 GLAPI void APIENTRY glProgramParameteriARB(GLuint program, GLenum pname, GLint value);
 GLAPI void APIENTRY glFramebufferTextureARB(GLenum target, GLenum attachment, GLuint texture, GLint level);
 

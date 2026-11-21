@@ -278,6 +278,21 @@ bool GLContext::queryFloatIndexed(GLenum target, GLuint index, GLfloat* data) {
         return false;
     }
     if (data == nullptr) return false;
+    {
+        // GL_EXT_window_rectangles: the box of one window rectangle.
+        GLint windowRectangleBox[4] = {0, 0, 0, 0};
+        const int windowRectangle =
+            queryWindowRectangleBox(target, index, windowRectangleBox);
+        if (windowRectangle != 0) {
+            if (windowRectangle < 0) {
+                return false;
+            }
+            for (int c = 0; c < 4; ++c) {
+                data[c] = static_cast<GLfloat>(windowRectangleBox[c]);
+            }
+            return true;
+        }
+    }
     if (queryIndexedTextureMatrix(matrixState(), target, index, data)) {
         return true;
     }
@@ -360,6 +375,21 @@ bool GLContext::queryDoubleIndexed(GLenum target, GLuint index, GLdouble* data) 
         return false;
     }
     if (data == nullptr) return false;
+    {
+        // GL_EXT_window_rectangles: the box of one window rectangle.
+        GLint windowRectangleBox[4] = {0, 0, 0, 0};
+        const int windowRectangle =
+            queryWindowRectangleBox(target, index, windowRectangleBox);
+        if (windowRectangle != 0) {
+            if (windowRectangle < 0) {
+                return false;
+            }
+            for (int c = 0; c < 4; ++c) {
+                data[c] = static_cast<GLdouble>(windowRectangleBox[c]);
+            }
+            return true;
+        }
+    }
     if (queryIndexedTextureMatrix(matrixState(), target, index, data)) {
         return true;
     }
@@ -429,6 +459,21 @@ bool GLContext::queryBooleanIndexed(GLenum target, GLuint index, GLboolean* data
         return false;
     }
     if (data == nullptr) return false;
+    {
+        // GL_EXT_window_rectangles: the box of one window rectangle.
+        GLint windowRectangleBox[4] = {0, 0, 0, 0};
+        const int windowRectangle =
+            queryWindowRectangleBox(target, index, windowRectangleBox);
+        if (windowRectangle != 0) {
+            if (windowRectangle < 0) {
+                return false;
+            }
+            for (int c = 0; c < 4; ++c) {
+                data[c] = windowRectangleBox[c] != 0 ? GL_TRUE : GL_FALSE;
+            }
+            return true;
+        }
+    }
     if (isExtDsaTextureEnableIndexedTarget(target)) {
         if (static_cast<GLint64>(index) >=
             queryIndexedTextureEnableLimit(impl_->capabilities.get())) {
@@ -833,6 +878,47 @@ bool GLContext::querySampleLocationState(GLenum pname, GLdouble& value) const {
     }
 }
 
+/* GL_EXT_window_rectangles' state values (the extension's New State and New
+ * Implementation Dependent State), while the extension is advertised;
+ * otherwise the names are unknown. */
+bool GLContext::queryWindowRectangleState(GLenum pname, GLdouble& value) const {
+    if (!extensions::extWindowRectanglesRequested()) {
+        return false;
+    }
+    switch (pname) {
+        case GL_WINDOW_RECTANGLE_MODE_EXT:
+            value = static_cast<GLdouble>(impl_->windowRectangles.mode);
+            return true;
+        case GL_MAX_WINDOW_RECTANGLES_EXT:
+            value = static_cast<GLdouble>(WindowRectangles::kMaxRectangles);
+            return true;
+        case GL_NUM_WINDOW_RECTANGLES_EXT:
+            value = static_cast<GLdouble>(impl_->windowRectangles.count);
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* WINDOW_RECTANGLE_EXT, the box of one window rectangle (x, y, width,
+ * height), by the indexed Get commands; an index of MAX_WINDOW_RECTANGLES_EXT
+ * or more is INVALID_VALUE (the extension's Errors). */
+int GLContext::queryWindowRectangleBox(GLenum target, GLuint index, GLint box[4]) {
+    if (target != GL_WINDOW_RECTANGLE_EXT ||
+        !extensions::extWindowRectanglesRequested()) {
+        return 0;
+    }
+    if (index >= static_cast<GLuint>(WindowRectangles::kMaxRectangles)) {
+        pushError(GL_INVALID_VALUE);
+        return -1;
+    }
+    const auto& b = impl_->windowRectangles.boxes[index];
+    for (std::size_t c = 0; c < 4; ++c) {
+        box[c] = b[c];
+    }
+    return 1;
+}
+
 /* The primitive restart index of section 10.3.6 (PRIMITIVE_RESTART_INDEX,
  * an unsigned integer) in every context, and GL_NV_primitive_restart's
  * names of the restart state (the extension's New State) while the
@@ -886,6 +972,15 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         if (data != nullptr &&
             querySampleLocationState(pname, sampleLocationState)) {
             data[0] = sampleLocationState != 0.0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
+    {
+        // GL_EXT_window_rectangles' state values.
+        GLdouble windowRectangleState = 0.0;
+        if (data != nullptr &&
+            queryWindowRectangleState(pname, windowRectangleState)) {
+            data[0] = windowRectangleState != 0.0 ? GL_TRUE : GL_FALSE;
             return true;
         }
     }
@@ -1164,6 +1259,15 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         if (data != nullptr &&
             querySampleLocationState(pname, sampleLocationState)) {
             data[0] = static_cast<GLint>(sampleLocationState);
+            return true;
+        }
+    }
+    {
+        // GL_EXT_window_rectangles' state values.
+        GLdouble windowRectangleState = 0.0;
+        if (data != nullptr &&
+            queryWindowRectangleState(pname, windowRectangleState)) {
+            data[0] = static_cast<GLint>(windowRectangleState);
             return true;
         }
     }
@@ -1837,6 +1941,15 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         }
     }
     {
+        // GL_EXT_window_rectangles' state values.
+        GLdouble windowRectangleState = 0.0;
+        if (data != nullptr &&
+            queryWindowRectangleState(pname, windowRectangleState)) {
+            data[0] = static_cast<GLint64>(windowRectangleState);
+            return true;
+        }
+    }
+    {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
         int assemblyCount = 0;
@@ -2020,6 +2133,21 @@ bool GLContext::queryIntegerIndexed(GLenum pname, GLuint index, GLint* data) {
         }
         *data = impl_->state->isTextureEnableIndexed(pname, index) ? 1 : 0;
         return true;
+    }
+    {
+        // GL_EXT_window_rectangles: the box of one window rectangle.
+        GLint windowRectangleBox[4] = {0, 0, 0, 0};
+        const int windowRectangle =
+            queryWindowRectangleBox(pname, index, windowRectangleBox);
+        if (windowRectangle != 0) {
+            if (windowRectangle < 0) {
+                return false;
+            }
+            for (int c = 0; c < 4; ++c) {
+                data[c] = windowRectangleBox[c];
+            }
+            return true;
+        }
     }
     // GL 4.3+ separated-format per-binding-point VAO state (§10.3.8).
     // `GL_VERTEX_BINDING_{STRIDE,DIVISOR,BUFFER,OFFSET}` are indexed by
@@ -2209,6 +2337,21 @@ bool GLContext::queryInteger64Indexed(GLenum pname, GLuint index, GLint64* data)
         pushError(GL_INVALID_VALUE);
         return false;
     }
+    {
+        // GL_EXT_window_rectangles: the box of one window rectangle.
+        GLint windowRectangleBox[4] = {0, 0, 0, 0};
+        const int windowRectangle =
+            queryWindowRectangleBox(pname, index, windowRectangleBox);
+        if (windowRectangle != 0) {
+            if (windowRectangle < 0) {
+                return false;
+            }
+            for (int c = 0; c < 4; ++c) {
+                data[c] = static_cast<GLint64>(windowRectangleBox[c]);
+            }
+            return true;
+        }
+    }
     // GL 4.3+ separated-format — same per-binding queries as the
     // 32-bit form. `GL_VERTEX_BINDING_OFFSET` in particular is
     // documented as the 64-bit target since offsets can exceed
@@ -2331,6 +2474,15 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
         if (data != nullptr &&
             querySampleLocationState(pname, sampleLocationState)) {
             data[0] = static_cast<GLfloat>(sampleLocationState);
+            return true;
+        }
+    }
+    {
+        // GL_EXT_window_rectangles' state values.
+        GLdouble windowRectangleState = 0.0;
+        if (data != nullptr &&
+            queryWindowRectangleState(pname, windowRectangleState)) {
+            data[0] = static_cast<GLfloat>(windowRectangleState);
             return true;
         }
     }
@@ -2600,6 +2752,15 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         if (data != nullptr &&
             querySampleLocationState(pname, sampleLocationState)) {
             data[0] = sampleLocationState;
+            return true;
+        }
+    }
+    {
+        // GL_EXT_window_rectangles' state values.
+        GLdouble windowRectangleState = 0.0;
+        if (data != nullptr &&
+            queryWindowRectangleState(pname, windowRectangleState)) {
+            data[0] = windowRectangleState;
             return true;
         }
     }

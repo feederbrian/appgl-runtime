@@ -786,6 +786,7 @@ enum class FunctionId : std::size_t {
     glFramebufferSampleLocationsfvARB,
     glNamedFramebufferSampleLocationsfvARB,
     glEvaluateDepthValuesARB,
+    glWindowRectanglesEXT,
     Count,
 };
 
@@ -1578,6 +1579,7 @@ inline constexpr GLFunctionMetadata kGLFunctionMetadata[] = {
     {FunctionId::glFramebufferSampleLocationsfvARB, "glFramebufferSampleLocationsfvARB", "framebuffers and renderbuffers", "GL_ARB_sample_locations"},
     {FunctionId::glNamedFramebufferSampleLocationsfvARB, "glNamedFramebufferSampleLocationsfvARB", "direct state access", "GL_ARB_sample_locations"},
     {FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB", "framebuffers and renderbuffers", "GL_ARB_sample_locations"},
+    {FunctionId::glWindowRectanglesEXT, "glWindowRectanglesEXT", "context and state", "GL_EXT_window_rectangles"},
 };
 
 inline constexpr std::size_t kGLFunctionCount = static_cast<std::size_t>(FunctionId::Count);

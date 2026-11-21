@@ -1318,6 +1318,10 @@ bool extShaderFramebufferFetchNonCoherentRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool extWindowRectanglesRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool meshShaderStagesRequested();
 }  // namespace appgl::extensions
 
@@ -3344,6 +3348,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glUseShaderProgramEXT", reinterpret_cast<AppGLProc>(&::glUseShaderProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glVertexAttribL1ui64ARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glVertexAttribL1ui64vARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glWindowRectanglesEXT", reinterpret_cast<AppGLProc>(&::glWindowRectanglesEXT), &appgl::extensions::extWindowRectanglesRequested},
 };
 
 }  // namespace

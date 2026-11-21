@@ -1524,6 +1524,16 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_ARB_sample_locations",
         ("appgl::extensions", "arbSampleLocationsRequested"),
     ),
+    # GL_EXT_window_rectangles (its New Procedures and Functions): the
+    # window rectangles of the scissor group, behind the extension's own
+    # launch flag (src/extensions/ExtensionAdvertising.h).
+    (
+        "glWindowRectanglesEXT",
+        "void",
+        "GLenum mode, GLsizei count, const GLint *box",
+        "GL_EXT_window_rectangles",
+        ("appgl::extensions", "extWindowRectanglesRequested"),
+    ),
 ]
 
 # Commands of an extension that are another command of the runtime under the
@@ -1773,6 +1783,14 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_PROGRAMMABLE_SAMPLE_LOCATION_ARB", "0x9341"),
     ("GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB", "0x9342"),
     ("GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB", "0x9343"),
+    # GL_EXT_window_rectangles: the two modes, the indexed box and the
+    # three state values.
+    ("GL_INCLUSIVE_EXT", "0x8F10"),
+    ("GL_EXCLUSIVE_EXT", "0x8F11"),
+    ("GL_WINDOW_RECTANGLE_EXT", "0x8F12"),
+    ("GL_WINDOW_RECTANGLE_MODE_EXT", "0x8F13"),
+    ("GL_MAX_WINDOW_RECTANGLES_EXT", "0x8F14"),
+    ("GL_NUM_WINDOW_RECTANGLES_EXT", "0x8F15"),
 ]
 
 # Fixed-function entry points whose silent-stub bodies in
@@ -3103,6 +3121,7 @@ def classify_subsystem(name: str) -> str:
         "glShadingRate",
         "glStencil",
         "glViewport",
+        "glWindowRectangles",
     )
     if name.startswith(state_prefixes):
         return "context and state"

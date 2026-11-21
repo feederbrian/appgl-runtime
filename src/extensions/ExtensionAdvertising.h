@@ -416,6 +416,17 @@ bool armShaderFramebufferFetchDepthStencilRequested();
 // True unless APPGL_ADVERTISE_ARB_SAMPLE_LOCATIONS=0.
 bool arbSampleLocationsRequested();
 
+// GL_EXT_window_rectangles: WindowRectanglesEXT and the window rectangles
+// it sets, state of the scissor group (the extension's section 17.3.X and
+// New State), with the three state values and the indexed box of the Get
+// commands, in either profile. While it is false the name is not
+// advertised, the state names are unknown to every entry point,
+// appglGetProcAddress resolves the command to null and the command returns
+// at once if called through its exported symbol. The extension adds
+// nothing to the shading language.
+// False unless APPGL_ADVERTISE_EXT_WINDOW_RECTANGLES=1.
+bool extWindowRectanglesRequested();
+
 // GL_EXT_texture_sRGB_decode: TEXTURE_SRGB_DECODE_EXT, a parameter of
 // texture and sampler objects, in either profile: with SKIP_DECODE_EXT a
 // lookup returns the stored components of a texture of an sRGB format

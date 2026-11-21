@@ -787,6 +787,7 @@ struct GLDispatchTable {
     PFNGLFRAMEBUFFERSAMPLELOCATIONSFVARBPROC glFramebufferSampleLocationsfvARB = nullptr;
     PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC glNamedFramebufferSampleLocationsfvARB = nullptr;
     PFNGLEVALUATEDEPTHVALUESARBPROC glEvaluateDepthValuesARB = nullptr;
+    PFNGLWINDOWRECTANGLESEXTPROC glWindowRectanglesEXT = nullptr;
 };
 
 }  // namespace appgl

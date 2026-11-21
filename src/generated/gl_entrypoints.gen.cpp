@@ -6981,3 +6981,12 @@ extern "C" void APIENTRY glEvaluateDepthValuesARB(void) {
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB");
 }
+
+extern "C" void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint *box) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWindowRectanglesEXT, "glWindowRectanglesEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glWindowRectanglesEXT) {
+        fn(mode, count, box);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glWindowRectanglesEXT, "glWindowRectanglesEXT");
+}

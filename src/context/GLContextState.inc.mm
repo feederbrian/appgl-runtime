@@ -211,6 +211,70 @@ void GLContext::setScissor(GLint x, GLint y, GLsizei width, GLsizei height) {
     impl_->state->setScissor(x, y, width, height);
 }
 
+// GL_EXT_window_rectangles, section 17.3.X: mode is INCLUSIVE_EXT or
+// EXCLUSIVE_EXT (else INVALID_ENUM), count is in [0,
+// MAX_WINDOW_RECTANGLES_EXT] (else INVALID_VALUE) and no box has a negative
+// width or height (else INVALID_VALUE); box i < count takes box[4i] to
+// box[4i + 3] and every later box (0, 0, 0, 0) (issue 10). The command is a
+// rendering state command, compiled into a display list as Scissor is
+// (issue 24): the list keeps the boxes a valid call reads, and the call is
+// checked when the list executes.
+bool GLContext::setWindowRectangles(GLenum mode, GLsizei count, const GLint* box) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        std::vector<GLint> captured;
+        if (box != nullptr && count > 0 &&
+            count <= WindowRectangles::kMaxRectangles) {
+            captured.assign(box, box + static_cast<std::size_t>(count) * 4u);
+        }
+        if (recordDisplayListCallback([mode, count, captured](GLContext& replayContext) {
+                replayContext.setWindowRectangles(
+                    mode, count, captured.empty() ? nullptr : captured.data());
+            })) {
+            return true;
+        }
+    }
+    if (impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, "glWindowRectanglesEXT",
+                  "cannot be called inside glBegin/glEnd");
+        return false;
+    }
+    if (mode != GL_INCLUSIVE_EXT && mode != GL_EXCLUSIVE_EXT) {
+        pushError(GL_INVALID_ENUM, "glWindowRectanglesEXT",
+                  "mode is not GL_INCLUSIVE_EXT or GL_EXCLUSIVE_EXT");
+        return false;
+    }
+    if (count < 0 || count > WindowRectangles::kMaxRectangles) {
+        pushError(GL_INVALID_VALUE, "glWindowRectanglesEXT",
+                  "count is negative or greater than GL_MAX_WINDOW_RECTANGLES_EXT");
+        return false;
+    }
+    if (count > 0 && box == nullptr) {
+        // No boxes to read: the call leaves the state as it is.
+        return true;
+    }
+    for (GLsizei i = 0; i < count; ++i) {
+        if (box[4 * i + 2] < 0 || box[4 * i + 3] < 0) {
+            pushError(GL_INVALID_VALUE, "glWindowRectanglesEXT",
+                      "a window rectangle has a negative width or height");
+            return false;
+        }
+    }
+    WindowRectangles& rectangles = impl_->windowRectangles;
+    rectangles.mode = mode;
+    rectangles.count = count;
+    for (GLint i = 0; i < WindowRectangles::kMaxRectangles; ++i) {
+        auto& b = rectangles.boxes[static_cast<std::size_t>(i)];
+        for (int c = 0; c < 4; ++c) {
+            b[static_cast<std::size_t>(c)] = i < count ? box[4 * i + c] : 0;
+        }
+    }
+    return true;
+}
+
+const WindowRectangles& GLContext::windowRectanglesState() const {
+    return impl_->windowRectangles;
+}
+
 void GLContext::setDepthRange(GLdouble nearValue, GLdouble farValue) {
     impl_->state->setDepthRange(nearValue, farValue);
 }

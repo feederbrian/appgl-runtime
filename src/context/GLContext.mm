@@ -223,6 +223,9 @@
 #ifndef GL_POLYGON_STIPPLE_BIT
 #define GL_POLYGON_STIPPLE_BIT 0x00000010
 #endif
+#ifndef GL_SCISSOR_BIT
+#define GL_SCISSOR_BIT 0x00080000
+#endif
 #ifndef GL_POLYGON_STIPPLE
 #define GL_POLYGON_STIPPLE 0x0B42
 #endif
@@ -43529,6 +43532,8 @@ fragment float4 appgl_scaled_resolve_array_fs(
     // A glEnd draw of a program whose points or lines the immediate route
     // expanded into triangles: polygon stipple does not apply to it.
     bool immediateTranslatedDrawHoldsNoPolygons = false;
+    // GL_EXT_window_rectangles: the window rectangles (MetalFrameGraph.h).
+    WindowRectangles windowRectangles;
     static constexpr GLsizei kMaxSelectNameStackDepth = 64;
     struct SelectionState {
         GLenum renderMode = GL_RENDER;
@@ -44297,6 +44302,10 @@ fragment float4 appgl_scaled_resolve_array_fs(
         // POLYGON_STIPPLE_BIT: the stipple pattern.
         bool hasPolygonStipple = false;
         std::array<std::uint32_t, 32> polygonStipple{};
+        // SCISSOR_BIT: the window rectangles of GL_EXT_window_rectangles
+        // (its issue 20).
+        bool hasWindowRectangles = false;
+        WindowRectangles windowRectangles;
     };
     std::vector<CompatAttribSnapshot> compatAttribStack;
     // One client attribute stack entry (GL 4.6 compatibility 21.6).

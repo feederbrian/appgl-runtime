@@ -893,6 +893,13 @@ bool arbSampleLocationsRequested() {
     return enabled;
 }
 
+bool extWindowRectanglesRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-window-rectangles", {},
+        {"APPGL_ADVERTISE_EXT_WINDOW_RECTANGLES"}, false);
+    return enabled;
+}
+
 bool nvFogDistanceRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-fog-distance", {}, {"APPGL_ADVERTISE_NV_FOG_DISTANCE"}, true);
