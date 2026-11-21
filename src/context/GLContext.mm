@@ -12377,6 +12377,15 @@ struct GLContext::Impl {
             *storage, texture.viewMinLevel + level, texture.viewMinLayer + layer);
     }
 
+    // The image units whose bound level can hold rows in the render order
+    // and whose reads and writes the translator reflects for it.
+    static bool imageUnitRowsFollowRecord(const GLTextureObject& texture) {
+        const GLenum target =
+            texture.desc.target != 0 ? texture.desc.target : texture.target;
+        return target == GL_TEXTURE_2D || target == GL_TEXTURE_RECTANGLE ||
+               target == GL_TEXTURE_2D_ARRAY || target == GL_TEXTURE_3D;
+    }
+
     // True when a lookup of `sampled` over the depth or stencil levels it
     // can read, first to last in its own level numbers, takes the render
     // order (depthStencilSampleRangeRowsFlipped): a lookup filters over the
@@ -26955,6 +26964,19 @@ struct GLContext::Impl {
                     }
                     TranslatedDrawInfo::TextureBinding tb;
                     tb.textureName = ib.texture;
+                    // The bound level of a two-dimensional, rectangle, array
+                    // or three-dimensional texture that a framebuffer write
+                    // stored in the render order: its image loads, stores
+                    // and atomics take the mirrored row, which the mode
+                    // word of the unit's texture slot says, as the samples
+                    // and texel fetches of a fragment stage's bindings do.
+                    if (stageName[0] == 'F' &&
+                        imageUnitRowsFollowRecord(*texObj) &&
+                        textureLevelRowsFlipped(
+                            *texObj, ib.level,
+                            ib.layered == GL_FALSE ? ib.layer : 0)) {
+                        tb.reductionMode |= kTextureReductionModeSampleYFlipBit;
+                    }
                     const std::uint32_t imageMetalSlot =
                         img.metalBinding + static_cast<std::uint32_t>(arrayElement);
                     const bool stageUsesMultisampleStorageSidecars =

@@ -10518,6 +10518,270 @@ bool injectTexelFetchOrientation(std::string& msl) {
     return true;
 }
 
+// The image counterpart of the reflections above. A framebuffer write under
+// the lower-left clip origin stores a level with its rows in the render
+// order (texel row j at Metal row h - 1 - j), and the draw marks a fragment
+// stage's image unit bound to such a level in the mode word of its texture
+// slot (bit 31, as the sampled bindings' word). imageLoad, imageStore and
+// the image atomics address texel (i, j) of the bound level (GL 4.6 core
+// section 8.26), so each read and write of a two-dimensional, array or
+// three-dimensional image parameter of the entry point, and each texel
+// index of an image's atomic companion buffer, takes its coordinate through
+// appgl_image_flip_y: row h - 1 - j when the word carries the bit. A call
+// whose coordinate is not a constructor expression of the coordinate type
+// is left as it is, as is every multisample, cube map and one-dimensional
+// image and every image the translator adds itself.
+const char* const kImageRowOrderHelper = R"APPGL(
+static inline bool appgl_image_rows_flipped(uint packedMode)
+{
+    return (packedMode & 0x80000000u) != 0u;
+}
+
+static inline uint2 appgl_image_flip_y(uint2 c, uint h, uint packedMode)
+{
+    return appgl_image_rows_flipped(packedMode) ? uint2(c.x, (h == 0u ? 0u : h - 1u) - c.y) : c;
+}
+
+static inline uint3 appgl_image_flip_y(uint3 c, uint h, uint packedMode)
+{
+    return appgl_image_rows_flipped(packedMode) ? uint3(c.x, (h == 0u ? 0u : h - 1u) - c.y, c.z) : c;
+}
+
+static inline int2 appgl_image_flip_y(int2 c, uint h, uint packedMode)
+{
+    return appgl_image_rows_flipped(packedMode) ? int2(c.x, int(h == 0u ? 0u : h - 1u) - c.y) : c;
+}
+
+static inline int3 appgl_image_flip_y(int3 c, uint h, uint packedMode)
+{
+    return appgl_image_rows_flipped(packedMode) ? int3(c.x, int(h == 0u ? 0u : h - 1u) - c.y, c.z) : c;
+}
+)APPGL";
+
+bool injectImageRowOrderReflection(std::string& msl) {
+    static constexpr const char* kParamName = "_appgl_TextureReductionModes";
+    static constexpr const char* kHelperName = "appgl_image_flip_y";
+    if (msl.find("access::") == std::string::npos ||
+        msl.find(kHelperName) != std::string::npos) {
+        return false;
+    }
+    std::size_t paramEnd = 0;
+    if (!findMain0ParameterEnd(msl, paramEnd)) {
+        return false;
+    }
+    std::size_t paramOpen = std::string::npos;
+    std::size_t depth = 0;
+    for (std::size_t i = paramEnd; i-- > 0;) {
+        if (msl[i] == ')') {
+            ++depth;
+        } else if (msl[i] == '(') {
+            if (depth == 0) {
+                paramOpen = i;
+                break;
+            }
+            --depth;
+        }
+    }
+    if (paramOpen == std::string::npos) {
+        return false;
+    }
+    struct ImageParam {
+        std::string name;
+        bool threeComponent = false;   // a coordinate with a z
+        bool layered = false;          // a layer argument after it
+        std::uint32_t slot = 0;
+    };
+    std::vector<ImageParam> params;
+    for (const std::string& param : splitTopLevelCommas(
+             msl.substr(paramOpen + 1, paramEnd - paramOpen - 1))) {
+        const std::size_t textureAttr = param.find("[[texture(");
+        std::uint32_t slot = 0;
+        if (textureAttr == std::string::npos ||
+            !parseUnsignedAfter(param,
+                                textureAttr + std::strlen("[[texture("),
+                                slot)) {
+            continue;
+        }
+        const std::string decl = trimCopy(param.substr(0, textureAttr));
+        std::size_t nameBegin = decl.size();
+        while (nameBegin > 0 && isIdentifierChar(decl[nameBegin - 1])) {
+            --nameBegin;
+        }
+        if (nameBegin == decl.size()) {
+            continue;
+        }
+        const std::string name = decl.substr(nameBegin);
+        const std::string type = trimCopy(decl.substr(0, nameBegin));
+        if (name.rfind("appgl_", 0) == 0 || name.rfind("_appgl_", 0) == 0 ||
+            (type.find("access::read") == std::string::npos &&
+             type.find("access::write") == std::string::npos)) {
+            continue;
+        }
+        ImageParam parsed;
+        parsed.name = name;
+        parsed.slot = slot;
+        parsed.layered = type.rfind("texture2d_array<", 0) == 0;
+        parsed.threeComponent = type.rfind("texture3d<", 0) == 0;
+        if (type.rfind("texture2d<", 0) != 0 && !parsed.layered &&
+            !parsed.threeComponent) {
+            continue;
+        }
+        params.push_back(std::move(parsed));
+    }
+    if (params.empty()) {
+        return false;
+    }
+
+    struct Replacement {
+        std::size_t begin = 0;
+        std::size_t end = 0;
+        std::string text;
+    };
+    std::vector<Replacement> replacements;
+    auto flippedCoordinate = [&](const ImageParam& param,
+                                 const std::string& coordinate) {
+        return std::string(kHelperName) + "(" + coordinate + ", " +
+            param.name + ".get_height(), " + kParamName + "[" +
+            std::to_string(param.slot) + "u])";
+    };
+    auto coordinateConstructor = [](const ImageParam& param,
+                                    const std::string& arg) {
+        const char* const forms2[] = {"uint2(", "int2("};
+        const char* const forms3[] = {"uint3(", "int3("};
+        for (const char* form : param.threeComponent ? forms3 : forms2) {
+            if (arg.rfind(form, 0) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (const ImageParam& param : params) {
+        // name.read(coordinate[, layer]) and name.write(value,
+        // coordinate[, layer]).
+        for (const bool write : {false, true}) {
+            const std::string needle =
+                param.name + (write ? ".write(" : ".read(");
+            const std::size_t coordinateIndex = write ? 1u : 0u;
+            std::size_t pos = 0;
+            while ((pos = msl.find(needle, pos)) != std::string::npos) {
+                if (pos > 0 &&
+                    (isIdentifierChar(msl[pos - 1]) || msl[pos - 1] == '.')) {
+                    pos += needle.size();
+                    continue;
+                }
+                const std::size_t open = pos + needle.size() - 1;
+                std::size_t close = 0;
+                if (!findMatchingParen(msl, open, close)) {
+                    break;
+                }
+                std::vector<std::string> args =
+                    splitTopLevelCommas(msl.substr(open + 1, close - open - 1));
+                for (std::string& arg : args) {
+                    arg = trimCopy(arg);
+                }
+                if (args.size() <= coordinateIndex ||
+                    !coordinateConstructor(param, args[coordinateIndex])) {
+                    pos = close + 1;
+                    continue;
+                }
+                args[coordinateIndex] =
+                    flippedCoordinate(param, args[coordinateIndex]);
+                std::string text = needle;
+                for (std::size_t i = 0; i < args.size(); ++i) {
+                    if (i > 0) {
+                        text += ", ";
+                    }
+                    text += args[i];
+                }
+                text += ")";
+                replacements.push_back({pos, close + 1, std::move(text)});
+                pos = close + 1;
+            }
+        }
+        // The texel index of an atomic's companion buffer:
+        // spvImage2DAtomicCoord(coordinate, name).
+        if (!param.layered && !param.threeComponent) {
+            const std::string needle = "spvImage2DAtomicCoord(";
+            std::size_t pos = 0;
+            while ((pos = msl.find(needle, pos)) != std::string::npos) {
+                if (pos > 0 && isIdentifierChar(msl[pos - 1])) {
+                    pos += needle.size();
+                    continue;
+                }
+                const std::size_t open = pos + needle.size() - 1;
+                std::size_t close = 0;
+                if (!findMatchingParen(msl, open, close)) {
+                    break;
+                }
+                std::vector<std::string> args =
+                    splitTopLevelCommas(msl.substr(open + 1, close - open - 1));
+                for (std::string& arg : args) {
+                    arg = trimCopy(arg);
+                }
+                // The coordinate is the image's own (int2 or uint2).
+                if (args.size() != 2u || args[1] != param.name ||
+                    args[0].empty() ||
+                    args[0].find("...") != std::string::npos) {
+                    pos = close + 1;
+                    continue;
+                }
+                replacements.push_back(
+                    {pos, close + 1,
+                     needle + flippedCoordinate(param, args[0]) + ", " +
+                         args[1] + ")"});
+                pos = close + 1;
+            }
+        }
+    }
+    if (replacements.empty()) {
+        return false;
+    }
+    std::sort(replacements.begin(), replacements.end(),
+              [](const Replacement& a, const Replacement& b) {
+                  return a.begin < b.begin;
+              });
+    std::string rewritten = msl;
+    for (std::size_t i = replacements.size(); i-- > 0;) {
+        // A call nested in another rewritten call keeps its own rewrite and
+        // the outer one is left as it is.
+        const bool containsNext = i + 1 < replacements.size() &&
+            replacements[i + 1].begin < replacements[i].end;
+        if (containsNext) {
+            continue;
+        }
+        rewritten.replace(replacements[i].begin,
+                          replacements[i].end - replacements[i].begin,
+                          replacements[i].text);
+    }
+    if (rewritten.find(std::string(kParamName) + " [[buffer(") ==
+        std::string::npos) {
+        std::size_t rewrittenParamEnd = 0;
+        if (!findMain0ParameterEnd(rewritten, rewrittenParamEnd)) {
+            return false;
+        }
+        const std::uint32_t bufferSlot = chooseFreeBufferSlot(
+            rewritten, kTextureReductionModesPreferredBufferSlot);
+        if (rewritten.find("[[buffer(" + std::to_string(bufferSlot) +
+                           ")]]") != std::string::npos) {
+            return false;
+        }
+        rewritten.insert(rewrittenParamEnd,
+                         ", constant uint* " + std::string(kParamName) +
+                             " [[buffer(" + std::to_string(bufferSlot) +
+                             ")]]");
+    }
+    threadTextureReductionModesThroughHelpers(rewritten, kParamName);
+    const std::string usingNeedle = "using namespace metal;\n";
+    const std::size_t usingPos = rewritten.find(usingNeedle);
+    if (usingPos != std::string::npos) {
+        rewritten.insert(usingPos + usingNeedle.size(), kImageRowOrderHelper);
+    } else {
+        rewritten.insert(0, std::string(kImageRowOrderHelper) + "\n");
+    }
+    msl = std::move(rewritten);
+    return true;
+}
+
 bool rewriteTextureSampleLodBiasArg(const std::string& arg,
                                      const std::string& bufferName,
                                      const std::string& implicitCorrectionName,
@@ -18270,6 +18534,7 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // samples). Only fragment bindings carry the fetch bit.
             if (execModel == spv::ExecutionModelFragment) {
                 (void)injectTexelFetchOrientation(msl);
+                (void)injectImageRowOrderReflection(msl);
             }
         }
 

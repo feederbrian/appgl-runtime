@@ -5775,7 +5775,12 @@ static void buildTextureReductionModes(
         static_cast<std::size_t>(maxTextureBindingSlot(textures)) + 1u,
         static_cast<std::uint32_t>(GL_WEIGHTED_AVERAGE_ARB));
     for (const auto& binding : textures) {
-        if (binding.metalTexture == nullptr || binding.metalSamplerState == nullptr) {
+        // An image unit has no sampler; its word carries only the row-order
+        // bit of its bound level (bit 31, the translator's
+        // kTextureReductionModeSampleYFlipBit), and only when that bit is set.
+        if (binding.metalTexture == nullptr ||
+            (binding.metalSamplerState == nullptr &&
+             (binding.reductionMode & 0x80000000u) == 0u)) {
             continue;
         }
         if (binding.metalSlot >= modes.size()) {
