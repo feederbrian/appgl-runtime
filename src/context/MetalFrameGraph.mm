@@ -32154,8 +32154,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         // The whole target is the viewport: the quad's corners are window
         // coordinates. Window y grows upward from the bottom of the target
-        // for a LOWER_LEFT clip origin, as in encodeImmediateModeDraw.
-        const bool flipY = state.clipOrigin != GL_UPPER_LEFT;
+        // for a LOWER_LEFT clip origin, as in encodeImmediateModeDraw. The
+        // corners are not clip coordinates, so no clip origin applies to
+        // them (GL 4.6 compatibility section 18.1.2); the default
+        // framebuffer keeps its rows top-first under both origins.
+        const bool flipY = state.clipOrigin != GL_UPPER_LEFT || !isFBODraw;
         {
             MTLViewport vp;
             vp.originX = 0.0;
@@ -32261,7 +32264,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         [encoder setVertexBytes:identity.m.data() length:sizeof(float) * 16 atIndex:1];
         const std::uint32_t clipDepthMode = static_cast<std::uint32_t>(GL_ZERO_TO_ONE);
         [encoder setVertexBytes:&clipDepthMode length:sizeof(clipDepthMode) atIndex:2];
-        const std::uint32_t clipOrigin = static_cast<std::uint32_t>(state.clipOrigin);
+        const std::uint32_t clipOrigin = static_cast<std::uint32_t>(
+            flipY ? GL_LOWER_LEFT : state.clipOrigin);
         [encoder setVertexBytes:&clipOrigin length:sizeof(clipOrigin) atIndex:3];
 
         // The fragment state block of the fixed-function functions
@@ -33020,7 +33024,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         float viewportOffsetY = 0.0f;
         bool viewportMapped = false;
         if (info.viewportWidth > 0 && info.viewportHeight > 0 && rtWidth > 0 &&
-            rtHeight > 0 && info.clipOrigin != GL_UPPER_LEFT) {
+            rtHeight > 0 &&
+            (info.clipOrigin != GL_UPPER_LEFT || upperLeftInClipSpace)) {
             const double fullX = static_cast<double>(info.viewportX);
             const double fullY = static_cast<double>(info.viewportY);
             const double fullW = static_cast<double>(info.viewportWidth);
@@ -33158,10 +33163,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // gain those multiples of its last row.
         Matrix4 mvp = info.mvp;
         if (viewportMapped) {
+            // The vertex function negates y after this matrix under the
+            // UPPER_LEFT origin, so the y offset is folded in negated there.
+            const float offsetY =
+                upperLeftInClipSpace ? -viewportOffsetY : viewportOffsetY;
             for (std::size_t column = 0; column < 4; ++column) {
                 float* c = mvp.m.data() + column * 4;
                 c[0] = viewportScaleX * c[0] + viewportOffsetX * c[3];
-                c[1] = viewportScaleY * c[1] + viewportOffsetY * c[3];
+                c[1] = viewportScaleY * c[1] + offsetY * c[3];
             }
         }
         [encoder setVertexBytes:mvp.m.data() length:sizeof(float) * 16 atIndex:1];
@@ -37281,15 +37290,27 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         // GL 4.6 core sections 13.7 and 13.8.1: the evaluation stage's text
         // maps z for the clip depth mode of its link; a draw under the other
-        // mode takes the variant with the mapping written or removed.
+        // mode takes the variant with the mapping written or removed. A draw
+        // into the default framebuffer under the UPPER_LEFT origin takes yd's
+        // sign there too and maps its window coordinates as under LOWER_LEFT
+        // (see translatedDrawMapsUpperLeftInClipSpace).
+        const bool tessUpperLeftDraw =
+            info.clipOrigin == GL_UPPER_LEFT && info.fboColorTexture == nullptr;
+        bool tessUpperLeftInClipSpace = false;
         std::string clipControlTessEvalMSL;
         if (info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
-            info.clipDepthMode == GL_ZERO_TO_ONE) {
+            info.clipDepthMode == GL_ZERO_TO_ONE || tessUpperLeftDraw) {
+            const bool mapDepth =
+                (info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
+                 info.clipDepthMode == GL_ZERO_TO_ONE)
+                    ? info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE
+                    : translatedVertexMslMapsDepthNegativeOneToOne(
+                          *tessEvalSource);
             clipControlTessEvalMSL = translatedVertexMslWithClipControlEpilogue(
                 *tessEvalSource,
-                info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE,
-                false,
-                nullptr);
+                mapDepth,
+                tessUpperLeftDraw,
+                &tessUpperLeftInClipSpace);
             if (!clipControlTessEvalMSL.empty()) {
                 tessEvalSource = &clipControlTessEvalMSL;
             }
@@ -37580,12 +37601,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             hasPendingClear = false;
         }
 
-        // The pass's sample positions: the viewport below is converted under
-        // LOWER_LEFT only.
+        // The pass's sample positions, whose y follows the rows the draw
+        // stores: window order where the UPPER_LEFT origin leaves the
+        // viewport below unconverted, top-first where it is converted.
         applyPassSampleLocations(
             pass,
             PassSampleLocations{info.sampleLocations,
-                                info.clipOrigin == GL_UPPER_LEFT},
+                                info.clipOrigin == GL_UPPER_LEFT &&
+                                    !tessUpperLeftInClipSpace},
             info.multisampleRasterizationEnabled);
         const NSInteger occlusionOffset = armOcclusionPass(pass);
         id<MTLRenderCommandEncoder> enc =
@@ -37599,7 +37622,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // — replicate that here. For Phase 2 we treat the FBO height
         // as the color texture's height.
         const double fbHeight = (double)colorTex.height;
-        const bool flipY = (info.clipOrigin != GL_UPPER_LEFT);
+        const bool flipY =
+            info.clipOrigin != GL_UPPER_LEFT || tessUpperLeftInClipSpace;
         if (info.viewportArrayCount > 1) {
             MTLViewport viewports[TranslatedDrawInfo::kMaxDrawViewports];
             for (std::size_t i = 0; i < info.viewportArrayCount; ++i) {
@@ -37695,8 +37719,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             [enc setCullMode:MTLCullModeNone];
         }
         [enc setFrontFacingWinding:
-            (info.frontFace == GL_CW) ? MTLWindingClockwise
-                                       : MTLWindingCounterClockwise];
+            frontFacingWindingForClipControl(info.frontFace,
+                                             tessUpperLeftInClipSpace)];
         [enc setTriangleFillMode:
             info.wireframe ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
         appglSetDepthClipModeForDraw(enc, info.depthClampEnabled, "tessellation");
