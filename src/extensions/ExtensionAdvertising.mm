@@ -1091,7 +1091,7 @@ bool mesaPackInvertRequested() {
 bool nvAlphaToCoverageDitherControlRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-alpha-to-coverage-dither-control", {},
-        {"APPGL_ADVERTISE_NV_ALPHA_TO_COVERAGE_DITHER_CONTROL"}, false);
+        {"APPGL_ADVERTISE_NV_ALPHA_TO_COVERAGE_DITHER_CONTROL"}, true);
     return enabled;
 }
 

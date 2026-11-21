@@ -227,7 +227,7 @@ bool mesaPackInvertRequested();
 // appglGetProcAddress resolves the command to null and the command returns at
 // once if called through its exported symbol. The extension adds nothing to
 // the shading language.
-// False unless APPGL_ADVERTISE_NV_ALPHA_TO_COVERAGE_DITHER_CONTROL=1.
+// True unless APPGL_ADVERTISE_NV_ALPHA_TO_COVERAGE_DITHER_CONTROL=0.
 bool nvAlphaToCoverageDitherControlRequested();
 
 // GL_EXT_framebuffer_multisample_blit_scaled: SCALED_RESOLVE_FASTEST_EXT
