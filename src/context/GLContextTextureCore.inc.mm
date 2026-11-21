@@ -4353,9 +4353,23 @@ static void traceLevelRangeChange(GLuint textureName,
     std::fflush(stderr);
 }
 
+// AMD_seamless_cubemap_per_texture: TEXTURE_CUBE_MAP_SEAMLESS is a
+// parameter of cube map textures; TexParameter and GetTexParameter generate
+// INVALID_ENUM for it with any other target (the extension's errors). While
+// the extension is not advertised the name is unknown and refused as such.
+static bool seamlessParameterRefusedForTarget(GLenum target, GLenum pname) {
+    return pname == GL_TEXTURE_CUBE_MAP_SEAMLESS &&
+           extensions::amdSeamlessCubemapPerTextureRequested() &&
+           target != GL_TEXTURE_CUBE_MAP;
+}
+
 bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* params, bool normalizedBorderColor) {
     if (impl_->state) {
         impl_->state->bumpDomain(appgl::GLStateTracker::kDomainTexture);  // C51/C52(a)
+    }
+    if (seamlessParameterRefusedForTarget(target, pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
     }
     // GL 4.6 §8.10 target-aware validation runs FIRST — before the
     // "default texture" accommodation — so spec-violating
@@ -4624,6 +4638,10 @@ bool GLContext::texParameterFloat(GLenum target, GLenum pname, const GLfloat* pa
     if (impl_->state) {
         impl_->state->bumpDomain(appgl::GLStateTracker::kDomainTexture);  // C51/C52(a)
     }
+    if (seamlessParameterRefusedForTarget(target, pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     // GL 4.6 §8.10 target-aware validation runs FIRST — see
     // texParameterInteger for the rationale.
     if (params != nullptr) {
@@ -4809,6 +4827,10 @@ bool GLContext::texParameterFloat(GLenum target, GLenum pname, const GLfloat* pa
 }
 
 bool GLContext::getTexParameterInteger(GLenum target, GLenum pname, GLint* params, bool normalizedBorderColor) {
+    if (seamlessParameterRefusedForTarget(target, pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     {
         ExtensionContext extensionContext(*this);
         const auto& sparseHooks = extensions::ExtensionRegistry::sparseTextureHooks();
@@ -4944,6 +4966,10 @@ bool GLContext::getTexParameterUnsignedInteger(GLenum target, GLenum pname, GLui
 }
 
 bool GLContext::getTexParameterFloat(GLenum target, GLenum pname, GLfloat* params) {
+    if (seamlessParameterRefusedForTarget(target, pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     // Storage-state / enum-valued pnames (GL 4.6 §8.11) that only
     // the integer getter handles — route through that path and
     // convert to float, instead of letting the per-params float

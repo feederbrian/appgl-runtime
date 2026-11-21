@@ -302,6 +302,15 @@ bool arbPointParametersRequested();
 // True unless APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS=0.
 bool extTextureLodBiasRequested();
 
+// GL_AMD_seamless_cubemap_per_texture: TEXTURE_CUBE_MAP_SEAMLESS as a
+// parameter of cube map textures and of sampler objects, with which the
+// lookups of a cube map are seamless while the global enable of the same
+// name is off (GL 4.6 section 8.13.1), in either profile. False unless
+// APPGL_ADVERTISE_AMD_SEAMLESS_CUBEMAP_PER_TEXTURE=1: while it is false the
+// name is not advertised, its shading-language macro is undefined and the
+// texture and sampler commands refuse the parameter with INVALID_ENUM.
+bool amdSeamlessCubemapPerTextureRequested();
+
 // GL_ARB_vertex_array_bgra: BGRA as the size of a generic vertex array and of
 // the colour and secondary colour arrays (four values per element, read in
 // memory as blue, green, red and alpha: GL 4.6 core section 10.3.2,

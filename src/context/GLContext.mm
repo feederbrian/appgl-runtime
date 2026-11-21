@@ -9574,6 +9574,8 @@ static bool isValidTexParameterEnumValue(GLenum pname, GLint v) {
             return v == GL_MIN || v == GL_WEIGHTED_AVERAGE_ARB || v == GL_MAX;
         case GL_TEXTURE_SRGB_DECODE_EXT:
             return v == GL_DECODE_EXT || v == GL_SKIP_DECODE_EXT;
+        case GL_TEXTURE_CUBE_MAP_SEAMLESS:
+            return v == GL_FALSE || v == GL_TRUE;
         case GL_DEPTH_STENCIL_TEXTURE_MODE:
             return v == GL_DEPTH_COMPONENT || v == GL_STENCIL_INDEX;
         case GL_DEPTH_TEXTURE_MODE:
@@ -9716,6 +9718,16 @@ bool setTextureParameterInteger(GLTextureParameters& params, GLenum pname, const
                 return false;
             }
             params.srgbDecode = values[0];
+            return true;
+        // AMD_seamless_cubemap_per_texture: a parameter of cube map textures
+        // and of sampler objects while the extension is advertised, an
+        // unknown name otherwise; the value was checked above (INVALID_ENUM
+        // for any value but TRUE and FALSE).
+        case GL_TEXTURE_CUBE_MAP_SEAMLESS:
+            if (!extensions::amdSeamlessCubemapPerTextureRequested()) {
+                return false;
+            }
+            params.cubeMapSeamless = values[0];
             return true;
         default:
             return false;
@@ -9879,6 +9891,12 @@ bool getTextureParameterInteger(const GLTextureParameters& params, GLenum pname,
                 return false;
             }
             values[0] = params.srgbDecode;
+            return true;
+        case GL_TEXTURE_CUBE_MAP_SEAMLESS:
+            if (!extensions::amdSeamlessCubemapPerTextureRequested()) {
+                return false;
+            }
+            values[0] = params.cubeMapSeamless;
             return true;
         default:
             return false;
@@ -23580,7 +23598,9 @@ struct GLContext::Impl {
                         boundTex.sampleCount <= 1 &&
                         binding.metalTexture != texObject->metalTexture;
                     if (depthFamily && cubeFamily &&
-                        !state->isEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS)) {
+                        !state->isEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) &&
+                        samplerParamsForCompleteness->cubeMapSeamless ==
+                            GL_FALSE) {
                         binding.compareFlags |=
                             kDepthCompareFlagClampCubeFace;
                     } else if (depthFamily && !servedByFlipCopy &&
@@ -43876,6 +43896,7 @@ fragment float4 appgl_scaled_resolve_array_fs(
                 params.maxAnisotropy = sampler->params.maxAnisotropy;
                 params.reductionMode = sampler->params.reductionMode;
                 params.srgbDecode = sampler->params.srgbDecode;
+                params.cubeMapSeamless = sampler->params.cubeMapSeamless;
             }
         }
         return params;

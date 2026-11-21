@@ -920,6 +920,13 @@ bool extTextureLodBiasRequested() {
     return enabled;
 }
 
+bool amdSeamlessCubemapPerTextureRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-amd-seamless-cubemap-per-texture", {},
+        {"APPGL_ADVERTISE_AMD_SEAMLESS_CUBEMAP_PER_TEXTURE"}, false);
+    return enabled;
+}
+
 bool arbVertexArrayBgraRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-vertex-array-bgra", {},

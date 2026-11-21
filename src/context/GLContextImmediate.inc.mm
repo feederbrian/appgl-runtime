@@ -10874,10 +10874,14 @@ void GLContext::endImmediate() {
         info.textureWrapR = fixedFunctionTextureParams.wrapR;
         // GL 4.6 compatibility section 8.13.1: with seamless filtering
         // disabled a cube map lookup keeps to the selected face; the
-        // fragment function does so exactly for CLAMP_TO_EDGE.
+        // fragment function does so exactly for CLAMP_TO_EDGE. Filtering
+        // is seamless while the global enable is on or the texture's (or
+        // its unit's sampler object's) TEXTURE_CUBE_MAP_SEAMLESS is TRUE
+        // (AMD_seamless_cubemap_per_texture).
         info.textureCubeFaceClamp =
             fixedFunctionTextureTarget == GL_TEXTURE_CUBE_MAP &&
             !impl_->state->isEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) &&
+            fixedFunctionTextureParams.cubeMapSeamless == GL_FALSE &&
             fixedFunctionTextureParams.wrapS == GL_CLAMP_TO_EDGE &&
             fixedFunctionTextureParams.wrapT == GL_CLAMP_TO_EDGE;
         info.textureMinFilter = fixedFunctionTextureParams.minFilter;
@@ -14354,6 +14358,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             info.textureCubeFaceClamp =
                 fixedFunctionTextureTarget == GL_TEXTURE_CUBE_MAP &&
                 !impl_->state->isEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) &&
+                fixedFunctionTextureParams.cubeMapSeamless == GL_FALSE &&
                 fixedFunctionTextureParams.wrapS == GL_CLAMP_TO_EDGE &&
                 fixedFunctionTextureParams.wrapT == GL_CLAMP_TO_EDGE;
             info.textureMinFilter = fixedFunctionTextureParams.minFilter;

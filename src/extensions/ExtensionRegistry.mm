@@ -385,6 +385,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (extBgraRequested()) {
         appendExtensionIfMissing(state, "GL_EXT_bgra");
     }
+    // GL_AMD_seamless_cubemap_per_texture, in either profile, while its
+    // flag is on: the seamless parameter of cube maps and samplers.
+    if (amdSeamlessCubemapPerTextureRequested()) {
+        appendExtensionIfMissing(state, "GL_AMD_seamless_cubemap_per_texture");
+    }
     // GL_NV_compute_shader_derivatives, in either profile, while its flag is
     // on: the front end honours the directive and keeps the macro exactly
     // while the name is in this list.

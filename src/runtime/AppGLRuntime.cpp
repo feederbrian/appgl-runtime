@@ -1966,6 +1966,11 @@ bool isValidTextureParameterPname(GLenum pname) {
         // advertised.
         case GL_TEXTURE_SRGB_DECODE_EXT:
             return extensions::extTextureSRGBDecodeRequested();
+        // AMD_seamless_cubemap_per_texture: a parameter name while the
+        // extension is advertised (the context refuses it for a target
+        // other than TEXTURE_CUBE_MAP).
+        case GL_TEXTURE_CUBE_MAP_SEAMLESS:
+            return extensions::amdSeamlessCubemapPerTextureRequested();
         default:
             return false;
     }
@@ -1991,6 +1996,10 @@ bool isValidSamplerParameterPname(GLenum pname) {
         // extension is advertised.
         case GL_TEXTURE_SRGB_DECODE_EXT:
             return extensions::extTextureSRGBDecodeRequested();
+        // AMD_seamless_cubemap_per_texture: a parameter of sampler objects
+        // while the extension is advertised, as of cube map textures.
+        case GL_TEXTURE_CUBE_MAP_SEAMLESS:
+            return extensions::amdSeamlessCubemapPerTextureRequested();
         default:
             return false;
     }
@@ -2053,6 +2062,10 @@ bool validateTextureParameterValues(GLenum pname, const GLint* params) {
         // DECODE_EXT and SKIP_DECODE_EXT.
         case GL_TEXTURE_SRGB_DECODE_EXT:
             return params[0] == GL_DECODE_EXT || params[0] == GL_SKIP_DECODE_EXT;
+        // AMD_seamless_cubemap_per_texture: INVALID_ENUM for a value other
+        // than TRUE and FALSE.
+        case GL_TEXTURE_CUBE_MAP_SEAMLESS:
+            return params[0] == GL_FALSE || params[0] == GL_TRUE;
         case GL_TEXTURE_SPARSE_ARB:
             return params[0] == GL_FALSE || params[0] == GL_TRUE;
         case GL_VIRTUAL_PAGE_SIZE_INDEX_ARB:

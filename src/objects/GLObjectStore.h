@@ -359,6 +359,13 @@ struct GLTextureParameters {
     // object; a lookup through a unit with a bound sampler object takes the
     // sampler's value. Ignored for every other internal format.
     GLint srgbDecode = GL_DECODE_EXT;
+    // AMD_seamless_cubemap_per_texture: TRUE makes the lookups of a cube map
+    // seamless (section 8.13.1) whatever the global TEXTURE_CUBE_MAP_SEAMLESS
+    // enable says. State of cube map texture objects and of sampler objects;
+    // a lookup through a unit with a bound sampler object takes the
+    // sampler's value, and the value of a sampler object bound with a
+    // texture of another target is ignored.
+    GLint cubeMapSeamless = GL_FALSE;
 };
 
 // The sampler state a texture object starts with depends on the target it
