@@ -4830,6 +4830,18 @@ typedef void(APIENTRY *GLVULKANPROCNV)(void);
 #ifndef GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT
 #define GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT 0x959F
 #endif
+#ifndef GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV
+#define GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV 0x934D
+#endif
+#ifndef GL_ALPHA_TO_COVERAGE_DITHER_ENABLE_NV
+#define GL_ALPHA_TO_COVERAGE_DITHER_ENABLE_NV 0x934E
+#endif
+#ifndef GL_ALPHA_TO_COVERAGE_DITHER_DISABLE_NV
+#define GL_ALPHA_TO_COVERAGE_DITHER_DISABLE_NV 0x934F
+#endif
+#ifndef GL_ALPHA_TO_COVERAGE_DITHER_MODE_NV
+#define GL_ALPHA_TO_COVERAGE_DITHER_MODE_NV 0x92BF
+#endif
 #ifndef GL_SAMPLE_LOCATION_SUBPIXEL_BITS_ARB
 #define GL_SAMPLE_LOCATION_SUBPIXEL_BITS_ARB 0x933D
 #endif
@@ -5765,6 +5777,7 @@ typedef void (APIENTRYP PFNGLGETNAMEDPROGRAMSTRINGEXTPROC)(GLuint program, GLenu
 typedef void (APIENTRYP PFNGLFRAMEBUFFERFETCHBARRIEREXTPROC)(void);
 typedef void (APIENTRYP PFNGLPRIMITIVERESTARTNVPROC)(void);
 typedef void (APIENTRYP PFNGLPRIMITIVERESTARTINDEXNVPROC)(GLuint index);
+typedef void (APIENTRYP PFNGLALPHATOCOVERAGEDITHERCONTROLNVPROC)(GLenum mode);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
 typedef void (APIENTRYP PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
 typedef void (APIENTRYP PFNGLEVALUATEDEPTHVALUESARBPROC)(void);
@@ -6576,6 +6589,7 @@ GLAPI void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum target, GL
 GLAPI void APIENTRY glFramebufferFetchBarrierEXT(void);
 GLAPI void APIENTRY glPrimitiveRestartNV(void);
 GLAPI void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
+GLAPI void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode);
 GLAPI void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
 GLAPI void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
 GLAPI void APIENTRY glEvaluateDepthValuesARB(void);

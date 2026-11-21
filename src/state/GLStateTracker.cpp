@@ -1213,6 +1213,14 @@ GLbitfield GLStateTracker::sampleMask(GLuint index) const {
     return sampleMasks_[index];
 }
 
+void GLStateTracker::setAlphaToCoverageDitherMode(GLenum mode) {
+    alphaToCoverageDitherMode_ = mode;
+}
+
+GLenum GLStateTracker::alphaToCoverageDitherMode() const {
+    return alphaToCoverageDitherMode_;
+}
+
 void GLStateTracker::setDepthFunc(GLenum func) {
     depth_.func = func;
     markDirty(DirtyBit::DepthStencilState);

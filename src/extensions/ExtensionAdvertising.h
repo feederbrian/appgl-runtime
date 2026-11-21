@@ -219,6 +219,17 @@ bool nvPrimitiveRestartAvailable();
 // image is packed bottom to top.
 bool mesaPackInvertRequested();
 
+// GL_NV_alpha_to_coverage_dither_control: AlphaToCoverageDitherControlNV and
+// ALPHA_TO_COVERAGE_DITHER_MODE_NV, the kind of conversion alpha to coverage
+// makes of a fragment's alpha (the extension's change to section 17.3.1 of
+// GL 4.6 core), with the Get commands, in either profile. While it is false
+// the name is not advertised, the state name is unknown to every entry point,
+// appglGetProcAddress resolves the command to null and the command returns at
+// once if called through its exported symbol. The extension adds nothing to
+// the shading language.
+// False unless APPGL_ADVERTISE_NV_ALPHA_TO_COVERAGE_DITHER_CONTROL=1.
+bool nvAlphaToCoverageDitherControlRequested();
+
 // GL_EXT_framebuffer_multisample_blit_scaled: SCALED_RESOLVE_FASTEST_EXT
 // and SCALED_RESOLVE_NICEST_EXT, the BlitFramebuffer filters that resolve
 // the samples of a multisample read framebuffer into a single-sample draw

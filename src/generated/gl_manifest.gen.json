@@ -7010,6 +7010,15 @@
       "notes": ""
     },
     {
+      "name": "glAlphaToCoverageDitherControlNV",
+      "subsystem": "context and state",
+      "introducedVersion": "GL_NV_alpha_to_coverage_dither_control",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glFramebufferSampleLocationsfvARB",
       "subsystem": "framebuffers and renderbuffers",
       "introducedVersion": "GL_ARB_sample_locations",

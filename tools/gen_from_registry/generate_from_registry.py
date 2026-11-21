@@ -1499,6 +1499,16 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_NV_primitive_restart",
         ("appgl::extensions", "nvPrimitiveRestartAvailable"),
     ),
+    # GL_NV_alpha_to_coverage_dither_control (its New Procedures and
+    # Functions): the dither mode of alpha to coverage, behind the
+    # extension's own launch flag (src/extensions/ExtensionAdvertising.h).
+    (
+        "glAlphaToCoverageDitherControlNV",
+        "void",
+        "GLenum mode",
+        "GL_NV_alpha_to_coverage_dither_control",
+        ("appgl::extensions", "nvAlphaToCoverageDitherControlRequested"),
+    ),
     # GL_ARB_sample_locations (its New Procedures and Functions): a
     # framebuffer's programmable sample locations and the evaluation of its
     # depth values at them, behind the extension's own launch flag
@@ -1965,6 +1975,12 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_TASK_SUBROUTINE_UNIFORM_EXT", "0x957F"),
     ("GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_MESH_SHADER_EXT", "0x959E"),
     ("GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT", "0x959F"),
+    # GL_NV_alpha_to_coverage_dither_control: the three modes and the state
+    # value.
+    ("GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV", "0x934D"),
+    ("GL_ALPHA_TO_COVERAGE_DITHER_ENABLE_NV", "0x934E"),
+    ("GL_ALPHA_TO_COVERAGE_DITHER_DISABLE_NV", "0x934F"),
+    ("GL_ALPHA_TO_COVERAGE_DITHER_MODE_NV", "0x92BF"),
     # GL_ARB_sample_locations: the queries of the sample location grid and
     # table, the programmable location of GetMultisamplefv (SAMPLE_LOCATION_ARB
     # is SAMPLE_POSITION) and the two framebuffer parameters.
@@ -3311,6 +3327,7 @@ def classify_subsystem(name: str) -> str:
         return "vertex input and drawing"
 
     state_prefixes = (
+        "glAlphaToCoverageDitherControl",
         "glBlend",
         "glClampColor",
         "glClear",

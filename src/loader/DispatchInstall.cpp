@@ -1153,6 +1153,13 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     coverage.markImplemented(FunctionId::glPrimitiveRestartIndexNV,
                              "GL_NV_primitive_restart command.");
 
+    // GL_NV_alpha_to_coverage_dither_control. appglGetProcAddress resolves
+    // its command only while the extension is requested at launch
+    // (extensions::nvAlphaToCoverageDitherControlRequested).
+    dispatch.glAlphaToCoverageDitherControlNV = &impl::glAlphaToCoverageDitherControlNV;
+    coverage.markImplemented(FunctionId::glAlphaToCoverageDitherControlNV,
+                             "GL_NV_alpha_to_coverage_dither_control command.");
+
     // GL_ARB_sample_locations. appglGetProcAddress resolves its three
     // commands only while the extension is requested at launch
     // (extensions::arbSampleLocationsRequested).

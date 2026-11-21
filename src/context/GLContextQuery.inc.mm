@@ -864,6 +864,20 @@ static bool queryDepthClampSeparateState(const GLStateTracker& state,
     return true;
 }
 
+/* GL_NV_alpha_to_coverage_dither_control: ALPHA_TO_COVERAGE_DITHER_MODE_NV,
+ * an enumerated value of the multisample state (the extension's addition to
+ * table 23.11), while the extension is advertised; otherwise the name is
+ * unknown. */
+static bool queryAlphaToCoverageDitherState(const GLStateTracker& state,
+                                            GLenum pname, GLdouble& value) {
+    if (pname != GL_ALPHA_TO_COVERAGE_DITHER_MODE_NV ||
+        !extensions::nvAlphaToCoverageDitherControlRequested()) {
+        return false;
+    }
+    value = static_cast<GLdouble>(state.alphaToCoverageDitherMode());
+    return true;
+}
+
 /* GL_ARB_sample_locations' implementation-dependent and framebuffer state
  * (the extension's New State), while the extension is advertised; otherwise
  * the names are unknown. Locations are rounded to sixteenths of a pixel, the
@@ -986,6 +1000,15 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         if (data != nullptr &&
             queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
             data[0] = depthClampPlane != 0.0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
+    {
+        // GL_NV_alpha_to_coverage_dither_control's dither mode.
+        GLdouble ditherMode = 0.0;
+        if (data != nullptr &&
+            queryAlphaToCoverageDitherState(*impl_->state, pname, ditherMode)) {
+            data[0] = ditherMode != 0.0 ? GL_TRUE : GL_FALSE;
             return true;
         }
     }
@@ -1282,6 +1305,15 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         if (data != nullptr &&
             queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
             data[0] = static_cast<GLint>(depthClampPlane);
+            return true;
+        }
+    }
+    {
+        // GL_NV_alpha_to_coverage_dither_control's dither mode.
+        GLdouble ditherMode = 0.0;
+        if (data != nullptr &&
+            queryAlphaToCoverageDitherState(*impl_->state, pname, ditherMode)) {
+            data[0] = static_cast<GLint>(ditherMode);
             return true;
         }
     }
@@ -1973,6 +2005,15 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         }
     }
     {
+        // GL_NV_alpha_to_coverage_dither_control's dither mode.
+        GLdouble ditherMode = 0.0;
+        if (data != nullptr &&
+            queryAlphaToCoverageDitherState(*impl_->state, pname, ditherMode)) {
+            data[0] = static_cast<GLint64>(ditherMode);
+            return true;
+        }
+    }
+    {
         // GL_ARB_sample_locations' state values.
         GLdouble sampleLocationState = 0.0;
         if (data != nullptr &&
@@ -2519,6 +2560,15 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
         }
     }
     {
+        // GL_NV_alpha_to_coverage_dither_control's dither mode.
+        GLdouble ditherMode = 0.0;
+        if (data != nullptr &&
+            queryAlphaToCoverageDitherState(*impl_->state, pname, ditherMode)) {
+            data[0] = static_cast<GLfloat>(ditherMode);
+            return true;
+        }
+    }
+    {
         // GL_ARB_sample_locations' state values.
         GLdouble sampleLocationState = 0.0;
         if (data != nullptr &&
@@ -2802,6 +2852,15 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         if (data != nullptr &&
             queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
             data[0] = depthClampPlane;
+            return true;
+        }
+    }
+    {
+        // GL_NV_alpha_to_coverage_dither_control's dither mode.
+        GLdouble ditherMode = 0.0;
+        if (data != nullptr &&
+            queryAlphaToCoverageDitherState(*impl_->state, pname, ditherMode)) {
+            data[0] = ditherMode;
             return true;
         }
     }

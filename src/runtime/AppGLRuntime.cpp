@@ -8173,6 +8173,24 @@ void APIENTRY glMinSampleShading(GLfloat value) {
     markStateFunction(FunctionId::glMinSampleShading, "Minimum sample shading value is tracked.");
 }
 
+// GL_NV_alpha_to_coverage_dither_control: the kind of conversion alpha to
+// coverage makes (GLContextState.inc.mm). appglGetProcAddress resolves the
+// command only while extensions::nvAlphaToCoverageDitherControlRequested() is
+// true; while it is false a call through the exported symbol returns at once.
+void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode) {
+    if (!extensions::nvAlphaToCoverageDitherControlRequested()) {
+        return;
+    }
+    auto* context = requireCurrentContext("glAlphaToCoverageDitherControlNV");
+    if (context == nullptr) {
+        return;
+    }
+    if (context->setAlphaToCoverageDitherControl(mode)) {
+        markStateFunction(FunctionId::glAlphaToCoverageDitherControlNV,
+                          "AlphaToCoverageDitherControlNV sets the dither mode of alpha to coverage.");
+    }
+}
+
 void APIENTRY glBlendColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha) {
     auto* context = requireCurrentContext("glBlendColor");
     if (context == nullptr) {

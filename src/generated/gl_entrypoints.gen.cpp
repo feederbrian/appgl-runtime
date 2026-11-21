@@ -6955,6 +6955,15 @@ extern "C" void APIENTRY glPrimitiveRestartIndexNV(GLuint index) {
     appgl::unimplementedReturn<void>(appgl::FunctionId::glPrimitiveRestartIndexNV, "glPrimitiveRestartIndexNV");
 }
 
+extern "C" void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaToCoverageDitherControlNV, "glAlphaToCoverageDitherControlNV");
+    if (auto fn = appgl::Runtime::shared().dispatch().glAlphaToCoverageDitherControlNV) {
+        fn(mode);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glAlphaToCoverageDitherControlNV, "glAlphaToCoverageDitherControlNV");
+}
+
 extern "C" void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat *v) {
     appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferSampleLocationsfvARB, "glFramebufferSampleLocationsfvARB");
     if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferSampleLocationsfvARB) {

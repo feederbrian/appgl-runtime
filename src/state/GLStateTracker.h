@@ -321,6 +321,12 @@ public:
     GLbitfield sampleCoverageMask() const;
     void setSampleMask(GLuint index, GLbitfield mask);
     GLbitfield sampleMask(GLuint index) const;
+    // GL_NV_alpha_to_coverage_dither_control: ALPHA_TO_COVERAGE_DITHER_MODE_NV,
+    // the kind of conversion alpha to coverage makes of a fragment's alpha
+    // (GL 4.6 core section 17.3.1, the extension's change to it); initially
+    // ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV. The caller checks the mode.
+    void setAlphaToCoverageDitherMode(GLenum mode);
+    GLenum alphaToCoverageDitherMode() const;
 
     void setDepthFunc(GLenum func);
     void setDepthMask(GLboolean flag);
@@ -553,6 +559,7 @@ private:
     GLfloat sampleCoverageValue_ = 1.0f;
     GLboolean sampleCoverageInvert_ = GL_FALSE;
     std::array<GLbitfield, 1> sampleMasks_ = {~0u};
+    GLenum alphaToCoverageDitherMode_ = GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV;
     GLDepthState depth_;
     GLStencilState stencil_;
     GLRasterState raster_;

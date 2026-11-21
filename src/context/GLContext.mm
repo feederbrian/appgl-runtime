@@ -44305,6 +44305,10 @@ fragment float4 appgl_scaled_resolve_array_fs(
         bool hasSampleCoverageValues = false;
         GLfloat sampleCoverageValue = 1.0f;
         GLboolean sampleCoverageInvert = GL_FALSE;
+        // GL_MULTISAMPLE_BIT also saves GL_NV_alpha_to_coverage_dither_control's
+        // ALPHA_TO_COVERAGE_DITHER_MODE_NV, a value of the multisample table
+        // (its addition to table 23.11; compatibility table 23.16's group).
+        GLenum alphaToCoverageDitherMode = GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV;
         // GL_FRAMEBUFFER_SRGB belongs to both GL_ENABLE_BIT and
         // GL_COLOR_BUFFER_BIT for compatibility glPushAttrib/glPopAttrib.
         bool hasFramebufferSrgb = false;

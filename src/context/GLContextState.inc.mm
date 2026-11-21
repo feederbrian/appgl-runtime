@@ -516,6 +516,35 @@ void GLContext::setMinSampleShading(GLfloat value) {
     impl_->state->setMinSampleShading(value);
 }
 
+// GL_NV_alpha_to_coverage_dither_control: mode is
+// ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV, ALPHA_TO_COVERAGE_DITHER_ENABLE_NV or
+// ALPHA_TO_COVERAGE_DITHER_DISABLE_NV, else INVALID_ENUM (GL 4.6 core section
+// 2.3.1). The command is a rendering state command, compiled into a display
+// list as PolygonOffset is (the compatibility profile's section 21.4.1 does not
+// name it among the commands a list executes at once); the call is checked
+// when the list executes.
+bool GLContext::setAlphaToCoverageDitherControl(GLenum mode) {
+    if (recordDisplayListCallback([mode](GLContext& replayContext) {
+            replayContext.setAlphaToCoverageDitherControl(mode);
+        })) {
+        return true;
+    }
+    if (impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, "glAlphaToCoverageDitherControlNV",
+                  "cannot be called inside glBegin/glEnd");
+        return false;
+    }
+    if (mode != GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV &&
+        mode != GL_ALPHA_TO_COVERAGE_DITHER_ENABLE_NV &&
+        mode != GL_ALPHA_TO_COVERAGE_DITHER_DISABLE_NV) {
+        pushError(GL_INVALID_ENUM, "glAlphaToCoverageDitherControlNV",
+                  "mode is not a dither mode of alpha to coverage");
+        return false;
+    }
+    impl_->state->setAlphaToCoverageDitherMode(mode);
+    return true;
+}
+
 void GLContext::setDepthFunc(GLenum func) {
     impl_->state->setDepthFunc(func);
 }

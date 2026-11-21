@@ -124,6 +124,10 @@ public:
     void setColorMask(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
     void setColorMaski(GLuint index, GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
     void setMinSampleShading(GLfloat value);
+    // GL_NV_alpha_to_coverage_dither_control: AlphaToCoverageDitherControlNV,
+    // placed in a display list under construction; false when it raised an
+    // error.
+    bool setAlphaToCoverageDitherControl(GLenum mode);
     void setDepthFunc(GLenum func);
     void setDepthMask(GLboolean flag);
     void setStencilFuncSeparate(GLenum face, GLenum func, GLint ref, GLuint mask);

@@ -1088,6 +1088,13 @@ bool mesaPackInvertRequested() {
     return enabled;
 }
 
+bool nvAlphaToCoverageDitherControlRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-alpha-to-coverage-dither-control", {},
+        {"APPGL_ADVERTISE_NV_ALPHA_TO_COVERAGE_DITHER_CONTROL"}, false);
+    return enabled;
+}
+
 bool extFramebufferMultisampleBlitScaledRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-framebuffer-multisample-blit-scaled", {},

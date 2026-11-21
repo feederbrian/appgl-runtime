@@ -4975,6 +4975,8 @@ void GLContext::pushAttribCompat(GLbitfield mask) {
         snapshot.hasSampleCoverageValues = true;
         snapshot.sampleCoverageValue = impl_->state->sampleCoverageValue();
         snapshot.sampleCoverageInvert = impl_->state->sampleCoverageInvert();
+        snapshot.alphaToCoverageDitherMode =
+            impl_->state->alphaToCoverageDitherMode();
     }
     if ((mask & (GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT)) != 0) {
         snapshot.hasFramebufferSrgb = true;
@@ -5034,6 +5036,8 @@ void GLContext::popAttribCompat() {
     if (snapshot.hasSampleCoverageValues) {
         impl_->state->setSampleCoverage(snapshot.sampleCoverageValue,
                                         snapshot.sampleCoverageInvert);
+        impl_->state->setAlphaToCoverageDitherMode(
+            snapshot.alphaToCoverageDitherMode);
     }
     if (snapshot.hasFramebufferSrgb) {
         setEnabled(GL_FRAMEBUFFER_SRGB, snapshot.framebufferSrgb);

@@ -170,6 +170,8 @@ void APIENTRY glBlendColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alp
 void APIENTRY glColorMask(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
 void APIENTRY glColorMaski(GLuint index, GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
 void APIENTRY glMinSampleShading(GLfloat value);
+// GL_NV_alpha_to_coverage_dither_control (1 function)
+void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode);
 void APIENTRY glDepthFunc(GLenum func);
 void APIENTRY glDepthMask(GLboolean flag);
 void APIENTRY glStencilFunc(GLenum func, GLint ref, GLuint mask);

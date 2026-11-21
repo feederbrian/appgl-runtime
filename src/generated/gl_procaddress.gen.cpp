@@ -1338,6 +1338,10 @@ bool meshShaderStagesRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool nvAlphaToCoverageDitherControlRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool nvPrimitiveRestartAvailable();
 }  // namespace appgl::extensions
 
@@ -3284,6 +3288,7 @@ struct SwitchedProcEntry {
 
 const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glActiveProgramEXT", reinterpret_cast<AppGLProc>(&::glActiveProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
+    {"glAlphaToCoverageDitherControlNV", reinterpret_cast<AppGLProc>(&::glAlphaToCoverageDitherControlNV), &appgl::extensions::nvAlphaToCoverageDitherControlRequested},
     {"glBindProgramARB", reinterpret_cast<AppGLProc>(&::glBindProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glBufferStorageMemEXT", reinterpret_cast<AppGLProc>(&::glBufferStorageMemEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glCreateMemoryObjectsEXT", reinterpret_cast<AppGLProc>(&::glCreateMemoryObjectsEXT), &appgl::extensions::extMemoryObjectRequested},

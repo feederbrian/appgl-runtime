@@ -410,6 +410,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (amdSeamlessCubemapPerTextureRequested()) {
         appendExtensionIfMissing(state, "GL_AMD_seamless_cubemap_per_texture");
     }
+    // GL_NV_alpha_to_coverage_dither_control, in either profile, while its
+    // flag is on: the dither mode of alpha to coverage.
+    if (nvAlphaToCoverageDitherControlRequested()) {
+        appendExtensionIfMissing(state, "GL_NV_alpha_to_coverage_dither_control");
+    }
     // GL_NV_compute_shader_derivatives, in either profile, while its flag is
     // on: the front end honours the directive and keeps the macro exactly
     // while the name is in this list.
