@@ -227,6 +227,27 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         // A zero count generates no work group (EXT_mesh_shader X.6).
         return true;
     }
+    // GL 4.6 section 14.6.4: in polygon mode POINT the vertices of a polygon
+    // are drawn as points. The triangles a mesh function emits keep their
+    // topology in Metal, which has no point fill mode, so a draw in which a
+    // face that is not culled is in that mode is not made yet; with
+    // rasterization discarded nothing is drawn and the draw runs its stages.
+    {
+        const auto& raster = impl_->state->rasterState();
+        const bool culling = impl_->state->isEnabled(GL_CULL_FACE);
+        const bool frontDrawn = !culling || (raster.cullFaceMode != GL_FRONT &&
+                                             raster.cullFaceMode != GL_FRONT_AND_BACK);
+        const bool backDrawn = !culling || (raster.cullFaceMode != GL_BACK &&
+                                            raster.cullFaceMode != GL_FRONT_AND_BACK);
+        if (mesh.outputType == GL_TRIANGLES &&
+            ((frontDrawn && raster.polygonModeFront == GL_POINT) ||
+             (backDrawn && raster.polygonModeBack == GL_POINT)) &&
+            !impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
+            return refuse("polygon-mode-point",
+                          "polygon mode POINT is not applied to the triangles "
+                          "of mesh draws yet");
+        }
+    }
     // Each stage's reflection is its own program's (equal to the copy a
     // pipeline's composition holds), so that its resources resolve against
     // that program's members.
