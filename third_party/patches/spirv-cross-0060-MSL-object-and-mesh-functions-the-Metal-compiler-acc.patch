@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 15:36:33 -0700
-Subject: [PATCH 60/97] MSL: object and mesh functions the Metal compiler
+Subject: [PATCH 60/98] MSL: object and mesh functions the Metal compiler
  accepts
 
 Three defects of the object and mesh emission made Metal refuse the

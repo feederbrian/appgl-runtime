@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 20 Nov 2026 08:03:18 -0800
-Subject: [PATCH 96/97] MSL: carry 64-bit integer arrays and members without
+Subject: [PATCH 96/98] MSL: carry 64-bit integer arrays and members without
  the option
 
 SPIRV-Cross lowers a 64-bit integer stage input or output to 32-bit

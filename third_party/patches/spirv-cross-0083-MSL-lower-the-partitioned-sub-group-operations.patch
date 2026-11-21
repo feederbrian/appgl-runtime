@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 10 Nov 2026 05:24:28 -0800
-Subject: [PATCH 83/97] MSL: lower the partitioned sub-group operations
+Subject: [PATCH 83/98] MSL: lower the partitioned sub-group operations
 
 GL_NV_shader_subgroup_partitioned adds OpGroupNonUniformPartitionNV,
 which gives each invocation the ballot of the active invocations of

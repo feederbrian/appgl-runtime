@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 20 Nov 2026 13:27:32 -0800
+Subject: [PATCH 98/98] MSL: cast a rectangle comparison gather's texture
+ without depth typing
+
+A gather with a depth reference on a rectangle texture (in GLSL, a
+textureGather of a sampler2DRectShadow) calls spvGatherRectCompare(),
+which calls gather_compare on its texture argument; Metal defines
+gather_compare on depth2d<T> only. With
+appgl_depth_typed_comparison_samplers false a depth texture is declared
+as texture2d<T>, so that call did not compile. The texture is now cast
+with spvDepthCast() at the helper's call, as every other call with a
+depth reference casts it. With the option true the call is unchanged.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index e1e51fb0..6ec5c0d9 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -19442,7 +19442,15 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+ 		if (uses_rect_gather_helper)
+ 		{
+ 			auto *combined = maybe_get<SPIRCombinedImageSampler>(img);
+-			farg_str += to_expression(combined ? combined->image : img);
++			string img_expr = to_expression(combined ? combined->image : img);
++			// The comparison helper calls gather_compare, which Metal defines on depth2d<T>:
++			// a texture declared with its plain type is cast as every other Dref call casts it.
++			if (args.dref && !msl_options.appgl_depth_typed_comparison_samplers)
++			{
++				add_spv_func_and_recompile(SPVFuncImplDepthCast);
++				img_expr = join("spvDepthCast(", img_expr, ")");
++			}
++			farg_str += img_expr;
+ 			if (args.has_array_offsets)
+ 			{
+ 				forward = forward && should_forward(args.offset);
+-- 
+2.54.0 (Apple Git-157)
+

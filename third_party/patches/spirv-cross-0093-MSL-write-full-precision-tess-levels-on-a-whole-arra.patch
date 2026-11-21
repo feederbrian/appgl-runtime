@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 19 Nov 2026 22:46:25 -0800
-Subject: [PATCH 93/97] MSL: write full-precision tess levels on a whole-array
+Subject: [PATCH 93/98] MSL: write full-precision tess levels on a whole-array
  store
 
 With use_full_precision_tess_level_buffer, a tessellation control
