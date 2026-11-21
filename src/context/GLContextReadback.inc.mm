@@ -1717,6 +1717,19 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
 bool GLContext::readnPixels(GLint x, GLint y, GLsizei width, GLsizei height,
                             GLenum format, GLenum type, GLsizei bufSize, void* data) {
     if (bufSize < 0) { pushError(GL_INVALID_VALUE); return false; }
+    // GL 4.6 core section 18.2.2: INVALID_OPERATION when the buffer size the
+    // requested data needs, the extent of the packed image under the
+    // PACK_* state, is greater than bufSize; nothing is read then. A format
+    // and type pair without a pixel size is refused by ReadPixels.
+    if (width > 0 && height > 0) {
+        const std::size_t required = packedImageBytes(
+            static_cast<std::size_t>(width), static_cast<std::size_t>(height),
+            1u, bytesPerPixel(format, type), impl_->state->pixelStore());
+        if (required > static_cast<std::size_t>(bufSize)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
     return readPixelsClient(x, y, width, height, format, type, data);
 }
 

@@ -70721,7 +70721,13 @@ bool GLContext::getnTexImage(GLenum target, GLint level, GLenum format, GLenum t
             break;
     }
     GLuint texName = impl_->state->boundTexture(bindTarget);
-    if (texName == 0) { pushError(GL_INVALID_OPERATION); return false; }
+    // A context of the compatibility profile keeps images in the default
+    // texture object (name zero), and GetnTexImage reads it as GetTexImage
+    // does.
+    if (texName == 0 && !appglCompatProfileEnabled()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     return getTextureImage(texName, level, format, type, bufSize, pixels, target);
 }
 

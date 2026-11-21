@@ -2364,23 +2364,66 @@ bool GLContext::useProgramStages(GLuint pipeline, GLbitfield stages, GLuint prog
 }
 
 #elif defined(APPGL_GLCONTEXT_SHADER_ROBUST_UNIFORMS)
+namespace {
+// GL 4.6 core section 7.14 (the GetnUniform* errors): INVALID_OPERATION
+// when the buffer size the requested data needs is greater than bufSize,
+// and then nothing is written. The data at a location is one element of
+// its uniform, every component of it in the returned type. A program or a
+// location the query refuses for another reason is left to its own error.
+bool uniformValueExceedsBuffer(GLObjectStore& objects, GLuint program,
+                               GLint location, GLsizei bufSize,
+                               std::size_t componentBytes) {
+    GLProgramObject* object = objects.programs().get(program);
+    if (object == nullptr || objects.shaders().get(program) != nullptr) {
+        return false;
+    }
+    const UniformSlotRef ref = resolveUniformSlot(object, objects, location);
+    if (ref.slot == nullptr) {
+        return false;
+    }
+    const std::size_t components =
+        uniformTypeComponentCount(ref.type ? ref.type : ref.slot->type);
+    return components * componentBytes > static_cast<std::size_t>(bufSize);
+}
+}  // namespace
+
 bool GLContext::getnUniformfv(GLuint program, GLint location, GLsizei bufSize, GLfloat* params) {
     if (bufSize < 0) { pushError(GL_INVALID_VALUE); return false; }
+    if (uniformValueExceedsBuffer(*impl_->objects, program, location, bufSize,
+                                  sizeof(GLfloat))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     return getUniformfv(program, location, params);
 }
 
 bool GLContext::getnUniformiv(GLuint program, GLint location, GLsizei bufSize, GLint* params) {
     if (bufSize < 0) { pushError(GL_INVALID_VALUE); return false; }
+    if (uniformValueExceedsBuffer(*impl_->objects, program, location, bufSize,
+                                  sizeof(GLint))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     return getUniformiv(program, location, params);
 }
 
 bool GLContext::getnUniformuiv(GLuint program, GLint location, GLsizei bufSize, GLuint* params) {
     if (bufSize < 0) { pushError(GL_INVALID_VALUE); return false; }
+    if (uniformValueExceedsBuffer(*impl_->objects, program, location, bufSize,
+                                  sizeof(GLuint))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     return getUniformuiv(program, location, params);
 }
 
 bool GLContext::getnUniformdv(GLuint program, GLint location, GLsizei bufSize, GLdouble* params) {
     if (bufSize < 0) { pushError(GL_INVALID_VALUE); return false; }
+    if (uniformValueExceedsBuffer(*impl_->objects, program, location, bufSize,
+                                  sizeof(GLdouble))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     return getUniformdv(program, location, params);
 }
 

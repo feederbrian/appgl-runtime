@@ -1112,6 +1112,10 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MINOR_VERSION]   = 6;
     integerLimits_[GL_CONTEXT_FLAGS]   = 0;
     integerLimits_[GL_CONTEXT_PROFILE_MASK] = appglContextProfileMask();
+    // GL 4.6 core section 2.3.2: no graphics reset is ever reported here
+    // (GetGraphicsResetStatus always returns NO_ERROR), which is the reset
+    // notification strategy NO_RESET_NOTIFICATION.
+    integerLimits_[GL_RESET_NOTIFICATION_STRATEGY] = GL_NO_RESET_NOTIFICATION;
 
     // Phase 8X Landing C 3a — binding counts derived from the AppGL binding
     // layout. Metal exposes 31 buffer slots per stage and we partition them
