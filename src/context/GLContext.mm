@@ -44343,6 +44343,8 @@ fragment float4 appgl_scaled_resolve_array_fs(
         GLint size = 4;
         GLenum type = GL_FLOAT;
         GLboolean normalized = GL_FALSE;
+        // An integer array (VertexAttribIPointer): its values stay integers.
+        bool integer = false;
         std::size_t elementBytes = 0;
         std::vector<std::uint8_t> bytes;
     };
@@ -44358,9 +44360,9 @@ fragment float4 appgl_scaled_resolve_array_fs(
     };
     // The elements a DrawArrays (indexType 0) or a DrawElements would
     // transfer now from the generic arrays. False when the command would
-    // transfer a fixed-function array, an integer or double array, or an
-    // element that cannot be read. Client memory is read only where the
-    // flags allow it; a buffer object is read as GetBufferSubData reads it.
+    // transfer a fixed-function array, a double array, or an element that
+    // cannot be read. Client memory is read only where the flags allow it;
+    // a buffer object is read as GetBufferSubData reads it.
     bool captureDisplayListDraw(GLint first, GLsizei count,
                                 const void* indices, GLenum indexType,
                                 bool readClientArrays, bool readClientIndices,
@@ -59749,10 +59751,12 @@ bool GLContext::Impl::captureDisplayListDraw(GLint first,
         if (!attribute.enabled) {
             continue;
         }
-        // The replay draws the elements as client arrays, which the drawing
-        // commands convert to floating point; they have no integer or
-        // double form.
-        if (attribute.integer || attribute.longData) {
+        // The replay draws the elements as client arrays of the formats the
+        // command found: an integer array keeps its integer values (table
+        // 10.3). A double array (VertexAttribLPointer) has no client-array
+        // form, and the command keeps the draw with the arrays bound at the
+        // call.
+        if (attribute.longData) {
             return false;
         }
         const std::size_t elementBytes =
@@ -59808,6 +59812,7 @@ bool GLContext::Impl::captureDisplayListDraw(GLint first,
         array.size = attribute.size;
         array.type = attribute.type;
         array.normalized = attribute.normalized;
+        array.integer = attribute.integer;
         array.elementBytes = elementBytes;
         array.bytes.resize(elements.size() * elementBytes);
         for (std::size_t vertex = 0; vertex < elements.size(); ++vertex) {
@@ -59850,6 +59855,7 @@ bool GLContext::Impl::displayListDrawSourcesUnchanged(
         const DisplayListArrayCapture& kept = capture.arrays[i];
         if (now.index != kept.index || now.size != kept.size ||
             now.type != kept.type || now.normalized != kept.normalized ||
+            now.integer != kept.integer ||
             now.elementBytes != kept.elementBytes || now.bytes != kept.bytes) {
             return false;
         }
@@ -59934,7 +59940,7 @@ void GLContext::Impl::drawDisplayListCapture(GLenum mode,
         attribute.pointer = reinterpret_cast<std::uintptr_t>(array.bytes.data());
         attribute.buffer = 0;
         attribute.divisor = 0;
-        attribute.integer = false;
+        attribute.integer = array.integer;
         attribute.longData = false;
         attribute.bindingIndex = array.index;
         attribute.relativeOffset = 0;
