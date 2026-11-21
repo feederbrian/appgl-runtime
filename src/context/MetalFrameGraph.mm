@@ -4832,6 +4832,33 @@ static bool appglDepthClampNeedsFragmentDepth(bool depthClampEnabled,
                                               double farValue,
                                               const char* route);
 
+// GL 4.6 core section 17.3.1: alpha to coverage converts the alpha of the
+// fragment shader output linked to colour number zero, index zero, clamped to
+// [0, 1], to a temporary coverage that is ANDed with the fragment's coverage;
+// no algorithm is required. GL_NV_alpha_to_coverage_dither_control lets a draw
+// choose the kind: ALPHA_TO_COVERAGE_DITHER_DISABLE_NV asks for the same
+// conversion at every pixel, which the fragment function makes
+// (rewriteFragmentMSLForAlphaCoverageMask) while Metal's own conversion is left
+// off; ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV, the implementation's choice, and
+// ALPHA_TO_COVERAGE_DITHER_ENABLE_NV keep Metal's own (alphaToCoverageEnabled).
+enum class AlphaCoverageForm : std::uint8_t {
+    Native = 0,
+    SameAtEveryPixel = 1,
+};
+
+static AlphaCoverageForm alphaCoverageFormForDraw(
+    const TranslatedDrawInfo::BlendState& blend) {
+    if (!blend.alphaToCoverage) {
+        return AlphaCoverageForm::Native;
+    }
+    switch (blend.alphaToCoverageDitherMode) {
+        case GL_ALPHA_TO_COVERAGE_DITHER_DISABLE_NV:
+            return AlphaCoverageForm::SameAtEveryPixel;
+        default:
+            return AlphaCoverageForm::Native;
+    }
+}
+
 // S25 W2.1: the plan-INDEPENDENT structural rejections — the cheap checks
 // that need no TranslatedDrawPlan. Factored out so the gate and the W2.1
 // resolve-gating agree on exactly which draws are rejected before any plan
@@ -4878,6 +4905,13 @@ static bool translatedDrawParallelStructuralReject(
     // function that writes the plane's clip distance; the batched encoders
     // draw the program's own.
     if (info.depthClampClippedPlane != kDepthClampClipsNoPlane) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
+    // The serial encoder draws a draw whose alpha to coverage the fragment
+    // function makes through a variant of that function; the batched encoders
+    // draw the program's own.
+    if (alphaCoverageFormForDraw(info.blend) != AlphaCoverageForm::Native) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
@@ -8712,6 +8746,16 @@ static std::uint64_t computePipelineCacheKeyPrefix(
     mix((info.blend.alphaToCoverage ? 1u : 0u) |
         (info.blend.alphaToOne ? 2u : 0u) |
         (info.multisampleRasterizationEnabled ? 4u : 0u));
+    // A draw whose alpha to coverage the fragment function makes builds that
+    // variant of the function; a draw with Metal's own conversion mixes
+    // nothing here and keeps its key.
+    {
+        const AlphaCoverageForm alphaCoverageForm =
+            alphaCoverageFormForDraw(info.blend);
+        if (alphaCoverageForm != AlphaCoverageForm::Native) {
+            mix(0x41324346u ^ static_cast<std::uint32_t>(alphaCoverageForm));
+        }
+    }
     mix(static_cast<std::uint32_t>(
         keyBlend.advancedEquation ? keyBlend.equationRGB : 0u));
     for (const auto& l : info.vertexAttributeLayouts) {
@@ -9416,6 +9460,140 @@ static std::size_t appglFindMatchingBrace(const std::string& text,
         }
     }
     return std::string::npos;
+}
+
+// GL_NV_alpha_to_coverage_dither_control's ALPHA_TO_COVERAGE_DITHER_DISABLE_NV
+// (AlphaCoverageForm::SameAtEveryPixel): the fragment function converts the
+// alpha of its output at colour number zero, index zero, clamped to [0, 1]
+// (GL 4.6 core section 17.3.1), to the mask of its first n samples, n the
+// alpha times the sample count rounded to the nearest integer: the same mask
+// for an alpha at every pixel, all samples at 1 and none at 0. Before each
+// return of main0 the mask is ANDed into the function's sample mask output,
+// its own gl_SampleMask or the one the translator adds to every function with
+// outputs (injectFixedFunctionSampleMask), so it combines with both; the
+// draw's pipeline leaves Metal's own conversion off. The text is returned
+// unchanged, with `rewritten` false, for a function without a four-component
+// floating-point output at colour number zero, a sample mask output or a
+// return of its outputs.
+static std::string rewriteFragmentMSLForAlphaCoverageMask(const std::string& fsMsl,
+                                                          NSUInteger sampleCount,
+                                                          bool* rewritten)
+{
+    if (rewritten != nullptr) {
+        *rewritten = false;
+    }
+    if (sampleCount < 2 || sampleCount > 32 ||
+        fsMsl.find("_appglAlphaCoverageMask") != std::string::npos) {
+        return fsMsl;
+    }
+    const std::size_t structPos = fsMsl.find("struct main0_out");
+    if (structPos == std::string::npos) {
+        return fsMsl;
+    }
+    const std::size_t structOpen = fsMsl.find('{', structPos);
+    const std::size_t structClose = appglFindMatchingBrace(fsMsl, structOpen);
+    if (structOpen == std::string::npos || structClose == std::string::npos) {
+        return fsMsl;
+    }
+    // The member of main0_out declared with `attribute`, and its type; empty
+    // when no member has it.
+    auto memberWith = [&](const char* attribute, std::string* type) -> std::string {
+        const std::size_t attr = fsMsl.find(attribute, structOpen);
+        if (attr == std::string::npos || attr >= structClose) {
+            return std::string();
+        }
+        std::size_t lineStart = fsMsl.rfind('\n', attr);
+        lineStart = (lineStart == std::string::npos || lineStart < structOpen)
+            ? structOpen + 1 : lineStart + 1;
+        std::size_t nameEnd = attr;
+        while (nameEnd > lineStart &&
+               std::isspace(static_cast<unsigned char>(fsMsl[nameEnd - 1]))) {
+            --nameEnd;
+        }
+        std::size_t nameStart = nameEnd;
+        while (nameStart > lineStart && appglMslIdentifierChar(fsMsl[nameStart - 1])) {
+            --nameStart;
+        }
+        if (nameStart == nameEnd) {
+            return std::string();
+        }
+        if (type != nullptr) {
+            *type = appglTrimCopy(fsMsl.substr(lineStart, nameStart - lineStart));
+        }
+        return fsMsl.substr(nameStart, nameEnd - nameStart);
+    };
+    std::string colorType;
+    std::string colorName = memberWith("[[color(0)]]", &colorType);
+    if (colorName.empty()) {
+        colorName = memberWith("[[color(0), index(0)]]", &colorType);
+    }
+    if (colorName.empty() || (colorType != "float4" && colorType != "half4")) {
+        return fsMsl;
+    }
+    const std::string maskName = memberWith("[[sample_mask]]", nullptr);
+    if (maskName.empty()) {
+        return fsMsl;
+    }
+    std::string working = fsMsl;
+    const std::size_t usingPos = working.find("using namespace metal;");
+    const std::size_t openParen = working.find("main0(");
+    if (usingPos == std::string::npos || openParen == std::string::npos ||
+        usingPos > openParen) {
+        return fsMsl;
+    }
+    std::size_t depth = 1;
+    std::size_t closeParen = openParen + 6;
+    while (closeParen < working.size() && depth > 0) {
+        const char c = working[closeParen];
+        if (c == '(') ++depth;
+        else if (c == ')') { --depth; if (depth == 0) break; }
+        ++closeParen;
+    }
+    if (depth != 0 || closeParen >= working.size()) {
+        return fsMsl;
+    }
+    const std::size_t bodyOpen = working.find('{', closeParen);
+    std::size_t bodyClose = appglFindMatchingBrace(working, bodyOpen);
+    if (bodyOpen == std::string::npos || bodyClose == std::string::npos) {
+        return fsMsl;
+    }
+    const std::string statement = "out." + maskName +
+        " &= _appglAlphaCoverageMask(float(out." + colorName + ".w));\n    ";
+    static constexpr const char kReturn[] = "return out;";
+    static constexpr std::size_t kReturnLength = sizeof(kReturn) - 1;
+    std::size_t returns = 0;
+    for (std::size_t at = working.find(kReturn, bodyOpen);
+         at != std::string::npos && at < bodyClose;
+         at = working.find(kReturn, at)) {
+        if (appglMslIdentifierChar(working[at - 1])) {
+            at += kReturnLength;
+            continue;
+        }
+        working.insert(at, statement);
+        at += statement.size() + kReturnLength;
+        bodyClose += statement.size();
+        ++returns;
+    }
+    if (returns == 0) {
+        return fsMsl;
+    }
+    std::string helper =
+        "static inline uint _appglAlphaCoverageMask(float alpha)\n"
+        "{\n"
+        "    const uint samples = ";
+    helper.append(std::to_string(static_cast<unsigned long>(sampleCount)));
+    helper.append(
+        "u;\n"
+        "    const uint covered = min(uint(clamp(alpha, 0.0f, 1.0f) * float(samples) + 0.5f), samples);\n"
+        "    return covered >= 32u ? 0xFFFFFFFFu : ((1u << covered) - 1u);\n"
+        "}\n");
+    const std::size_t lineEnd = working.find('\n', usingPos);
+    working.insert(lineEnd == std::string::npos ? working.size() : lineEnd + 1,
+                   helper);
+    if (rewritten != nullptr) {
+        *rewritten = true;
+    }
+    return working;
 }
 
 // A fragment function Metal runs once per covered sample by its own text:
@@ -16125,6 +16303,16 @@ struct MetalFrameGraph::Impl {
             // the pipeline descriptor will set fragmentFunction = nil
             // and rasterizationEnabled = NO below, so the fragment
             // library / function are never used.
+            // GL 4.6 core section 17.3.1: the alpha operations apply on a
+            // multisample target while MULTISAMPLE is enabled, unless draw
+            // buffer zero has an integer format.
+            const bool alphaOpsEligible =
+                info.multisampleRasterizationEnabled &&
+                attachmentSampleCount > 1 &&
+                !isIntegerColorFormat(colorFormat);
+            // True once the fragment function below makes the draw's alpha
+            // to coverage (rewriteFragmentMSLForAlphaCoverageMask).
+            bool alphaCoverageInFunction = false;
             id<MTLFunction> fragFn = nil;
             if (hasFragmentStage) {
                 // Phase 6-1e: when the pipeline key asked for per-sample
@@ -16157,6 +16345,37 @@ struct MetalFrameGraph::Impl {
                     if (coverageRewritten != *fragmentSourceForRewrite) {
                         rewrittenFragmentMSL = std::move(coverageRewritten);
                         fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                    }
+                }
+                // GL_NV_alpha_to_coverage_dither_control: the draw's alpha to
+                // coverage in the fragment function, from the alpha the
+                // shader writes, before any blend the rewrites below add; the
+                // form and the sample count are in the cache key. A function
+                // the rewrite cannot take keeps Metal's own conversion.
+                {
+                    const AlphaCoverageForm alphaCoverageForm =
+                        alphaCoverageFormForDraw(info.blend);
+                    if (alphaOpsEligible &&
+                        alphaCoverageForm != AlphaCoverageForm::Native) {
+                        std::string maskMSL = rewriteFragmentMSLForAlphaCoverageMask(
+                            *fragmentSourceForRewrite, attachmentSampleCount,
+                            &alphaCoverageInFunction);
+                        if (alphaCoverageInFunction) {
+                            rewrittenFragmentMSL = std::move(maskMSL);
+                            fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                        }
+                        if (tracePsoBuildsEnabled()) {
+                            std::fprintf(stderr,
+                                "[APPGL_ALPHA_COVERAGE] route=serial program=%u key=0x%llx "
+                                "samples=%lu mode=0x%X form=%u rewritten=%d\n",
+                                static_cast<unsigned>(info.program),
+                                static_cast<unsigned long long>(pipelineCacheKey),
+                                static_cast<unsigned long>(attachmentSampleCount),
+                                static_cast<unsigned>(info.blend.alphaToCoverageDitherMode),
+                                static_cast<unsigned>(alphaCoverageForm),
+                                alphaCoverageInFunction ? 1 : 0);
+                            std::fflush(stderr);
+                        }
                     }
                 }
                 if (forceAdvancedBlendFS) {
@@ -16588,13 +16807,13 @@ struct MetalFrameGraph::Impl {
             // bug fixed alongside this batch.
             // Skipped entirely for integer draw buffer zero (GL 4.6
             // §17.3.3); Metal validation additionally aborts on
-            // alphaToCoverageEnabled with a non-blendable format.
-            const bool alphaOpsEligible =
-                info.multisampleRasterizationEnabled &&
-                attachmentSampleCount > 1 &&
-                !isIntegerColorFormat(colorFormat);
+            // alphaToCoverageEnabled with a non-blendable format
+            // (alphaOpsEligible, above the fragment function's build). A
+            // fragment function that makes the draw's alpha to coverage
+            // leaves Metal's own conversion off.
             desc.alphaToCoverageEnabled =
-                info.blend.alphaToCoverage && alphaOpsEligible;
+                info.blend.alphaToCoverage && alphaOpsEligible &&
+                !alphaCoverageInFunction;
             desc.alphaToOneEnabled =
                 info.blend.alphaToOne && alphaOpsEligible;
             for (std::size_t ei = 0;
@@ -41138,6 +41357,35 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 if (rewritten != source) {
                     source = std::move(rewritten);
                     changed = true;
+                }
+            }
+            // GL_NV_alpha_to_coverage_dither_control: as on the translated
+            // route, the draw's alpha to coverage in the fragment function,
+            // Metal's own conversion then off; the variant's text and the
+            // pipeline's flag are in the key.
+            {
+                const AlphaCoverageForm alphaCoverageForm =
+                    alphaCoverageFormForDraw(state.blend);
+                if (alphaOpsEligible &&
+                    alphaCoverageForm != AlphaCoverageForm::Native) {
+                    bool masked = false;
+                    std::string rewritten = rewriteFragmentMSLForAlphaCoverageMask(
+                        source, sampleCount, &masked);
+                    if (masked) {
+                        source = std::move(rewritten);
+                        changed = true;
+                        desc.alphaToCoverageEnabled = NO;
+                    }
+                    if (tracePsoBuildsEnabled()) {
+                        std::fprintf(stderr,
+                            "[APPGL_ALPHA_COVERAGE] route=mesh-tasks samples=%lu "
+                            "mode=0x%X form=%u rewritten=%d\n",
+                            static_cast<unsigned long>(sampleCount),
+                            static_cast<unsigned>(state.blend.alphaToCoverageDitherMode),
+                            static_cast<unsigned>(alphaCoverageForm),
+                            masked ? 1 : 0);
+                        std::fflush(stderr);
+                    }
                 }
             }
             if (changed) {

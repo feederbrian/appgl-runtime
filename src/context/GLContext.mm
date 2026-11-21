@@ -4683,6 +4683,12 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashU64(hash, tdi.viewportArrayCount);
     phase2PlanHashU64(hash, tdi.blend.enabled ? 1u : 0u);
     phase2PlanHashBool(hash, tdi.blend.alphaToCoverage);
+    // A dither mode other than the default can choose the draw's fragment
+    // function variant; the default mixes nothing and keeps the key.
+    if (tdi.blend.alphaToCoverageDitherMode !=
+        GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV) {
+        phase2PlanHashU64(hash, tdi.blend.alphaToCoverageDitherMode);
+    }
     phase2PlanHashBool(hash, tdi.blend.alphaToOne);
     phase2PlanHashBool(hash, tdi.multisampleRasterizationEnabled);
     phase2PlanHashU64(hash, tdi.blend.srcRGB);
@@ -4768,6 +4774,12 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashU64(hash, tdi.viewportArrayCount);
     phase2PlanHashU64(hash, tdi.blend.enabled ? 1u : 0u);
     phase2PlanHashBool(hash, tdi.blend.alphaToCoverage);
+    // A dither mode other than the default can choose the draw's fragment
+    // function variant; the default mixes nothing and keeps the key.
+    if (tdi.blend.alphaToCoverageDitherMode !=
+        GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV) {
+        phase2PlanHashU64(hash, tdi.blend.alphaToCoverageDitherMode);
+    }
     phase2PlanHashBool(hash, tdi.blend.alphaToOne);
     phase2PlanHashBool(hash, tdi.multisampleRasterizationEnabled);
     phase2PlanHashU64(hash, tdi.blend.srcRGB);
@@ -5324,6 +5336,7 @@ struct Phase2PlanKeyMemoSignature {
     std::size_t viewportArrayCount = 0;
     bool blendEnabled = false;
     bool blendAlphaToCoverage = false;
+    GLenum blendAlphaToCoverageDitherMode = GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV;
     bool blendAlphaToOne = false;
     GLenum blendSrcRGB = GL_ONE;
     GLenum blendDstRGB = GL_ZERO;
@@ -5476,6 +5489,8 @@ struct Phase2PlanKeyMemoSignature {
                viewportArrayCount == other.viewportArrayCount &&
                blendEnabled == other.blendEnabled &&
                blendAlphaToCoverage == other.blendAlphaToCoverage &&
+               blendAlphaToCoverageDitherMode ==
+                   other.blendAlphaToCoverageDitherMode &&
                blendAlphaToOne == other.blendAlphaToOne &&
                blendSrcRGB == other.blendSrcRGB &&
                blendDstRGB == other.blendDstRGB &&
@@ -5796,6 +5811,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.viewportArrayCount = tdi.viewportArrayCount;
     out.blendEnabled = tdi.blend.enabled;
     out.blendAlphaToCoverage = tdi.blend.alphaToCoverage;
+    out.blendAlphaToCoverageDitherMode = tdi.blend.alphaToCoverageDitherMode;
     out.blendAlphaToOne = tdi.blend.alphaToOne;
     out.blendSrcRGB = tdi.blend.srcRGB;
     out.blendDstRGB = tdi.blend.dstRGB;
@@ -58666,6 +58682,7 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.blend.enabled = state.isEnabled(GL_BLEND) && !logicOpDisablesBlending;
     tdi.blend.alphaToCoverage =
         state.isEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE);
+    tdi.blend.alphaToCoverageDitherMode = state.alphaToCoverageDitherMode();
     tdi.blend.alphaToOne = state.isEnabled(GL_SAMPLE_ALPHA_TO_ONE);
     tdi.blend.srcRGB = gl.srcRGB;
     tdi.blend.dstRGB = gl.dstRGB;

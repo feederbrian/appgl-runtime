@@ -901,6 +901,11 @@ struct TranslatedDrawInfo {
         // per GL 4.6 §17.3.3.
         bool alphaToCoverage = false;
         bool alphaToOne = false;
+        // GL_NV_alpha_to_coverage_dither_control: the
+        // ALPHA_TO_COVERAGE_DITHER_MODE_NV of the draw, which chooses how
+        // alpha to coverage converts the fragment's alpha
+        // (alphaCoverageFormForDraw in MetalFrameGraph.mm).
+        GLenum alphaToCoverageDitherMode = GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV;
         GLfloat color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         bool colorMaskR = true;
         bool colorMaskG = true;
