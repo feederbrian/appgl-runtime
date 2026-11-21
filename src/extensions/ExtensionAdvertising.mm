@@ -1009,7 +1009,7 @@ bool arbDepthClampRequested() {
 bool amdDepthClampSeparateRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-amd-depth-clamp-separate", {},
-        {"APPGL_ADVERTISE_AMD_DEPTH_CLAMP_SEPARATE"}, false);
+        {"APPGL_ADVERTISE_AMD_DEPTH_CLAMP_SEPARATE"}, true);
     return enabled;
 }
 
