@@ -36,6 +36,9 @@ namespace {
 bool findMatchingParen(const std::string& text,
                        std::size_t open,
                        std::size_t& close);
+bool findMatchingBrace(const std::string& text,
+                       std::size_t open,
+                       std::size_t& close);
 
 std::once_flag g_glslangInitFlag;
 constexpr std::uint32_t kDefaultUniformSyntheticBinding = 1024u;
@@ -2648,6 +2651,44 @@ std::unordered_set<std::string> collectRectangleDepthResourceNames(
     return names;
 }
 
+// The names of the depth textures a stage samples (a shadow sampler of any
+// dimension: the SPIR-V image with the depth flag). SPIRV-Cross declares
+// each as its plain texture type and casts it to the depth type with
+// spvDepthCast() at every comparison; the translated texture takes the name
+// the stage gives the variable.
+std::unordered_set<std::string> collectDepthResourceNames(
+    spirv_cross::Compiler& compiler,
+    const spirv_cross::ShaderResources& resources) {
+    std::unordered_set<std::string> names;
+    auto isDepth = [&](std::uint32_t typeId) {
+        if (typeId == 0) {
+            return false;
+        }
+        try {
+            return compiler.get_type(typeId).image.depth;
+        } catch (...) {
+            return false;
+        }
+    };
+    auto visit = [&](const auto& list) {
+        for (const auto& res : list) {
+            if (!isDepth(res.type_id) && !isDepth(res.base_type_id)) {
+                continue;
+            }
+            if (!res.name.empty()) {
+                names.insert(res.name);
+            }
+            const std::string compilerName = compiler.get_name(res.id);
+            if (!compilerName.empty()) {
+                names.insert(compilerName);
+            }
+        }
+    };
+    visit(resources.sampled_images);
+    visit(resources.separate_images);
+    return names;
+}
+
 bool injectTextureBufferSizeSidecar(
     std::string& msl,
     const std::unordered_set<std::string>& textureBufferNames,
@@ -2722,10 +2763,16 @@ bool injectTextureBufferSizeSidecar(
 // implicit, bias, and explicit-gradient forms. Returns false with the input
 // untouched when a required rewrite anchor is unavailable. Bit 4 clamps the
 // reference of a comparison against a fixed-point depth format; the textures
-// named in rectangleDepthNames are rectangle textures.
+// named in rectangleDepthNames are rectangle textures. A receiver is either
+// declared with a depth type (depth2d<T>, depthcube<T>, ...), its comparisons
+// called on it, or, as SPIRV-Cross declares a depth texture, with its plain
+// texture type and its comparisons called on spvDepthCast(<name>): an
+// entry-point texture named in depthResourceNames or cast by main0, or a
+// helper function's parameter that receives one.
 bool injectDepthCompareControl(
     std::string& msl,
-    const std::unordered_set<std::string>& rectangleDepthNames) {
+    const std::unordered_set<std::string>& rectangleDepthNames,
+    const std::unordered_set<std::string>& depthResourceNames) {
     static constexpr const char* kControlName = "_appgl_CmpControls";
     static constexpr const char* kOneDMipName = "_appgl_Cmp1DMips";
     static constexpr const char* kHelperOneDMipName =
@@ -2769,24 +2816,54 @@ bool injectDepthCompareControl(
         // A rectangle receiver is addressed in texels: its compares reflect
         // the coordinate by the level's height.
         bool rectangle = false;
+        // The expression its comparisons are called on and that the
+        // helpers below take as their depth texture: the name of a receiver
+        // declared with a depth type, spvDepthCast(<name>) for one declared
+        // with its plain texture type.
+        std::string call;
     };
     std::vector<CompareReceiver> receivers;
+    static constexpr const char* kDepthCast = "spvDepthCast(";
+    const auto castOf = [](const std::string& name) {
+        return std::string(kDepthCast) + name + ")";
+    };
     const auto trimmedText = [](const std::string& value) {
         const std::size_t begin = value.find_first_not_of(" \t\r\n");
         if (begin == std::string::npos) return std::string();
         const std::size_t end = value.find_last_not_of(" \t\r\n");
         return value.substr(begin, end - begin + 1);
     };
+    // An entry-point texture of a plain type is a receiver when it is a depth
+    // texture of the module or when main0's body casts it at a comparison.
+    std::size_t main0BodyOpen = paramEnd + 1;
+    while (main0BodyOpen < msl.size() &&
+           std::isspace(static_cast<unsigned char>(msl[main0BodyOpen]))) {
+        ++main0BodyOpen;
+    }
+    std::size_t main0BodyClose = 0;
+    const bool main0BodyFound =
+        findMatchingBrace(msl, main0BodyOpen, main0BodyClose);
+    const auto castInMain0 = [&](const std::string& name) {
+        if (!main0BodyFound) return false;
+        const std::size_t at = msl.find(castOf(name), main0BodyOpen);
+        return at != std::string::npos && at < main0BodyClose;
+    };
     struct CompareReceiverType {
         const char* needle;
         bool cube;
         bool cubeArray;
+        // A plain texture type: a receiver only for a depth texture.
+        bool plain = false;
     };
     for (const CompareReceiverType receiverType : {
              CompareReceiverType{"depth2d_array<", false, false},
              CompareReceiverType{"depth2d<", false, false},
              CompareReceiverType{"depthcube_array<", true, true},
              CompareReceiverType{"depthcube<", true, false},
+             CompareReceiverType{"texture2d_array<", false, false, true},
+             CompareReceiverType{"texture2d<", false, false, true},
+             CompareReceiverType{"texturecube_array<", true, true, true},
+             CompareReceiverType{"texturecube<", true, false, true},
          }) {
         const char* typeNeedle = receiverType.needle;
         std::size_t search = 0;
@@ -2805,12 +2882,17 @@ bool injectDepthCompareControl(
                 ++nameEnd;
             }
             const std::size_t texAttr = params.find("[[texture(", nameEnd);
-            if (nameEnd > nameStart && texAttr != std::string::npos) {
+            const std::string receiverName =
+                params.substr(nameStart, nameEnd - nameStart);
+            if (nameEnd > nameStart && texAttr != std::string::npos &&
+                (!receiverType.plain ||
+                 depthResourceNames.count(receiverName) != 0 ||
+                 castInMain0(receiverName))) {
                 const std::size_t slotStart = texAttr + 10;
                 const unsigned slot = static_cast<unsigned>(
                     std::strtoul(params.c_str() + slotStart, nullptr, 10));
                 receivers.push_back({
-                    params.substr(nameStart, nameEnd - nameStart),
+                    receiverName,
                     slot,
                     receiverType.cube,
                     receiverType.cubeArray,
@@ -2819,9 +2901,13 @@ bool injectDepthCompareControl(
                 });
                 receivers.back().array =
                     std::strcmp(typeNeedle, "depth2d_array<") == 0 ||
+                    std::strcmp(typeNeedle, "texture2d_array<") == 0 ||
                     receiverType.cubeArray;
                 receivers.back().rectangle =
                     rectangleDepthNames.count(receivers.back().name) != 0;
+                receivers.back().call = receiverType.plain
+                    ? castOf(receiverName)
+                    : receiverName;
             }
             search = nameEnd;
         }
@@ -2945,8 +3031,381 @@ bool injectDepthCompareControl(
                 helperName,
             });
             receivers.back().array = cubeArray || twoDArray;
+            receivers.back().call = receiverName;
         }
         helperScan = receiverEnd;
+    }
+
+    // SPIRV-Cross declares a depth texture with its plain texture type, as
+    // it declares every other texture, and passes it to the helper functions
+    // that read it as a parameter of that type. A helper's parameter of a
+    // plain texture type is a receiver when it holds a depth texture: when
+    // the helper's body casts it at a comparison, spvDepthCast(<parameter>),
+    // when a call of the helper passes it a receiver of the calling function
+    // (an entry-point texture, or a parameter of a helper calling a helper),
+    // or when the helper passes it on at the place of another helper's
+    // receiver; a GLSL sampler parameter has one type, so every texture that
+    // reaches such a parameter is a depth texture. The search runs to a
+    // fixpoint and also marks an entry-point texture that main0 passes on at
+    // a receiver's place. These are the helper parameters a depth type would
+    // name: their compares take the control, and each helper that holds one
+    // takes the control record. A depth texture's element type is float;
+    // the cross-compiler's own functions take theirs as a template argument
+    // (spvDepthCast(texture2d<T>)) and are not searched.
+    {
+        struct PlainTextureType {
+            const char* needle;
+            bool cube;
+            bool cubeArray;
+            bool twoDArray;
+        };
+        static const PlainTextureType kPlainTypes[] = {
+            {"texture2d_array<", false, false, true},
+            {"texture2d<", false, false, false},
+            {"texturecube_array<", true, true, false},
+            {"texturecube<", true, false, false},
+        };
+        // The parameters of a signature `(...)`, split at the commas outside
+        // parentheses, brackets and template arguments.
+        const auto signatureParams = [&](std::size_t open, std::size_t close) {
+            std::vector<std::string> out;
+            int nesting = 0;
+            std::size_t begin = open + 1;
+            for (std::size_t i = open + 1; i < close; ++i) {
+                const char c = working[i];
+                if (c == '(' || c == '[' || c == '<') {
+                    ++nesting;
+                } else if ((c == ')' || c == ']' || c == '>') && nesting > 0) {
+                    --nesting;
+                } else if (c == ',' && nesting == 0) {
+                    out.push_back(trimmedText(working.substr(begin, i - begin)));
+                    begin = i + 1;
+                }
+            }
+            out.push_back(trimmedText(working.substr(begin, close - begin)));
+            return out;
+        };
+        // The arguments of a call, split at the commas outside parentheses
+        // and brackets (an argument may hold a comparison).
+        const auto callArguments = [&](std::size_t open, std::size_t close) {
+            std::vector<std::string> out;
+            int nesting = 0;
+            std::size_t begin = open + 1;
+            for (std::size_t i = open + 1; i < close; ++i) {
+                const char c = working[i];
+                if (c == '(' || c == '[') {
+                    ++nesting;
+                } else if ((c == ')' || c == ']') && nesting > 0) {
+                    --nesting;
+                } else if (c == ',' && nesting == 0) {
+                    out.push_back(trimmedText(working.substr(begin, i - begin)));
+                    begin = i + 1;
+                }
+            }
+            out.push_back(trimmedText(working.substr(begin, close - begin)));
+            return out;
+        };
+        struct PlainParam {
+            std::string name;
+            std::size_t index = 0;
+            const PlainTextureType* type = nullptr;
+            bool receiver = false;
+        };
+        struct PlainFunction {
+            std::string name;
+            std::size_t definition = 0;
+            std::size_t bodyOpen = 0;
+            std::size_t bodyClose = 0;
+            std::vector<PlainParam> params;
+        };
+        std::vector<PlainFunction> functions;
+        // Every helper definition whose signature holds a parameter of a
+        // plain texture type, with each such parameter and its position.
+        for (const PlainTextureType& plainType : kPlainTypes) {
+            const std::string typeNeedle = plainType.needle;
+            std::size_t scan = 0;
+            while ((scan = working.find(typeNeedle, scan)) != std::string::npos) {
+                const std::size_t typeAt = scan;
+                scan += typeNeedle.size();
+                if (typeAt > 0 && isIdentifierChar(working[typeAt - 1])) {
+                    continue;
+                }
+                const std::size_t open = working.rfind('(', typeAt);
+                const std::size_t prevClose = working.rfind(')', typeAt);
+                if (open == std::string::npos ||
+                    (prevClose != std::string::npos && prevClose > open)) {
+                    continue;
+                }
+                std::size_t nameEnd = open;
+                while (nameEnd > 0 &&
+                       std::isspace(static_cast<unsigned char>(working[nameEnd - 1]))) {
+                    --nameEnd;
+                }
+                std::size_t nameStart = nameEnd;
+                while (nameStart > 0 && isIdentifierChar(working[nameStart - 1])) {
+                    --nameStart;
+                }
+                const std::string helperName =
+                    working.substr(nameStart, nameEnd - nameStart);
+                if (helperName.empty() || helperName == "main0") {
+                    continue;
+                }
+                std::size_t signatureClose = 0;
+                if (!findMatchingParen(working, open, signatureClose)) {
+                    continue;
+                }
+                std::size_t bodyOpen = signatureClose + 1;
+                while (bodyOpen < working.size() &&
+                       std::isspace(static_cast<unsigned char>(working[bodyOpen]))) {
+                    ++bodyOpen;
+                }
+                std::size_t bodyClose = 0;
+                if (bodyOpen >= working.size() || working[bodyOpen] != '{' ||
+                    !findMatchingBrace(working, bodyOpen, bodyClose)) {
+                    continue;
+                }
+                auto fn = std::find_if(functions.begin(), functions.end(),
+                                       [&](const PlainFunction& f) {
+                                           return f.definition == nameStart;
+                                       });
+                if (fn == functions.end()) {
+                    functions.push_back({helperName, nameStart, bodyOpen,
+                                         bodyClose, {}});
+                    fn = functions.end() - 1;
+                }
+                const std::vector<std::string> signature =
+                    signatureParams(open, signatureClose);
+                for (std::size_t index = 0; index < signature.size(); ++index) {
+                    const std::string& param = signature[index];
+                    if (param.rfind(typeNeedle + "float>", 0) != 0) {
+                        continue;
+                    }
+                    const std::size_t typeClose = param.find('>');
+                    std::size_t paramNameStart = typeClose + 1;
+                    while (paramNameStart < param.size() &&
+                           std::isspace(static_cast<unsigned char>(param[paramNameStart]))) {
+                        ++paramNameStart;
+                    }
+                    std::size_t paramNameEnd = paramNameStart;
+                    while (paramNameEnd < param.size() &&
+                           isIdentifierChar(param[paramNameEnd])) {
+                        ++paramNameEnd;
+                    }
+                    if (paramNameEnd <= paramNameStart ||
+                        paramNameEnd != param.size()) {
+                        continue;
+                    }
+                    const std::string paramName =
+                        param.substr(paramNameStart, paramNameEnd - paramNameStart);
+                    if (std::none_of(fn->params.begin(), fn->params.end(),
+                                     [&](const PlainParam& p) {
+                                         return p.index == index;
+                                     })) {
+                        fn->params.push_back({paramName, index, &plainType, false});
+                    }
+                }
+            }
+        }
+        std::sort(functions.begin(), functions.end(),
+                  [](const PlainFunction& a, const PlainFunction& b) {
+                      return a.definition < b.definition;
+                  });
+        // Rule one: the helper's body casts the parameter.
+        for (PlainFunction& fn : functions) {
+            for (PlainParam& p : fn.params) {
+                const std::size_t castAt = working.find(castOf(p.name), fn.bodyOpen);
+                p.receiver = castAt != std::string::npos && castAt < fn.bodyClose;
+            }
+        }
+        // The calls of each helper: the calling function (main0, or a helper
+        // of the list) and the call's arguments.
+        struct HelperCall {
+            std::size_t callee = 0;
+            std::string caller;
+            std::vector<std::string> args;
+        };
+        std::vector<HelperCall> calls;
+        for (std::size_t f = 0; f < functions.size(); ++f) {
+            const std::string needle = functions[f].name + "(";
+            std::size_t at = 0;
+            while ((at = working.find(needle, at)) != std::string::npos) {
+                const std::size_t callAt = at;
+                at += needle.size();
+                if (callAt > 0 && isIdentifierChar(working[callAt - 1])) {
+                    continue;
+                }
+                const std::size_t open = callAt + functions[f].name.size();
+                std::size_t close = 0;
+                if (!findMatchingParen(working, open, close)) {
+                    continue;
+                }
+                std::size_t next = close + 1;
+                while (next < working.size() &&
+                       std::isspace(static_cast<unsigned char>(working[next]))) {
+                    ++next;
+                }
+                if (next < working.size() && working[next] == '{') {
+                    continue;  // a definition
+                }
+                std::string caller;
+                if (main0BodyFound && callAt > main0BodyOpen &&
+                    callAt < main0BodyClose) {
+                    caller = "main0";
+                } else {
+                    for (const PlainFunction& fn : functions) {
+                        if (callAt > fn.bodyOpen && callAt < fn.bodyClose) {
+                            caller = fn.name;
+                            break;
+                        }
+                    }
+                }
+                if (!caller.empty()) {
+                    calls.push_back({f, caller, callArguments(open, close)});
+                }
+            }
+        }
+        // main0's body positions above are the input text's: the working
+        // copy is the same text until the rewrites below.
+        const auto entryReceiver = [&](const std::string& name) {
+            for (const auto& receiver : receivers) {
+                if (receiver.scope == "main0" && receiver.name == name) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        std::vector<std::string> entryForwarded;
+        bool grew = true;
+        while (grew) {
+            grew = false;
+            for (const HelperCall& call : calls) {
+                PlainFunction& callee = functions[call.callee];
+                for (PlainParam& q : callee.params) {
+                    if (q.index >= call.args.size()) {
+                        continue;
+                    }
+                    const std::string& arg = call.args[q.index];
+                    if (call.caller == "main0") {
+                        const bool known = entryReceiver(arg) ||
+                            std::find(entryForwarded.begin(), entryForwarded.end(),
+                                      arg) != entryForwarded.end();
+                        if (known && !q.receiver) {
+                            q.receiver = true;
+                            grew = true;
+                        } else if (!known && q.receiver && !arg.empty() &&
+                                   std::all_of(arg.begin(), arg.end(),
+                                               [](char c) { return isIdentifierChar(c); })) {
+                            entryForwarded.push_back(arg);
+                            grew = true;
+                        }
+                        continue;
+                    }
+                    for (PlainFunction& caller : functions) {
+                        if (caller.name != call.caller) {
+                            continue;
+                        }
+                        for (PlainParam& p : caller.params) {
+                            if (p.name != arg) {
+                                continue;
+                            }
+                            if (p.receiver && !q.receiver) {
+                                q.receiver = true;
+                                grew = true;
+                            } else if (q.receiver && !p.receiver) {
+                                p.receiver = true;
+                                grew = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // An entry-point texture passed on at a receiver's place: a receiver
+        // of main0, with its texture slot.
+        for (const std::string& name : entryForwarded) {
+            for (const PlainTextureType& plainType : kPlainTypes) {
+                const std::string decl = std::string(plainType.needle);
+                std::size_t search = 0;
+                bool added = false;
+                while (!added &&
+                       (search = params.find(decl, search)) != std::string::npos) {
+                    const std::size_t close = params.find('>', search);
+                    search += decl.size();
+                    if (close == std::string::npos) break;
+                    std::size_t nameStart = close + 1;
+                    while (nameStart < params.size() &&
+                           std::isspace(static_cast<unsigned char>(params[nameStart]))) {
+                        ++nameStart;
+                    }
+                    if (params.compare(nameStart, name.size(), name) != 0 ||
+                        (nameStart + name.size() < params.size() &&
+                         isIdentifierChar(params[nameStart + name.size()]))) {
+                        continue;
+                    }
+                    const std::size_t texAttr =
+                        params.find("[[texture(", nameStart + name.size());
+                    const std::size_t nextParam = params.find(',', nameStart);
+                    if (texAttr == std::string::npos ||
+                        (nextParam != std::string::npos && nextParam < texAttr)) {
+                        continue;
+                    }
+                    receivers.push_back({
+                        name,
+                        static_cast<unsigned>(std::strtoul(
+                            params.c_str() + texAttr + 10, nullptr, 10)),
+                        plainType.cube,
+                        plainType.cubeArray,
+                        {},
+                        "main0",
+                    });
+                    receivers.back().array = plainType.cubeArray || plainType.twoDArray;
+                    receivers.back().rectangle = rectangleDepthNames.count(name) != 0;
+                    receivers.back().call = castOf(name);
+                    added = true;
+                }
+                if (added) break;
+            }
+        }
+        // The helpers' receivers, in the order of the helpers' definitions;
+        // a helper holding two is not rewritten, as one with two depth
+        // parameters is not.
+        for (const PlainFunction& fn : functions) {
+            const PlainParam* found = nullptr;
+            for (const PlainParam& p : fn.params) {
+                if (!p.receiver) {
+                    continue;
+                }
+                if (found != nullptr) {
+                    return abandonRewrite("multi-depth-receiver-helper");
+                }
+                found = &p;
+            }
+            if (found == nullptr) {
+                continue;
+            }
+            const auto helperIt =
+                std::find(helperNames.begin(), helperNames.end(), fn.name);
+            if (helperIt != helperNames.end()) {
+                const std::size_t index = static_cast<std::size_t>(
+                    std::distance(helperNames.begin(), helperIt));
+                if (helperReceiverNames[index] != found->name) {
+                    return abandonRewrite("multi-depth-receiver-helper");
+                }
+                continue;
+            }
+            helperNames.push_back(fn.name);
+            helperReceiverNames.push_back(found->name);
+            receivers.push_back({
+                found->name,
+                0u,
+                found->type->cube,
+                found->type->cubeArray,
+                kHelperControlName,
+                fn.name,
+            });
+            receivers.back().array = found->type->cubeArray || found->type->twoDArray;
+            receivers.back().call = castOf(found->name);
+        }
     }
 
     // A helper's depth parameter is a rectangle receiver when a call of the
@@ -3212,7 +3671,7 @@ bool injectDepthCompareControl(
         for (const char* call : {".sample_compare(", ".gather_compare("}) {
             const bool sampleCompare =
                 std::strcmp(call, ".sample_compare(") == 0;
-            const std::string needle = receiver.name + call;
+            const std::string needle = receiver.call + call;
             std::size_t pos = 0;
             while ((pos = working.find(needle, pos)) != std::string::npos) {
                 if ((pos > 0 && isIdentifierChar(working[pos - 1])) ||
@@ -3347,7 +3806,7 @@ bool injectDepthCompareControl(
                         }
                     }
                     if (recognized) {
-                        replacement = helper + "(" + receiver.name + ", " +
+                        replacement = helper + "(" + receiver.call + ", " +
                             mipArgsExpr + ", " + samplerExpr + ", " +
                             coordExpr + ", " + compareExpr + ", " +
                             controlExpr;
@@ -3409,7 +3868,7 @@ bool injectDepthCompareControl(
                                   receiver.name + ".get_height()))"
                             : "_appgl_cmpFlip2DCoord(" + coordExpr + ", " +
                                   controlExpr + ".flags)";
-                        replacement = receiver.name + ".sample_compare(" +
+                        replacement = receiver.call + ".sample_compare(" +
                             samplerExpr + ", " + flippedCoord + ", " +
                             compareExpr + ", " +
                             (explicitOption.empty()
@@ -3535,7 +3994,7 @@ bool injectDepthCompareControl(
                         std::size_t spanEnd = cursor;
                         if (optionOk &&
                             absorbLuminanceWrapper(pos, cursor, spanStart, spanEnd)) {
-                            std::string call = receiver.name + ".sample_compare(";
+                            std::string call = receiver.call + ".sample_compare(";
                             for (std::size_t argIndex = 0u; argIndex < args.size();
                                  ++argIndex) {
                                 if (argIndex != 0u) call += ", ";
@@ -3659,7 +4118,7 @@ bool injectDepthCompareControl(
                     if (sampleCompare &&
                         (args.size() == optionIndex || !optionBias.empty())) {
                         std::string wholeCall =
-                            "_appgl_cmpSampleCube(" + receiver.name;
+                            "_appgl_cmpSampleCube(" + receiver.call;
                         for (std::size_t argIndex = 0;
                              argIndex < optionIndex; ++argIndex) {
                             wholeCall += ", " + trimmed(working.substr(
@@ -3677,7 +4136,7 @@ bool injectDepthCompareControl(
                         pos += wholeCall.size();
                         continue;
                     }
-                    replacement = " " + helper + "(" + receiver.name +
+                    replacement = " " + helper + "(" + receiver.call +
                         ", " + coordExpr;
                     if (!option.empty()) {
                         replacement += ", " + option;
@@ -10140,8 +10599,17 @@ std::size_t rewriteTextureLodQueryBias(
     return rewritten;
 }
 
-bool injectTextureLodBiases(std::string& msl,
-                            bool applyImplicitLodBias) {
+// The depth textures stay out of this pass. SPIRV-Cross declares each with
+// its plain texture type and casts it to its depth type with spvDepthCast()
+// at its comparisons, which take the texture's bias through the comparison
+// control (injectDepthCompareControl); a query of a depth texture's level of
+// detail reads no bias. A depth texture is one of the module (named in
+// depthResourceNames) or an entry-point texture main0's body casts, the
+// entry-point receivers of that control.
+bool injectTextureLodBiases(
+    std::string& msl,
+    bool applyImplicitLodBias,
+    const std::unordered_set<std::string>& depthResourceNames) {
     static constexpr const char* kParamName = "_appgl_TextureLodBiases";
     static constexpr const char* kImplicitCorrectionName =
         "_appgl_ImplicitLodBiasCorrection";
@@ -10155,8 +10623,34 @@ bool injectTextureLodBiases(std::string& msl,
         return false;
     }
     const std::string originalMsl = msl;
-    const std::vector<TextureReductionParam> params =
-        textureReductionParams(msl);
+    std::vector<TextureReductionParam> params = textureReductionParams(msl);
+    std::size_t main0ParamEnd = 0;
+    std::size_t main0BodyOpen = 0;
+    std::size_t main0BodyClose = 0;
+    bool main0BodyFound = false;
+    if (findMain0ParameterEnd(msl, main0ParamEnd)) {
+        main0BodyOpen = main0ParamEnd + 1;
+        while (main0BodyOpen < msl.size() &&
+               std::isspace(static_cast<unsigned char>(msl[main0BodyOpen]))) {
+            ++main0BodyOpen;
+        }
+        main0BodyFound = findMatchingBrace(msl, main0BodyOpen, main0BodyClose);
+    }
+    params.erase(
+        std::remove_if(
+            params.begin(), params.end(),
+            [&](const TextureReductionParam& param) {
+                if (depthResourceNames.count(param.name) != 0u) {
+                    return true;
+                }
+                if (!main0BodyFound) {
+                    return false;
+                }
+                const std::size_t cast =
+                    msl.find("spvDepthCast(" + param.name + ")", main0BodyOpen);
+                return cast != std::string::npos && cast < main0BodyClose;
+            }),
+        params.end());
     if (params.empty()) {
         return false;
     }
@@ -14557,7 +15051,10 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // 64-bit integer varying crosses as 32-bit words: the cross-compiler
         // lowers a plain 64-bit variable itself, and its fork carries arrays
         // of 64-bit integers and 64-bit integer structure members.
-        mslOpts.appgl_depth_typed_comparison_samplers = true;
+        // A depth texture keeps the cross-compiler's own typing: declared
+        // with its plain texture type, it is cast to its depth type with
+        // spvDepthCast() at each comparison, where the comparison control
+        // below (injectDepthCompareControl) finds it.
         if (resourcesUseFragmentShadingRateBuiltins(shaderResourcesForOptions)) {
             mslOpts.set_msl_version(2, 4);
         } else {
@@ -16136,6 +16633,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             collectTextureBufferResourceNames(compiler, resources);
         const std::unordered_set<std::string> rectangleDepthNames =
             collectRectangleDepthResourceNames(compiler, resources);
+        const std::unordered_set<std::string> depthResourceNames =
+            collectDepthResourceNames(compiler, resources);
         // GL_ARB_bindless_texture: a lookup through a sampler value indexes a
         // descriptor table (an unsized array of combined image samplers),
         // which Metal takes as a buffer of resource ids with tier-2 argument
@@ -16357,7 +16856,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // Compare coordinate control also owns nonseamless cube
             // clamping, so it must be present for UPPER_LEFT shaders even
             // though their 2D Y-flip flag stays clear.
-            (void)injectDepthCompareControl(msl, rectangleDepthNames);
+            (void)injectDepthCompareControl(msl, rectangleDepthNames,
+                                            depthResourceNames);
             (void)rewriteFragmentSamplePositionYForGL(msl);
             (void)rewriteFragmentInterpolateAtOffsetYForGL(msl);
             // Y-flip rider: the derivative of a flipped coordinate.
@@ -17365,7 +17865,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             const bool applyImplicitLodBias =
                 execModel == spv::ExecutionModelFragment;
             injectTextureReductionMinmax(msl, applyImplicitLodBias);
-            injectTextureLodBiases(msl, applyImplicitLodBias);
+            injectTextureLodBiases(msl, applyImplicitLodBias,
+                                   depthResourceNames);
             injectIntegerTextureBorderClamp(msl);
             // After the sampling pass, whose mode-word buffer the fetches
             // share (it declares the buffer only for a shader that
