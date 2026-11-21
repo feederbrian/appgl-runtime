@@ -38883,6 +38883,140 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         return slot;
     }
 
+    // GL 4.6 section 14.4: with PROGRAM_POINT_SIZE disabled the size of a
+    // point is the one PointSize sets, whatever the last vertex processing
+    // stage wrote, and Metal leaves a point's size undefined unless the mesh
+    // function writes it. The text of a points mesh function whose vertices
+    // take their size from a constant argument _appgl_MeshPointSize, at a
+    // buffer slot its entry point leaves free: the translator hands each
+    // vertex to the mesh with `spvMesh.set_vertex(<index>, <vertex>);`, and
+    // the vertex's [[point_size]] member is set before each such statement
+    // (the member is added to the vertex type of `using spvMesh_t = mesh<V,
+    // ...>` when the shader writes no size). Empty when a form this does not
+    // know is met.
+    static std::string meshTasksMslWithFixedPointSize(const std::string& msl) {
+        auto identifierChar = [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+        };
+        std::size_t open = 0;
+        std::size_t close = 0;
+        std::vector<MeshTasksEntryParameter> parameters;
+        std::string why;
+        if (msl.find("_appgl_MeshPointSize") != std::string::npos ||
+            !meshTasksEntryParameters(msl, "[[mesh]] void main0(", open, close,
+                                      parameters, why)) {
+            return std::string();
+        }
+        std::array<bool, 31> slotUsed{};
+        for (const auto& p : parameters) {
+            const int slot = meshTasksBufferAttributeSlot(p.attribute);
+            if (slot >= 0 && slot <= 30) {
+                slotUsed[static_cast<std::size_t>(slot)] = true;
+            }
+        }
+        int sizeSlot = -1;
+        for (int s = 30; s >= 0; --s) {
+            if (!slotUsed[static_cast<std::size_t>(s)]) {
+                sizeSlot = s;
+                break;
+            }
+        }
+        static constexpr const char kMeshType[] = "using spvMesh_t = mesh<";
+        const std::size_t meshType = msl.find(kMeshType);
+        if (sizeSlot < 0 || meshType == std::string::npos || meshType > open) {
+            return std::string();
+        }
+        const std::size_t typeBegin = meshType + sizeof(kMeshType) - 1;
+        std::size_t typeEnd = typeBegin;
+        while (typeEnd < msl.size() && identifierChar(msl[typeEnd])) {
+            ++typeEnd;
+        }
+        const std::size_t structAt = typeEnd == typeBegin
+            ? std::string::npos
+            : msl.find("struct " + msl.substr(typeBegin, typeEnd - typeBegin) + "\n");
+        const std::size_t structOpen = structAt == std::string::npos
+            ? std::string::npos
+            : msl.find('{', structAt);
+        const std::size_t structClose = structOpen == std::string::npos
+            ? std::string::npos
+            : msl.find("};", structOpen);
+        if (structClose == std::string::npos || structClose > meshType) {
+            return std::string();
+        }
+        // The member that carries [[point_size]], or the one this adds.
+        std::string member = "_appglMeshPointSize";
+        bool addMember = true;
+        const std::size_t attribute = msl.find("[[point_size]]", structOpen);
+        if (attribute != std::string::npos && attribute < structClose) {
+            std::size_t end = attribute;
+            while (end > structOpen && msl[end - 1] == ' ') {
+                --end;
+            }
+            std::size_t begin = end;
+            while (begin > structOpen && identifierChar(msl[begin - 1])) {
+                --begin;
+            }
+            if (begin == end) {
+                return std::string();
+            }
+            member = msl.substr(begin, end - begin);
+            addMember = false;
+        }
+        std::string text;
+        text.reserve(msl.size() + 512);
+        text.append(msl, 0, structClose);
+        if (addMember) {
+            text += "    float " + member + " [[point_size]];\n";
+        }
+        text.append(msl, structClose, close - structClose);
+        text += (parameters.empty() ? "" : ", ");
+        text += "constant float& _appgl_MeshPointSize [[buffer(" +
+                std::to_string(sizeSlot) + ")]]";
+        const std::size_t bodyFrom = text.size();
+        text.append(msl, close, std::string::npos);
+        static constexpr const char kSetVertex[] = "spvMesh.set_vertex(";
+        std::string rewritten;
+        rewritten.reserve(text.size() + 256);
+        std::size_t copied = 0;
+        bool inserted = false;
+        for (std::size_t at = text.find(kSetVertex, bodyFrom);
+             at != std::string::npos; at = text.find(kSetVertex, at + 1)) {
+            const std::size_t newline = text.rfind('\n', at);
+            const std::size_t lineBegin =
+                newline == std::string::npos ? 0 : newline + 1;
+            const std::string indent = text.substr(lineBegin, at - lineBegin);
+            const std::size_t comma = text.find(',', at);
+            const std::size_t paren = text.find(')', at);
+            if (indent.find_first_not_of(" \t") != std::string::npos ||
+                comma == std::string::npos || paren == std::string::npos ||
+                comma > paren || paren + 1 >= text.size() ||
+                text[paren + 1] != ';') {
+                return std::string();
+            }
+            std::size_t valueBegin = comma + 1;
+            while (valueBegin < paren && text[valueBegin] == ' ') {
+                ++valueBegin;
+            }
+            std::size_t valueEnd = valueBegin;
+            while (valueEnd < paren && identifierChar(text[valueEnd])) {
+                ++valueEnd;
+            }
+            if (valueEnd == valueBegin || valueEnd != paren) {
+                return std::string();
+            }
+            rewritten.append(text, copied, at - copied);
+            rewritten += text.substr(valueBegin, valueEnd - valueBegin) + "." +
+                         member + " = _appgl_MeshPointSize;\n" + indent;
+            copied = at;
+            inserted = true;
+        }
+        if (!inserted) {
+            return std::string();
+        }
+        rewritten.append(text, copied, std::string::npos);
+        return rewritten;
+    }
+
     // A grid without a task stage above the device's mesh grid limit is
     // drawn as several Metal draws, each of a run of consecutive work groups
     // of the GL grid in their index order (x fastest, then y, then z). The
@@ -39462,10 +39596,43 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // the framebuffer's layers and the draw binds every viewport.
         const bool meshWritesLayer = meshFunctionWritesLayer(*meshMSL);
         const bool meshWritesViewportIndex = meshFunctionWritesViewportIndex(*meshMSL);
-        // Metal leaves the size of a point undefined unless the mesh function
-        // writes it.
+        // GL 4.6 section 14.4: with PROGRAM_POINT_SIZE disabled the size of a
+        // point is PointSize's, and Metal leaves the size undefined unless the
+        // mesh function writes it. Such a draw of points, and a draw of points
+        // whose mesh shader writes no size, is drawn by a variant of the text
+        // that sets each vertex's size from the argument bound below.
+        if (info.outputType == GL_POINTS && info.variantMeshFunctions != nullptr &&
+            (!info.programPointSizeEnabled ||
+             meshMSLForDraw->find("[[point_size]]") == std::string::npos)) {
+            std::string sizedMSL = meshTasksMslWithFixedPointSize(*meshMSLForDraw);
+            auto made = info.variantMeshFunctions->end();
+            if (!sizedMSL.empty()) {
+                made = info.variantMeshFunctions->find(sizedMSL);
+                if (made == info.variantMeshFunctions->end()) {
+                    std::string error;
+                    void* function = compileMeshStageMSLFunction(sizedMSL, &error);
+                    if (function != nullptr) {
+                        made = info.variantMeshFunctions->emplace(sizedMSL, function).first;
+                    } else {
+                        // Drawn as before: the size the shader wrote, or
+                        // refused below when it wrote none.
+                        static unsigned failures = 0;
+                        if (failures++ < 8) {
+                            std::fprintf(stderr,
+                                "[APPGL] mesh-draw kept the written point size: program=%u "
+                                "the variant did not compile: %s\n",
+                                info.program, error.c_str());
+                        }
+                    }
+                }
+            }
+            if (made != info.variantMeshFunctions->end()) {
+                meshFunctionForDraw = (__bridge id<MTLFunction>)made->second;
+                meshMSLForDraw = &made->first;
+            }
+        }
         if (info.outputType == GL_POINTS &&
-            meshMSL->find("[[point_size]]") == std::string::npos) {
+            meshMSLForDraw->find("[[point_size]]") == std::string::npos) {
             return refuse("point-size-not-written",
                 "the mesh shader outputs points without writing gl_PointSize");
         }
@@ -40674,6 +40841,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                     const std::uint32_t listFromLast = provokingLast ? 1u : 0u;
                     bindBytes(s, &listFromLast, sizeof(listFromLast),
                               static_cast<NSUInteger>(provokingSlot));
+                }
+                // The size of the points of a variant made for the fixed
+                // point size (above).
+                const NSInteger pointSizeSlot =
+                    meshTasksArgumentSlot(declared[s], "_appgl_MeshPointSize");
+                if (pointSizeSlot >= 0) {
+                    const float pointSize = state.fixedPointSize;
+                    bindBytes(s, &pointSize, sizeof(pointSize),
+                              static_cast<NSUInteger>(pointSizeSlot));
                 }
             }
             // The textures this draw reads, recorded for the open command

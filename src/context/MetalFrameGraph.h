@@ -2419,6 +2419,9 @@ public:
         GLenum outputType = GL_TRIANGLES;
         // GL_DEPTH_CLAMP.
         bool depthClampEnabled = false;
+        // GL_PROGRAM_POINT_SIZE: while it is disabled a point's size is
+        // PointSize's (GL 4.6 section 14.4), state->fixedPointSize.
+        bool programPointSizeEnabled = false;
         // OVR_multiview: the view this record's render pass draws (0 without
         // a multiview framebuffer). A stage that reads gl_ViewID_OVR declares
         // the view mask; its first word is set to this view.

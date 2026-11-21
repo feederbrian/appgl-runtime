@@ -548,6 +548,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         : mesh.meshPayloadBytes;
     info.outputType = mesh.outputType;
     info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
+    info.programPointSizeEnabled = impl_->state->isEnabled(GL_PROGRAM_POINT_SIZE);
     // GL 4.6 section 9.8: a framebuffer is layered when every populated
     // attachment is a whole layered texture level.
     info.layeredFramebuffer = false;
