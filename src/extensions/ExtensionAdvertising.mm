@@ -483,7 +483,10 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-shader-viewport-layer-array",
             "APPGL_ADVERTISE_ARB_SHADER_VIEWPORT_LAYER_ARRAY",
             true),
-        // Default TRUE: the front end binds the same built-ins under this name.
+        // Default TRUE: the front end binds the extension's built-ins under this
+        // name; a program that uses gl_ViewportMask[] or a viewport_relative
+        // gl_Layer is refused at link (viewportArray2FormNotDrawn), as neither
+        // is drawn.
         resolveAdvertisingFlag(
             "GL_NV_viewport_array2",
             "advertise-nv-viewport-array2",

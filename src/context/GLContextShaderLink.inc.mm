@@ -462,6 +462,196 @@ std::uint64_t countActiveSamplerSlots(const std::uint32_t* spirv,
     return total;
 }
 
+// GL_NV_viewport_array2 (section 13.6.1 of the OpenGL 4.3 compatibility
+// profile as the extension edits it): a primitive whose last vertex
+// processing stage writes gl_ViewportMask[] is emitted to every viewport
+// whose bit is set, and a gl_Layer redeclared viewport_relative is offset by
+// the index of the viewport each copy is emitted to. A stage's Metal function
+// emits a primitive once, to one viewport, so neither form is drawn as the
+// extension says. The form a stage's module holds, for the link to refuse by
+// name; nullptr when it holds neither. gl_ViewportMask[] counts when a
+// function of the module names the variable decorated ViewportMaskNV, or
+// reaches the member so decorated through an access chain (the tessellation
+// control stage's gl_out[]): the front end leaves the block member in the
+// module of every shader that enables the extension, written or not. A
+// gl_Layer decorated ViewportRelativeNV counts as declared: the front end
+// decorates it only where a shader redeclares it so.
+const char* viewportArray2FormNotDrawn(const std::uint32_t* spirv,
+                                       std::size_t wordCount) {
+    constexpr std::uint32_t kMagic = 0x07230203u;
+    if (spirv == nullptr || wordCount < 5 || spirv[0] != kMagic) {
+        return nullptr;
+    }
+    constexpr std::uint16_t kOpTypeArray = 28;
+    constexpr std::uint16_t kOpTypeRuntimeArray = 29;
+    constexpr std::uint16_t kOpTypePointer = 32;
+    constexpr std::uint16_t kOpConstant = 43;
+    constexpr std::uint16_t kOpFunction = 54;
+    constexpr std::uint16_t kOpFunctionEnd = 56;
+    constexpr std::uint16_t kOpFunctionCall = 57;
+    constexpr std::uint16_t kOpVariable = 59;
+    constexpr std::uint16_t kOpLoad = 61;
+    constexpr std::uint16_t kOpStore = 62;
+    constexpr std::uint16_t kOpCopyMemory = 63;
+    constexpr std::uint16_t kOpAccessChain = 65;
+    constexpr std::uint16_t kOpInBoundsAccessChain = 66;
+    constexpr std::uint16_t kOpPtrAccessChain = 67;
+    constexpr std::uint16_t kOpDecorate = 71;
+    constexpr std::uint16_t kOpMemberDecorate = 72;
+    constexpr std::uint32_t kDecorationBuiltIn = 11;
+    constexpr std::uint32_t kDecorationViewportRelativeNV = 5252;
+    constexpr std::uint32_t kBuiltInViewportMaskNV = 5253;
+
+    std::unordered_set<std::uint32_t> maskVariables;
+    // struct type -> its members decorated ViewportMaskNV
+    std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>> maskMembers;
+    std::unordered_map<std::uint32_t, std::uint32_t> arrayElements;
+    std::unordered_map<std::uint32_t, std::uint32_t> pointerPointees;
+    std::unordered_map<std::uint32_t, std::uint32_t> intConstants;
+    std::unordered_map<std::uint32_t, std::uint32_t> variableTypes;
+    bool viewportRelative = false;
+    for (std::size_t pc = 5; pc < wordCount;) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > wordCount) break;
+        switch (opcode) {
+            case kOpDecorate:
+                // <target> <decoration> <literal...>
+                if (wc >= 3 && spirv[pc + 2] == kDecorationViewportRelativeNV) {
+                    viewportRelative = true;
+                } else if (wc >= 4 && spirv[pc + 2] == kDecorationBuiltIn &&
+                           spirv[pc + 3] == kBuiltInViewportMaskNV) {
+                    maskVariables.insert(spirv[pc + 1]);
+                }
+                break;
+            case kOpMemberDecorate:
+                // <struct type> <member> <decoration> <literal...>
+                if (wc >= 4 && spirv[pc + 3] == kDecorationViewportRelativeNV) {
+                    viewportRelative = true;
+                } else if (wc >= 5 && spirv[pc + 3] == kDecorationBuiltIn &&
+                           spirv[pc + 4] == kBuiltInViewportMaskNV) {
+                    maskMembers[spirv[pc + 1]].insert(spirv[pc + 2]);
+                }
+                break;
+            case kOpTypeArray:
+            case kOpTypeRuntimeArray:
+                if (wc >= 3) arrayElements[spirv[pc + 1]] = spirv[pc + 2];
+                break;
+            case kOpTypePointer:
+                if (wc >= 4) pointerPointees[spirv[pc + 1]] = spirv[pc + 3];
+                break;
+            case kOpConstant:
+                if (wc == 4) intConstants[spirv[pc + 2]] = spirv[pc + 3];
+                break;
+            case kOpVariable:
+                if (wc >= 4) {
+                    auto pointee = pointerPointees.find(spirv[pc + 1]);
+                    if (pointee != pointerPointees.end()) {
+                        variableTypes[spirv[pc + 2]] = pointee->second;
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+        pc += wc;
+    }
+    if (viewportRelative) {
+        return "a gl_Layer redeclared viewport_relative";
+    }
+    if (maskVariables.empty() && maskMembers.empty()) {
+        return nullptr;
+    }
+
+    // Pointers to a structure that has a ViewportMaskNV member: the variables
+    // of that type or of an array of it, and the access chains that stop at
+    // one element of such an array.
+    std::unordered_map<std::uint32_t, std::uint32_t> structPointers;   // id -> struct type
+    std::unordered_map<std::uint32_t, std::uint32_t> structArrayPointers;
+    for (const auto& [variable, type] : variableTypes) {
+        if (maskMembers.count(type) != 0) {
+            structPointers[variable] = type;
+            continue;
+        }
+        auto element = arrayElements.find(type);
+        if (element != arrayElements.end() && maskMembers.count(element->second) != 0) {
+            structArrayPointers[variable] = element->second;
+        }
+    }
+    auto namesMask = [&](std::uint32_t id) {
+        return maskVariables.count(id) != 0 || structPointers.count(id) != 0 ||
+               structArrayPointers.count(id) != 0;
+    };
+    auto memberIsMask = [&](std::uint32_t structType, std::uint32_t indexId) {
+        auto index = intConstants.find(indexId);
+        if (index == intConstants.end()) return true;
+        return maskMembers[structType].count(index->second) != 0;
+    };
+
+    bool inFunction = false;
+    for (std::size_t pc = 5; pc < wordCount;) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > wordCount) break;
+        if (opcode == kOpFunction) {
+            inFunction = true;
+        } else if (opcode == kOpFunctionEnd) {
+            inFunction = false;
+        } else if (inFunction) {
+            switch (opcode) {
+                case kOpAccessChain:
+                case kOpInBoundsAccessChain: {
+                    // <result type> <result> <base> <index...>
+                    if (wc < 4) break;
+                    const std::uint32_t base = spirv[pc + 3];
+                    if (maskVariables.count(base) != 0) {
+                        return "gl_ViewportMask[]";
+                    }
+                    auto structBase = structPointers.find(base);
+                    if (structBase != structPointers.end()) {
+                        if (wc < 5 || memberIsMask(structBase->second, spirv[pc + 4])) {
+                            return "gl_ViewportMask[]";
+                        }
+                        break;
+                    }
+                    auto arrayBase = structArrayPointers.find(base);
+                    if (arrayBase != structArrayPointers.end()) {
+                        if (wc == 5) {
+                            structPointers[spirv[pc + 2]] = arrayBase->second;
+                        } else if (wc < 5 || memberIsMask(arrayBase->second, spirv[pc + 5])) {
+                            return "gl_ViewportMask[]";
+                        }
+                    }
+                    break;
+                }
+                case kOpPtrAccessChain:
+                case kOpLoad:
+                    if (wc >= 4 && namesMask(spirv[pc + 3])) return "gl_ViewportMask[]";
+                    break;
+                case kOpStore:
+                    if (wc >= 3 && namesMask(spirv[pc + 1])) return "gl_ViewportMask[]";
+                    break;
+                case kOpCopyMemory:
+                    if (wc >= 3 && (namesMask(spirv[pc + 1]) || namesMask(spirv[pc + 2]))) {
+                        return "gl_ViewportMask[]";
+                    }
+                    break;
+                case kOpFunctionCall:
+                    for (std::uint16_t i = 4; i < wc; ++i) {
+                        if (namesMask(spirv[pc + i])) return "gl_ViewportMask[]";
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        pc += wc;
+    }
+    return nullptr;
+}
+
 // ─── Uniforms the implementation declares in a program's source ───
 //
 // Several rewrites declare uniforms of their own in the text a program is
@@ -10898,6 +11088,40 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         if (!samplerLimitLog.empty()) {
             programObject->linkLog = samplerLimitLog;
             programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", linkVertexHash, linkFragmentHash,
+                programObject->linkLog, "", false
+            });
+            restorePriorExecutableForFailedRelink();
+            return false;
+        }
+    }
+
+    // GL_NV_viewport_array2's viewport mask and viewport-relative layer are
+    // not drawn (viewportArray2FormNotDrawn above). The front end compiles a
+    // shader that uses either, as the extension's shading language allows; a
+    // program whose vertex, tessellation, geometry or mesh stage uses one is
+    // refused here, with the reason in its log, rather than linked to draw
+    // each primitive once into a single viewport.
+    {
+        const std::pair<const GLShaderObject*, const char*> broadcastStages[] = {
+            { vertexShader, "vertex" },
+            { tessControlShader, "tessellation control" },
+            { tessEvalShader, "tessellation evaluation" },
+            { geometryShader, "geometry" },
+            { meshStageShader, "mesh" },
+        };
+        for (const auto& [shader, stageName] : broadcastStages) {
+            if (shader == nullptr) continue;
+            const char* form =
+                viewportArray2FormNotDrawn(shader->spirv.data(), shader->spirv.size());
+            if (form == nullptr) continue;
+            programObject->linkLog = std::string("GL_NV_viewport_array2: the ") + stageName +
+                " shader uses " + form + ", which this implementation does not draw "
+                "(a primitive is drawn once, into one viewport), so the program is not linked";
+            programObject->linked = false;
+            APPGL_LOG(SHADER, @"[GL] linkProgram-fail program=%u reason=viewport-array2-not-drawn stage=%s",
+                  program, stageName);
             Runtime::shared().recordShaderTranslation({
                 programTag, "link", "", linkVertexHash, linkFragmentHash,
                 programObject->linkLog, "", false
