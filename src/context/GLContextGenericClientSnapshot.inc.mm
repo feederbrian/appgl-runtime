@@ -14,10 +14,11 @@ struct AppGLGenericClientSnapshot {
     // 10.4) as it does for the arrays of a vertex array object.
     std::vector<TranslatedDrawInfo::ExtraVertexBuffer> instancedBuffers;
     // What the snapshot read, for the route trace: arrays converted from
-    // another type, arrays stepped per instance.
+    // another type, arrays stepped per instance, inputs of an integer type.
     std::size_t convertedArrays = 0;
     std::size_t instancedArrays = 0;
     std::size_t bufferArrays = 0;
+    std::size_t integerInputs = 0;
 };
 
 // GL 4.6 compatibility section 10.3.9: the arrays of one drawing command may
@@ -25,10 +26,17 @@ struct AppGLGenericClientSnapshot {
 // array from its buffer while its buffer binding is non-zero. A snapshot given
 // these sources reads such an array from the buffer's storage, through the
 // CPU reader of buffer objects the client-array routes use, beside the client
-// arrays of the draw.
+// arrays of the draw. It also gives an input of an integer type whose array
+// is disabled the current value VertexAttribI* specified (section 10.2): the
+// signed and unsigned components the context keeps, and the kind of command
+// that last specified each attribute.
 struct AppGLGenericArraySources {
     GLObjectStore* objects = nullptr;
     std::function<const std::uint8_t*(GLBufferObject&)> bufferBytes;
+    const std::array<GLint, 4>* currentIntegers = nullptr;
+    const std::array<GLuint, 4>* currentUnsignedIntegers = nullptr;
+    const GLVertexAttributeState::ImmediateKind* currentKinds = nullptr;
+    std::size_t currentIntegerCount = 0;
 };
 
 template <typename ImplT>
@@ -39,7 +47,129 @@ static AppGLGenericArraySources appglGenericArraySourcesOf(ImplT& impl)
     sources.bufferBytes = [&impl](GLBufferObject& buffer) {
         return impl.bufferBytesForCpuRead(buffer);
     };
+    sources.currentIntegers = impl.immediateIntAttribs.data();
+    sources.currentUnsignedIntegers = impl.immediateUIntAttribs.data();
+    sources.currentKinds = impl.immediateAttribKinds.data();
+    sources.currentIntegerCount = std::min(
+        {impl.immediateIntAttribs.size(), impl.immediateUIntAttribs.size(),
+         impl.immediateAttribKinds.size()});
     return sources;
+}
+
+// The bytes of one element of an integer array: one to four components of
+// byte, ubyte, short, ushort, int or uint (GL 4.6 compatibility table 10.3,
+// VertexAttribIFormat); zero for any other size or type.
+static std::size_t appglGenericIntegerArrayElementSize(GLenum type, GLint size)
+{
+    if (size < 1 || size > 4) {
+        return 0;
+    }
+    switch (type) {
+        case GL_BYTE:
+        case GL_UNSIGNED_BYTE:
+            return static_cast<std::size_t>(size);
+        case GL_SHORT:
+        case GL_UNSIGNED_SHORT:
+            return static_cast<std::size_t>(size) * 2u;
+        case GL_INT:
+        case GL_UNSIGNED_INT:
+            return static_cast<std::size_t>(size) * 4u;
+        default:
+            return 0;
+    }
+}
+
+// One element of an integer array as four 32-bit components. The values
+// remain integers (table 10.3): a signed type keeps its sign, an unsigned
+// type its magnitude, and the input reads the bits as its own signed or
+// unsigned type. The components the array does not supply are 0, 0 and 1
+// (section 10.3.5).
+static void appglReadGenericIntegerElement(const std::uint8_t* source,
+                                           GLenum type,
+                                           GLint size,
+                                           std::array<std::uint32_t, 4>& out)
+{
+    out = {0u, 0u, 0u, 1u};
+    for (GLint c = 0; c < size && c < 4; ++c) {
+        const std::size_t i = static_cast<std::size_t>(c);
+        switch (type) {
+            case GL_BYTE: {
+                std::int8_t v = 0;
+                std::memcpy(&v, source + i, sizeof(v));
+                out[i] = static_cast<std::uint32_t>(static_cast<std::int32_t>(v));
+                break;
+            }
+            case GL_UNSIGNED_BYTE: {
+                std::uint8_t v = 0;
+                std::memcpy(&v, source + i, sizeof(v));
+                out[i] = v;
+                break;
+            }
+            case GL_SHORT: {
+                std::int16_t v = 0;
+                std::memcpy(&v, source + i * sizeof(v), sizeof(v));
+                out[i] = static_cast<std::uint32_t>(static_cast<std::int32_t>(v));
+                break;
+            }
+            case GL_UNSIGNED_SHORT: {
+                std::uint16_t v = 0;
+                std::memcpy(&v, source + i * sizeof(v), sizeof(v));
+                out[i] = v;
+                break;
+            }
+            case GL_INT: {
+                std::int32_t v = 0;
+                std::memcpy(&v, source + i * sizeof(v), sizeof(v));
+                out[i] = static_cast<std::uint32_t>(v);
+                break;
+            }
+            case GL_UNSIGNED_INT: {
+                std::uint32_t v = 0;
+                std::memcpy(&v, source + i * sizeof(v), sizeof(v));
+                out[i] = v;
+                break;
+            }
+            default:
+                break;
+        }
+    }
+}
+
+// The current value an input of an integer type takes while its array is
+// disabled (GL 4.6 compatibility sections 10.2 and 10.4): the components
+// VertexAttribI* specified, read as the input's signed or unsigned type. A
+// value another command specified is undefined for such an input; it is
+// converted toward zero, a value the type cannot hold taking the nearest one
+// it can, as GetVertexAttribIiv and GetVertexAttribIuiv return it.
+static bool appglGenericIntegerCurrentValue(
+    const AppGLGenericArraySources& sources,
+    std::size_t index,
+    bool signedInput,
+    const std::array<GLdouble, 4>& specified,
+    std::array<std::uint32_t, 4>& out)
+{
+    if (sources.currentIntegers == nullptr ||
+        sources.currentUnsignedIntegers == nullptr ||
+        sources.currentKinds == nullptr ||
+        index >= sources.currentIntegerCount) {
+        return false;
+    }
+    const GLVertexAttributeState::ImmediateKind kind = sources.currentKinds[index];
+    const bool pureInteger =
+        kind == GLVertexAttributeState::ImmediateKind::Int ||
+        kind == GLVertexAttributeState::ImmediateKind::UInt;
+    for (std::size_t c = 0; c < 4; ++c) {
+        if (signedInput) {
+            out[c] = static_cast<std::uint32_t>(pureInteger
+                ? sources.currentIntegers[index][c]
+                : currentVertexAttribToInt(specified[c]));
+        } else {
+            out[c] = pureInteger
+                ? sources.currentUnsignedIntegers[index][c]
+                : currentVertexAttribToUInt(specified[c]);
+        }
+    }
+    return true;
 }
 
 // Whether an input of the program reads an enabled generic array sourced from
@@ -120,10 +250,10 @@ static void appglTraceGenericClientSnapshotDraw(
     }
     std::fprintf(stderr,
                  "[APPGL_CLIENT_ARRAYS] command=%s route=snapshot inputs=%zu "
-                 "converted=%zu instanced=%zu buffers=%zu\n",
+                 "converted=%zu instanced=%zu buffers=%zu integers=%zu\n",
                  command, snapshot.layouts.size() + snapshot.instancedArrays,
                  snapshot.convertedArrays, snapshot.instancedArrays,
-                 snapshot.bufferArrays);
+                 snapshot.bufferArrays, snapshot.integerInputs);
     std::fflush(stderr);
 }
 
@@ -203,15 +333,30 @@ static bool appglBuildGenericClientSnapshot(
         bool normalized = false;
         GLuint divisor = 0;
         GLuint location = 0;
+        // An input of an integer type: its 16-byte slot holds four 32-bit
+        // integers, the current value of a disabled array included.
+        bool integer = false;
+        bool signedInteger = false;
+        GLint components = 4;
+        std::array<std::uint32_t, 4> currentInteger = {0u, 0u, 0u, 1u};
     };
     std::vector<Attribute> attributes;
     std::vector<Attribute> instanced;
     AppGLGenericClientSnapshot candidate;
     bool hasClientArray = false;
     for (const auto& input : program.vertexReflection.vertexInputs) {
+        // GL 4.6 compatibility table 10.3: an array VertexAttribIPointer
+        // specifies keeps integer values for an input of an integer type.
+        // Such an input is admitted only with the sources, which carry the
+        // integer current values a disabled array's input takes.
+        const bool signedIntegerInput = shaderVertexInputIsSignedInteger(input.type);
+        const bool integerInput = signedIntegerInput ||
+            shaderVertexInputIsUnsignedInteger(input.type);
         if (input.containsFp64 || input.sourceLocation >= vao.attributes.size() ||
-            (input.type != GL_FLOAT && input.type != GL_FLOAT_VEC2 &&
-             input.type != GL_FLOAT_VEC3 && input.type != GL_FLOAT_VEC4) ||
+            (integerInput
+                 ? sources == nullptr
+                 : (input.type != GL_FLOAT && input.type != GL_FLOAT_VEC2 &&
+                    input.type != GL_FLOAT_VEC3 && input.type != GL_FLOAT_VEC4)) ||
             std::any_of(candidate.layouts.begin(), candidate.layouts.end(),
                 [&](const auto& layout) { return layout.location == input.location; }) ||
             std::any_of(instanced.begin(), instanced.end(),
@@ -222,6 +367,14 @@ static bool appglBuildGenericClientSnapshot(
         Attribute attribute;
         attribute.state = &state;
         attribute.location = input.location;
+        attribute.integer = integerInput;
+        attribute.signedInteger = signedIntegerInput;
+        if (integerInput) {
+            // The input's own component count: its slot holds four values.
+            attribute.components = std::max<GLint>(
+                1, std::min<GLint>(4, shaderVertexInputComponentCount(input.type)));
+            ++candidate.integerInputs;
+        }
         if (state.enabled) {
             // A coherent first domain: all enabled shader inputs are float
             // client arrays with per-vertex stepping. VBO authority stays with
@@ -269,23 +422,36 @@ static bool appglBuildGenericClientSnapshot(
                     return false;
                 }
             }
-            if ((!floatArray && convertedBytes == 0) ||
-                state.integer || state.longData ||
-                (divisor != 0 && !convertAndInstanceArrays) ||
-                ((state.size < 1 || state.size > 4) &&
-                 !appglVertexArraySizeIsBgra(state.size)) ||
-                state.stride < 0) {
+            // An input of an integer type reads an integer array
+            // (VertexAttribIPointer); with any other array, or a float
+            // input with an integer array, its values are undefined and the
+            // draw keeps its other routes.
+            const std::size_t integerBytes = integerInput
+                ? appglGenericIntegerArrayElementSize(state.type, state.size)
+                : 0u;
+            if (integerInput
+                    ? (!state.integer || state.longData || integerBytes == 0 ||
+                       (divisor != 0 && !convertAndInstanceArrays) ||
+                       state.stride < 0)
+                    : ((!floatArray && convertedBytes == 0) ||
+                       state.integer || state.longData ||
+                       (divisor != 0 && !convertAndInstanceArrays) ||
+                       ((state.size < 1 || state.size > 4) &&
+                        !appglVertexArraySizeIsBgra(state.size)) ||
+                       state.stride < 0)) {
                 return false;
             }
-            attribute.converted = !floatArray;
+            attribute.converted = !integerInput && !floatArray;
             attribute.type = state.type;
             attribute.normalized = state.normalized != GL_FALSE;
             attribute.divisor = divisor;
-            attribute.sourceBytes = floatArray
-                ? static_cast<std::size_t>(
-                      appglVertexArrayComponentCount(state.size)) *
-                      sizeof(GLfloat)
-                : convertedBytes;
+            attribute.sourceBytes = integerInput
+                ? integerBytes
+                : (floatArray
+                       ? static_cast<std::size_t>(
+                             appglVertexArrayComponentCount(state.size)) *
+                             sizeof(GLfloat)
+                       : convertedBytes);
             if (attribute.converted) {
                 ++candidate.convertedArrays;
             }
@@ -319,9 +485,18 @@ static bool appglBuildGenericClientSnapshot(
                 (sources != nullptr && appglInputIsConventionalRewrite(input))) {
                 return false;
             }
-            for (std::size_t c = 0; c < 4; ++c) {
-                attribute.current[c] =
-                    static_cast<GLfloat>(currentValues[input.sourceLocation][c]);
+            if (integerInput) {
+                if (!appglGenericIntegerCurrentValue(
+                        *sources, input.sourceLocation, signedIntegerInput,
+                        currentValues[input.sourceLocation],
+                        attribute.currentInteger)) {
+                    return false;
+                }
+            } else {
+                for (std::size_t c = 0; c < 4; ++c) {
+                    attribute.current[c] =
+                        static_cast<GLfloat>(currentValues[input.sourceLocation][c]);
+                }
             }
         }
         TranslatedDrawInfo::VertexAttributeLayout layout;
@@ -331,6 +506,11 @@ static bool appglBuildGenericClientSnapshot(
         layout.glComponentCount = 4;
         layout.glNormalized = GL_FALSE;
         layout.glIsInteger = false;
+        if (integerInput) {
+            layout.glType = signedIntegerInput ? GL_INT : GL_UNSIGNED_INT;
+            layout.glComponentCount = attribute.components;
+            layout.glIsInteger = true;
+        }
         candidate.layouts.push_back(layout);
         attributes.push_back(attribute);
         candidate.vertexStride += sizeof(GLfloat) * 4u;
@@ -400,6 +580,21 @@ static bool appglBuildGenericClientSnapshot(
         std::memcpy(value.data(), converted, sizeof(converted));
         return true;
     };
+    // An integer array's element, under the same bound as readValue's.
+    auto readIntegerValue = [](const Attribute& attribute, std::size_t element,
+                               std::array<std::uint32_t, 4>& value) {
+        if (attribute.bounded &&
+            (element > std::numeric_limits<std::size_t>::max() / attribute.sourceStride ||
+             element * attribute.sourceStride > attribute.availableBytes ||
+             attribute.sourceBytes >
+                 attribute.availableBytes - element * attribute.sourceStride)) {
+            return false;
+        }
+        appglReadGenericIntegerElement(
+            attribute.base + element * attribute.sourceStride, attribute.type,
+            attribute.state->size, value);
+        return true;
+    };
     if (candidate.vertexStride != 0) {
         candidate.vertexBytes.assign(
             static_cast<std::size_t>(slotCount) * candidate.vertexStride, 0u);
@@ -407,6 +602,18 @@ static bool appglBuildGenericClientSnapshot(
             const std::size_t logicalIndex = indexAt(i);
             for (std::size_t a = 0; a < attributes.size(); ++a) {
                 const auto& attribute = attributes[a];
+                if (attribute.integer) {
+                    std::array<std::uint32_t, 4> bits = attribute.currentInteger;
+                    if (attribute.state->enabled &&
+                        !readIntegerValue(attribute, logicalIndex, bits)) {
+                        return false;
+                    }
+                    std::memcpy(candidate.vertexBytes.data() +
+                                    logicalIndex * candidate.vertexStride +
+                                    candidate.layouts[a].offset,
+                                bits.data(), sizeof(bits));
+                    continue;
+                }
                 std::array<GLfloat, 4> value = attribute.current;
                 if (attribute.state->enabled &&
                     !readValue(attribute, logicalIndex, value)) {
@@ -452,6 +659,11 @@ static bool appglBuildGenericClientSnapshot(
             layout.glComponentCount = 4;
             layout.glNormalized = GL_FALSE;
             layout.glIsInteger = false;
+            if (attribute.integer) {
+                layout.glType = attribute.signedInteger ? GL_INT : GL_UNSIGNED_INT;
+                layout.glComponentCount = attribute.components;
+                layout.glIsInteger = true;
+            }
             buffer.attributes.push_back(layout);
             members.push_back(&attribute);
         }
@@ -482,6 +694,18 @@ static bool appglBuildGenericClientSnapshot(
         copiedBytes += buffer.byteCount;
         for (std::uint64_t element = baseInstance; element < records; ++element) {
             for (std::size_t m = 0; m < members.size(); ++m) {
+                if (members[m]->integer) {
+                    std::array<std::uint32_t, 4> bits = members[m]->currentInteger;
+                    if (!readIntegerValue(*members[m],
+                                          static_cast<std::size_t>(element), bits)) {
+                        return false;
+                    }
+                    std::memcpy(buffer.ownedData.data() +
+                                    static_cast<std::size_t>(element) * recordBytes +
+                                    m * sizeof(GLfloat) * 4u,
+                                bits.data(), sizeof(bits));
+                    continue;
+                }
                 std::array<GLfloat, 4> value = members[m]->current;
                 if (!readValue(*members[m], static_cast<std::size_t>(element),
                                value)) {
