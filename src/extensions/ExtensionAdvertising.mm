@@ -882,7 +882,7 @@ bool extShaderFramebufferFetchNonCoherentRequested() {
 bool armShaderFramebufferFetchDepthStencilRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arm-shader-framebuffer-fetch-depth-stencil", {},
-        {"APPGL_ADVERTISE_ARM_SHADER_FRAMEBUFFER_FETCH_DEPTH_STENCIL"}, false);
+        {"APPGL_ADVERTISE_ARM_SHADER_FRAMEBUFFER_FETCH_DEPTH_STENCIL"}, true);
     return enabled;
 }
 
