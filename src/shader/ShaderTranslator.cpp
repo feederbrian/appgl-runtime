@@ -12591,8 +12591,8 @@ std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) 
 }
 
 // The names of reading the framebuffer (kEsFramebufferFetchExtensions) the
-// extension list does not hold (the depth and stencil read's name is never
-// listed) are refused for an ES-profile source as in desktop GLSL.
+// extension list does not hold (the depth and stencil read's name while its
+// flag is off) are refused for an ES-profile source as in desktop GLSL.
 const std::vector<std::string>& appglEsUnadvertisedExtensions() {
     static const std::vector<std::string> names = [] {
         std::vector<std::string> unlisted;

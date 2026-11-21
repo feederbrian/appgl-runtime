@@ -419,14 +419,17 @@ void seedBaseExtensions(RegistryState& state) {
     if (intelShaderAtomicFloatMinmaxRequested()) {
         appendExtensionIfMissing(state, "GL_INTEL_shader_atomic_float_minmax");
     }
-    // Reading the colour attachments in a fragment shader, in either
-    // profile, each name while its own flag is on; the shading-language
-    // directive and macro follow the name.
+    // Reading the colour, depth and stencil attachments in a fragment
+    // shader, in either profile, each name while its own flag is on; the
+    // shading-language directive and macro follow the name.
     if (extShaderFramebufferFetchRequested()) {
         appendExtensionIfMissing(state, "GL_EXT_shader_framebuffer_fetch");
     }
     if (extShaderFramebufferFetchNonCoherentRequested()) {
         appendExtensionIfMissing(state, "GL_EXT_shader_framebuffer_fetch_non_coherent");
+    }
+    if (armShaderFramebufferFetchDepthStencilRequested()) {
+        appendExtensionIfMissing(state, "GL_ARM_shader_framebuffer_fetch_depth_stencil");
     }
     // The programmable sample locations of every framebuffer, in either
     // profile, while the flag is on.

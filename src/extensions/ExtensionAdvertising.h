@@ -390,6 +390,16 @@ bool extShaderFramebufferFetchRequested();
 // either name is advertised.
 bool extShaderFramebufferFetchNonCoherentRequested();
 
+// GL_ARM_shader_framebuffer_fetch_depth_stencil: gl_LastFragDepthARM and
+// gl_LastFragStencilARM hold, on entry to the fragment shader, the values
+// the depth and stencil buffers hold at the fragment's sample, in either
+// profile. False unless
+// APPGL_ADVERTISE_ARM_SHADER_FRAMEBUFFER_FETCH_DEPTH_STENCIL=1: while it is
+// false the name is not advertised and the front end refuses its directive,
+// in an ES-profile source too, and leaves its macro undefined, so no
+// fragment function reads the depth or stencil buffer.
+bool armShaderFramebufferFetchDepthStencilRequested();
+
 // GL_ARB_sample_locations: the programmable sample locations of every
 // framebuffer (FramebufferSampleLocationsfvARB and its named form, the
 // FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB and

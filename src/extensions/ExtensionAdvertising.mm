@@ -879,6 +879,13 @@ bool extShaderFramebufferFetchNonCoherentRequested() {
     return enabled;
 }
 
+bool armShaderFramebufferFetchDepthStencilRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arm-shader-framebuffer-fetch-depth-stencil", {},
+        {"APPGL_ADVERTISE_ARM_SHADER_FRAMEBUFFER_FETCH_DEPTH_STENCIL"}, false);
+    return enabled;
+}
+
 bool arbSampleLocationsRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-sample-locations", {},
