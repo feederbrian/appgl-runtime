@@ -233,8 +233,8 @@ bool nvAlphaToCoverageDitherControlRequested();
 // GL_EXT_framebuffer_multisample_blit_scaled: SCALED_RESOLVE_FASTEST_EXT
 // and SCALED_RESOLVE_NICEST_EXT, the BlitFramebuffer filters that resolve
 // the samples of a multisample read framebuffer into a single-sample draw
-// framebuffer and scale the image in one blit, in either profile. False
-// unless APPGL_ADVERTISE_EXT_FRAMEBUFFER_MULTISAMPLE_BLIT_SCALED=1: while it
+// framebuffer and scale the image in one blit, in either profile. True
+// unless APPGL_ADVERTISE_EXT_FRAMEBUFFER_MULTISAMPLE_BLIT_SCALED=0: while it
 // is false the name is not advertised, its shading-language macro is
 // undefined and BlitFramebuffer refuses the two filters with INVALID_ENUM.
 bool extFramebufferMultisampleBlitScaledRequested();

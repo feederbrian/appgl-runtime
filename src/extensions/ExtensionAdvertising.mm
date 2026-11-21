@@ -1098,7 +1098,7 @@ bool nvAlphaToCoverageDitherControlRequested() {
 bool extFramebufferMultisampleBlitScaledRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-framebuffer-multisample-blit-scaled", {},
-        {"APPGL_ADVERTISE_EXT_FRAMEBUFFER_MULTISAMPLE_BLIT_SCALED"}, false);
+        {"APPGL_ADVERTISE_EXT_FRAMEBUFFER_MULTISAMPLE_BLIT_SCALED"}, true);
     return enabled;
 }
 
