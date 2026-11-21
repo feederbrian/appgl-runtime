@@ -29806,6 +29806,71 @@ struct GLContext::Impl {
         return colorTex;
     }
 
+    // GL_EXT_window_rectangles: a clear or a blit into a framebuffer object
+    // is restricted to the pixels the window rectangles pass as it is to
+    // the scissor box (the extension's changes to sections 17.4.3 and
+    // 18.3.2). Under rectangles that can fail a pixel, `op` runs once for
+    // each box of a disjoint cover of the pixels of [x0, x1) x [y0, y1)
+    // that pass (and lie in the scissor box while the scissor test is
+    // enabled), with every scissor box set to the box and the test enabled,
+    // so that the rectangles take every route the operation's scissor test
+    // takes; the scissor state is restored after. A clear writes a value and
+    // a blit copies its source to the same pixels whichever box writes
+    // them, so the boxes may run in any order. With no pixel passing
+    // nothing runs. False when `op` failed.
+    bool windowRectanglePieceActive = false;
+    template <typename Op>
+    bool throughWindowRectangles(std::int64_t x0, std::int64_t y0,
+                                 std::int64_t x1, std::int64_t y1, Op&& op) {
+        if (windowRectanglePieceActive || !windowRectangles.restricts()) {
+            return op();
+        }
+        if (state->isEnabled(GL_SCISSOR_TEST)) {
+            const GLScissorState& sc = state->scissor();
+            x0 = std::max<std::int64_t>(x0, sc.x);
+            y0 = std::max<std::int64_t>(y0, sc.y);
+            x1 = std::min<std::int64_t>(x1, static_cast<std::int64_t>(sc.x) + sc.width);
+            y1 = std::min<std::int64_t>(y1, static_cast<std::int64_t>(sc.y) + sc.height);
+        }
+        const auto boxes = windowRectangles.cover(x0, y0, x1, y1);
+        if (std::getenv("APPGL_TRACE_WINDOW_RECTANGLES") != nullptr) {
+            std::fprintf(stderr,
+                "[APPGL_WINDOW_RECTANGLES] route=scissor-boxes mode=0x%X count=%d region=%lld,%lld,%lld,%lld boxes=%zu\n",
+                static_cast<unsigned>(windowRectangles.mode),
+                static_cast<int>(windowRectangles.count),
+                static_cast<long long>(x0), static_cast<long long>(y0),
+                static_cast<long long>(x1), static_cast<long long>(y1),
+                boxes.size());
+        }
+        if (boxes.empty()) {
+            return true;
+        }
+        GLStateTracker::IndexedScissorEntry saved[GLStateTracker::kMaxViewports];
+        std::size_t savedCount = 0;
+        state->getScissorArray(saved, GLStateTracker::kMaxViewports, &savedCount);
+        windowRectanglePieceActive = true;
+        bool ok = true;
+        for (const auto& box : boxes) {
+            state->setScissor(static_cast<GLint>(box[0]), static_cast<GLint>(box[1]),
+                              static_cast<GLsizei>(box[2] - box[0]),
+                              static_cast<GLsizei>(box[3] - box[1]));
+            for (std::size_t i = 0; i < savedCount; ++i) {
+                state->setScissorTestIndexed(static_cast<GLuint>(i), true);
+            }
+            if (!op()) {
+                ok = false;
+                break;
+            }
+        }
+        windowRectanglePieceActive = false;
+        for (std::size_t i = 0; i < savedCount; ++i) {
+            state->setScissorIndexed(static_cast<GLuint>(i), saved[i].x, saved[i].y,
+                                     saved[i].width, saved[i].height);
+            state->setScissorTestIndexed(static_cast<GLuint>(i), saved[i].enabled);
+        }
+        return ok;
+    }
+
     // GL 4.6 §17.4.3.1 integer clear path. For integer-formatted
     // texture attachments (RGBA{8,16,32}{I,UI}, etc.) the
     // per-pixel clear value is the raw integer — no normalization.
@@ -29823,6 +29888,12 @@ struct GLContext::Impl {
         // clear under the mask (GL 4.6 core sections 17.4.2 and 17.4.3).
         if (colorWriteMask[0] == GL_FALSE || colorWriteMask[1] == GL_FALSE ||
             colorWriteMask[2] == GL_FALSE || colorWriteMask[3] == GL_FALSE) {
+            return false;
+        }
+        // The stamps write every texel: a clear the window rectangles
+        // restrict is left to clearColorAttachment as well, which clears the
+        // boxes that pass (throughWindowRectangles).
+        if (windowRectangles.restricts()) {
             return false;
         }
         // So is a clear through a texture view whose internal format is not
@@ -30587,6 +30658,14 @@ struct GLContext::Impl {
                               bool allowNativeRenderbufferClear,
                               const std::array<GLboolean, 4>& colorWriteMask,
                               const std::int64_t* integerColor = nullptr) {
+        if (!windowRectanglePieceActive && windowRectangles.restricts()) {
+            const AttachmentInfo target = framebufferAttachmentInfo(attachment);
+            return throughWindowRectangles(0, 0, target.width, target.height, [&] {
+                return clearColorAttachment(attachment, color,
+                                            allowNativeRenderbufferClear,
+                                            colorWriteMask, integerColor);
+            });
+        }
         // A mask that enables no component leaves the buffer as it is.
         if (colorWriteMask[0] == GL_FALSE && colorWriteMask[1] == GL_FALSE &&
             colorWriteMask[2] == GL_FALSE && colorWriteMask[3] == GL_FALSE) {
@@ -32696,6 +32775,12 @@ struct GLContext::Impl {
     }
 
     bool clearDepthAttachment(const GLFramebufferAttachment& attachment, GLdouble value) {
+        if (!windowRectanglePieceActive && windowRectangles.restricts()) {
+            const AttachmentInfo target = framebufferAttachmentInfo(attachment);
+            return throughWindowRectangles(0, 0, target.width, target.height, [&] {
+                return clearDepthAttachment(attachment, value);
+            });
+        }
         const auto depth = static_cast<GLfloat>(std::clamp(value, 0.0, 1.0));
         if (attachment.kind == GLFramebufferAttachment::Kind::Texture) {
             // GL 4.6 §17.4.3: clear on a texture-backed depth attachment.
@@ -32976,6 +33061,12 @@ struct GLContext::Impl {
     }
 
     bool clearStencilAttachment(const GLFramebufferAttachment& attachment, GLint value) {
+        if (!windowRectanglePieceActive && windowRectangles.restricts()) {
+            const AttachmentInfo target = framebufferAttachmentInfo(attachment);
+            return throughWindowRectangles(0, 0, target.width, target.height, [&] {
+                return clearStencilAttachment(attachment, value);
+            });
+        }
         if (attachment.kind == GLFramebufferAttachment::Kind::Texture) {
             // Stencil clear on a texture-backed attachment — same
             // MTLLoadActionClear dispatch as clearDepthAttachment.
@@ -37037,6 +37128,20 @@ fragment float4 appgl_scaled_resolve_array_fs(
     // group; for the bootstrap-bridge surface we just need a correct 1:1 copy that
     // honors the COLOR/DEPTH/STENCIL mask plumbing and the read/draw bindings.
     bool blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter) {
+        // GL_EXT_window_rectangles: the pixels a blit writes into a
+        // framebuffer object are tested against the window rectangles; the
+        // pixels it reads are not (the extension's issue 26). Each box of
+        // the cover runs the blit with the filter the caller gave, so a
+        // scaled resolve stays one under the rectangles.
+        if (!windowRectanglePieceActive && windowRectangles.restricts() &&
+            state->boundDrawFramebuffer() != 0) {
+            return throughWindowRectangles(
+                std::min(dstX0, dstX1), std::min(dstY0, dstY1),
+                std::max(dstX0, dstX1), std::max(dstY0, dstY1), [&] {
+                    return blitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0,
+                                           dstY0, dstX1, dstY1, mask, filter);
+                });
+        }
         // EXT_framebuffer_multisample_blit_scaled, whose errors the caller
         // raised: rectangles of one size are resolved as with any filter
         // (section 18.3.1 ignores the filter of a resolve), scaled ones by
