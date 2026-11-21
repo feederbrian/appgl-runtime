@@ -708,6 +708,10 @@ struct TranslatedDrawInfo {
     // for column x.
     bool polygonStippleEnabled = false;
     std::array<std::uint32_t, 32> polygonStipple{};
+    // GL_EXT_window_rectangles: the window rectangles of a draw into a
+    // framebuffer object (the initial state, which passes every fragment,
+    // for a draw into the default framebuffer).
+    WindowRectangles windowRectangles;
     // GL 4.6 core section 13.7: the client-defined clip half-spaces enabled
     // through CLIP_DISTANCEi, bit i for half-space i. Metal clips by every
     // element of a vertex function's clip distance array, so a draw whose
@@ -1672,6 +1676,8 @@ struct MetalTessDrawInfo {
     // The draw framebuffer's programmable sample locations, pass state as
     // the cap above is.
     DrawSampleLocations sampleLocations;
+    // GL_EXT_window_rectangles: as TranslatedDrawInfo::windowRectangles.
+    WindowRectangles windowRectangles;
 
     bool depthTestEnabled = false;
     GLenum depthFunc = GL_LESS;

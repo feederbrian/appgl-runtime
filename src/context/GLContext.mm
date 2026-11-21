@@ -58576,6 +58576,10 @@ static void populateTranslatedDrawFixedFunctionState(
     if (context != nullptr) {
         context->drawFramebufferSampleLocations(tdi.sampleLocations);
     }
+    // GL_EXT_window_rectangles: the test applies to framebuffer objects only.
+    tdi.windowRectangles = context != nullptr && state.boundDrawFramebuffer() != 0
+        ? context->windowRectanglesState()
+        : WindowRectangles{};
     tdi.rasterizerDiscard = state.isEnabled(GL_RASTERIZER_DISCARD);
     // Phase 6-1d: sample-shading snapshot. The Metal side uses this
     // to force per-sample FS invocation when the bound attachment
@@ -62966,6 +62970,9 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     info.sampleMask = combinedFragmentSampleMask(*state);
     info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
     info.sampleLocations = drawFramebufferSampleLocations();
+    info.windowRectangles = state->boundDrawFramebuffer() != 0
+        ? windowRectangles
+        : WindowRectangles{};
     // Sprint 7 Phase 1 #11 (CKPT57): tess Phase-2 render encoder
     // stencil state — required for primitive_coverage's two-phase
     // stencil-replace + stencil-notequal pattern. Same shape as the
@@ -63382,6 +63389,13 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
 {
     (void)first;
     if (!appglEnvEnabledDefaultOff("APPGL_ENABLE_MESH_GS")) {
+        return false;
+    }
+    // GL_EXT_window_rectangles: this route's fragment function is built with
+    // the program and carries no window rectangles test. The interpreted
+    // route the caller falls back to draws its output through the translated
+    // route, which tests each fragment.
+    if (state->boundDrawFramebuffer() != 0 && windowRectangles.restricts()) {
         return false;
     }
     // MVP envelope guard. Phase 2 currently handles GL_POINTS draws

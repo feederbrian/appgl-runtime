@@ -11220,6 +11220,126 @@ static std::string rewriteFragmentMSLForPolygonStipple(
     return working;
 }
 
+// GL_EXT_window_rectangles (its section 17.3.X): a fragment of a framebuffer
+// object is discarded when it is outside every window rectangle in
+// INCLUSIVE_EXT mode, or inside one in EXCLUSIVE_EXT mode. The test runs first
+// in the fragment function, before any side effect of it (the extension's
+// issue 21), on the pixel Metal's [[position]] addresses. `boxes` holds the
+// `count` rectangles as boxes of the target's pixels (x0, y0, x1, y1,
+// half-open), converted to its rows as the draw's scissor box is
+// (WindowRectangles::targetBoxes); the boxes are part of the text. With no box
+// the inclusive mode discards every fragment.
+static std::string rewriteFragmentMSLForWindowRectangles(
+    const std::string& fsMsl,
+    bool inclusive,
+    const std::int32_t (*boxes)[4],
+    GLint count,
+    bool* rewritten)
+{
+    if (rewritten != nullptr) {
+        *rewritten = false;
+    }
+    if (fsMsl.find("_appglWindowRectangles") != std::string::npos) {
+        return fsMsl;
+    }
+    std::string working = fsMsl;
+    const std::size_t openParen = working.find("main0(");
+    if (openParen == std::string::npos) {
+        return fsMsl;
+    }
+    std::size_t sigLineStart = working.rfind('\n', openParen);
+    sigLineStart = (sigLineStart == std::string::npos) ? 0 : sigLineStart + 1;
+    const std::size_t fragmentKeyword = working.find("fragment", sigLineStart);
+    if (fragmentKeyword == std::string::npos || fragmentKeyword > openParen) {
+        return fsMsl;
+    }
+    const std::size_t paramStart = openParen + 6;
+    std::size_t depth = 1;
+    std::size_t paramEnd = paramStart;
+    while (paramEnd < working.size() && depth > 0) {
+        const char c = working[paramEnd];
+        if (c == '(') ++depth;
+        else if (c == ')') { --depth; if (depth == 0) break; }
+        ++paramEnd;
+    }
+    if (depth != 0 || paramEnd >= working.size()) {
+        return fsMsl;
+    }
+    const std::string paramSlice =
+        working.substr(paramStart, paramEnd - paramStart);
+    const bool hasExistingParams =
+        paramSlice.find_first_not_of(" \t\n\r") != std::string::npos;
+    std::string positionExpr = "_appglWindowRectanglePos";
+    const std::size_t positionAttr = paramSlice.find("[[position]]");
+    if (positionAttr != std::string::npos) {
+        std::size_t nameEnd = positionAttr;
+        while (nameEnd > 0 &&
+               std::isspace(static_cast<unsigned char>(paramSlice[nameEnd - 1]))) {
+            --nameEnd;
+        }
+        std::size_t nameStart = nameEnd;
+        while (nameStart > 0 &&
+               appglMslIdentifierChar(paramSlice[nameStart - 1])) {
+            --nameStart;
+        }
+        if (nameStart == nameEnd) {
+            return fsMsl;
+        }
+        positionExpr = paramSlice.substr(nameStart, nameEnd - nameStart);
+    } else {
+        const std::string added = "float4 _appglWindowRectanglePos [[position]]";
+        working.insert(paramEnd, (hasExistingParams ? ", " : "") + added);
+        paramEnd += (hasExistingParams ? 2u : 0u) + added.size();
+    }
+    const std::size_t bodyStart = working.find('{', paramEnd);
+    if (bodyStart == std::string::npos) {
+        return fsMsl;
+    }
+    const GLint entries = std::max<GLint>(count, 1);
+    std::string test;
+    test.append("\n    {\n        const int2 _appglWindowRectanglePixel = int2(floor(");
+    test.append(positionExpr);
+    test.append(".xy));\n        bool _appglWindowRectangleInside = false;\n");
+    test.append("        for (uint _appglWindowRectangleIndex = 0u; _appglWindowRectangleIndex < ");
+    test.append(std::to_string(entries));
+    test.append("u; ++_appglWindowRectangleIndex) {\n");
+    test.append("            const int4 _appglWindowRectangleBox = _appglWindowRectangles[_appglWindowRectangleIndex];\n");
+    test.append("            _appglWindowRectangleInside = _appglWindowRectangleInside ||\n");
+    test.append("                (all(_appglWindowRectanglePixel >= _appglWindowRectangleBox.xy) &&\n");
+    test.append("                 all(_appglWindowRectanglePixel < _appglWindowRectangleBox.zw));\n");
+    test.append("        }\n        if (_appglWindowRectangleInside != ");
+    test.append(inclusive ? "true" : "false");
+    test.append(") {\n            discard_fragment();\n        }\n    }");
+    working.insert(bodyStart + 1, test);
+    std::string table = "constant int4 _appglWindowRectangles[";
+    table.append(std::to_string(entries));
+    table.append("] = {");
+    for (GLint i = 0; i < entries; ++i) {
+        char box[96];
+        if (i < count) {
+            std::snprintf(box, sizeof(box), "%sint4(%d, %d, %d, %d)", i == 0 ? "" : ", ",
+                          static_cast<int>(boxes[i][0]), static_cast<int>(boxes[i][1]),
+                          static_cast<int>(boxes[i][2]), static_cast<int>(boxes[i][3]));
+        } else {
+            std::snprintf(box, sizeof(box), "%sint4(0, 0, 0, 0)", i == 0 ? "" : ", ");
+        }
+        table.append(box);
+    }
+    table.append("};\n");
+    const std::size_t usingPos = working.find("using namespace metal;");
+    if (usingPos != std::string::npos) {
+        const std::size_t lineEnd = working.find('\n', usingPos);
+        working.insert(lineEnd == std::string::npos ? working.size() : lineEnd + 1,
+                       table);
+    } else {
+        working.insert(0, table);
+    }
+    if (rewritten != nullptr) {
+        *rewritten = true;
+    }
+    return working;
+}
+
 static std::string rewriteFragmentMSLForAlphaTest(const std::string& fsMsl,
                                                   GLenum func,
                                                   GLfloat ref,
@@ -14848,6 +14968,47 @@ struct MetalFrameGraph::Impl {
                 info.metalFragmentFunctionOut = nullptr;
             }
         }
+        // GL_EXT_window_rectangles: a draw into a framebuffer object whose
+        // window rectangles can fail a fragment tests each one first in its
+        // fragment function, the rectangles converted to the target's rows as
+        // the scissor box is below (makeMetalScissor: top-first).
+        std::string windowRectanglesFragmentMSL;
+        bool windowRectanglesFragmentRewritten = false;
+        if (hasFragmentStage && isFBODraw && !info.rasterizerDiscard &&
+            info.windowRectangles.restricts()) {
+            const std::int64_t rtW = (info.fboWidth > 0)
+                ? static_cast<std::int64_t>(info.fboWidth)
+                : static_cast<std::int64_t>(colorTexture != nil ? colorTexture.width : 0);
+            const std::int64_t rtH = (info.fboHeight > 0)
+                ? static_cast<std::int64_t>(info.fboHeight)
+                : static_cast<std::int64_t>(colorTexture != nil ? colorTexture.height : 0);
+            std::int32_t boxes[WindowRectangles::kMaxRectangles][4] = {};
+            const GLint boxCount =
+                info.windowRectangles.targetBoxes(rtW, rtH, false, boxes);
+            windowRectanglesFragmentMSL = rewriteFragmentMSLForWindowRectangles(
+                *info.fragmentMSL,
+                info.windowRectangles.mode == GL_INCLUSIVE_EXT, boxes, boxCount,
+                &windowRectanglesFragmentRewritten);
+            if (windowRectanglesFragmentRewritten) {
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(windowRectanglesFragmentMSL));
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.fragmentMslUsesArgumentBuffer =
+                    info.fragmentMSL->find(
+                        "spvDescriptorSetBuffer") != std::string::npos;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+            }
+            if (std::getenv("APPGL_TRACE_WINDOW_RECTANGLES") != nullptr) {
+                std::fprintf(stderr,
+                    "[APPGL_WINDOW_RECTANGLES] route=translated program=%u mode=0x%X count=%d target=%lldx%lld rewritten=%d\n",
+                    info.program, static_cast<unsigned>(info.windowRectangles.mode),
+                    static_cast<int>(boxCount), static_cast<long long>(rtW),
+                    static_cast<long long>(rtH),
+                    windowRectanglesFragmentRewritten ? 1 : 0);
+            }
+        }
 
         // GL 4.6 core section 17.3.4: without a depth buffer the depth buffer
         // test passes and no depth value is stored, though the fragment shader
@@ -15111,6 +15272,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("fragment_output_abi");
             } else if (polygonStippleFragmentRewritten) {
                 rejectTranslatedPlan("polygon_stipple");
+            } else if (windowRectanglesFragmentRewritten) {
+                rejectTranslatedPlan("window_rectangles");
             } else if (fragmentDepthOutputRemoved) {
                 rejectTranslatedPlan("fragment_depth_output");
             } else if (depthClampFragmentRewritten) {
@@ -15227,6 +15390,7 @@ struct MetalFrameGraph::Impl {
             : coordReplaceFragmentRewritten ? "coord_replace"
             : polygonStippleFragmentRewritten ? "polygon_stipple"
             : depthStencilReadRewritten ? "depth_stencil_read"
+            : windowRectanglesFragmentRewritten ? "window_rectangles"
             : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
@@ -36141,6 +36305,38 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             info.tessEvalComputePipelineState == nullptr) return false;
         if (info.fragmentMSL == nullptr || info.fragmentMSL->empty()) return false;
         if (info.patchCount <= 0 || info.tessControlOutputVertices <= 0) return false;
+        // GL_EXT_window_rectangles, decided before any of the draw's work is
+        // encoded: the fragment function of a draw into a framebuffer
+        // object's colour image tests each fragment against the window
+        // rectangles first, converted to the target's rows as this route's
+        // scissor box is (window order under the UPPER_LEFT clip origin,
+        // top-first otherwise). A framebuffer object without a colour image
+        // is left to the caller's other route.
+        std::string tessWindowRectanglesFragmentMSL;
+        if (info.windowRectangles.restricts()) {
+            if (info.fboColorTexture == nullptr) return false;
+            id<MTLTexture> windowRectanglesTarget =
+                (__bridge id<MTLTexture>)info.fboColorTexture;
+            std::int32_t boxes[WindowRectangles::kMaxRectangles][4] = {};
+            const GLint boxCount = info.windowRectangles.targetBoxes(
+                static_cast<std::int64_t>(windowRectanglesTarget.width),
+                static_cast<std::int64_t>(windowRectanglesTarget.height),
+                info.clipOrigin == GL_UPPER_LEFT, boxes);
+            bool rewrittenWindowRectangles = false;
+            tessWindowRectanglesFragmentMSL = rewriteFragmentMSLForWindowRectangles(
+                *info.fragmentMSL, info.windowRectangles.mode == GL_INCLUSIVE_EXT,
+                boxes, boxCount, &rewrittenWindowRectangles);
+            if (std::getenv("APPGL_TRACE_WINDOW_RECTANGLES") != nullptr) {
+                std::fprintf(stderr,
+                    "[APPGL_WINDOW_RECTANGLES] route=tessellation mode=0x%X count=%d target=%lux%lu rewritten=%d\n",
+                    static_cast<unsigned>(info.windowRectangles.mode),
+                    static_cast<int>(boxCount),
+                    static_cast<unsigned long>(windowRectanglesTarget.width),
+                    static_cast<unsigned long>(windowRectanglesTarget.height),
+                    rewrittenWindowRectangles ? 1 : 0);
+            }
+            if (!rewrittenWindowRectangles) return false;
+        }
         const bool isTessEvalComputeRequested =
             info.tessEvalComputePipelineState != nullptr && metalTessTFEnabled();
         auto bindComputeTextures =
@@ -37634,7 +37830,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // than [0, 1]: the fragment function returns its depth clamped to the
         // range, as on the translated route (the pipeline is built for each
         // draw).
-        const std::string* tessFragmentSource = info.fragmentMSL;
+        const std::string* tessFragmentSource =
+            tessWindowRectanglesFragmentMSL.empty()
+                ? info.fragmentMSL
+                : &tessWindowRectanglesFragmentMSL;
         std::string tessDepthClampFragmentMSL;
         const bool tessDepthAttachment =
             depthFormat == MTLPixelFormatDepth16Unorm ||
@@ -37651,7 +37850,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 info.viewportArrayCount, &clampLow, &clampHigh);
             if (declined == nullptr) {
                 tessDepthClampFragmentMSL = rewriteFragmentMSLForDepthClamp(
-                    *info.fragmentMSL, clampLow, clampHigh, &declined);
+                    *tessFragmentSource, clampLow, clampHigh, &declined);
             }
             if (declined == nullptr) {
                 tessFragmentSource = &tessDepthClampFragmentMSL;
@@ -40393,6 +40592,48 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 fragmentIdentity = nullptr;
             }
             appglTraceDepthClampFragment("mesh-tasks", declined, clampLow, clampHigh);
+        }
+        // GL_EXT_window_rectangles: as on the translated route, the fragment
+        // function of a draw into a framebuffer object tests each fragment
+        // against the window rectangles first, converted to the target's rows
+        // as this route's scissor box is (top-first); the variant's text is
+        // in the key.
+        if (rasterize && isFBODraw && state.windowRectangles.restricts()) {
+            id<MTLTexture> sizeImage = colorTargets[0] != nil
+                ? colorTargets[0]
+                : (depthTarget != nil ? depthTarget : stencilTarget);
+            const std::int64_t rtW = state.fboWidth > 0
+                ? static_cast<std::int64_t>(state.fboWidth)
+                : static_cast<std::int64_t>(sizeImage != nil ? sizeImage.width : 0);
+            const std::int64_t rtH = state.fboHeight > 0
+                ? static_cast<std::int64_t>(state.fboHeight)
+                : static_cast<std::int64_t>(sizeImage != nil ? sizeImage.height : 0);
+            const std::string* base = !fragmentVariant.empty()
+                ? &fragmentVariant
+                : info.fragment.msl;
+            if (base == nullptr || base->empty()) {
+                return refuse("program-not-executable", "no fragment function source");
+            }
+            std::int32_t boxes[WindowRectangles::kMaxRectangles][4] = {};
+            const GLint boxCount =
+                state.windowRectangles.targetBoxes(rtW, rtH, false, boxes);
+            bool rewrittenWindowRectangles = false;
+            std::string rewritten = rewriteFragmentMSLForWindowRectangles(
+                *base, state.windowRectangles.mode == GL_INCLUSIVE_EXT, boxes,
+                boxCount, &rewrittenWindowRectangles);
+            if (std::getenv("APPGL_TRACE_WINDOW_RECTANGLES") != nullptr) {
+                std::fprintf(stderr,
+                    "[APPGL_WINDOW_RECTANGLES] route=mesh-tasks mode=0x%X count=%d target=%lldx%lld rewritten=%d\n",
+                    static_cast<unsigned>(state.windowRectangles.mode),
+                    static_cast<int>(boxCount), static_cast<long long>(rtW),
+                    static_cast<long long>(rtH), rewrittenWindowRectangles ? 1 : 0);
+            }
+            if (!rewrittenWindowRectangles) {
+                return refuse("pipeline-refused",
+                    "the fragment function could not take the window rectangles test");
+            }
+            fragmentVariant = std::move(rewritten);
+            fragmentIdentity = nullptr;
         }
 
         std::string key =
