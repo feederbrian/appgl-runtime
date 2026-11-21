@@ -3089,6 +3089,11 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
     state.multisampleRasterizationEnabled =
         impl_->state->isEnabled(GL_MULTISAMPLE);
     drawFramebufferSampleLocations(state.sampleLocations);
+    // The window rectangles test (GL_EXT_window_rectangles), for a
+    // framebuffer object.
+    state.windowRectangles = impl_->state->boundDrawFramebuffer() != 0
+        ? impl_->windowRectangles
+        : WindowRectangles{};
     state.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
     state.depthFunc = impl_->state->depthState().func;
     state.depthWriteMask = impl_->state->depthState().writeMask != GL_FALSE;
@@ -4096,6 +4101,13 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         }
     };
     auto insideScissor = [&](GLint dstX, GLint dstY) -> bool {
+        // The pixel ownership tests of a framebuffer object's pixel take the
+        // window rectangles test too (GL_EXT_window_rectangles, the change
+        // to section 18.1.4).
+        if (impl_->state->boundDrawFramebuffer() != 0 &&
+            !impl_->windowRectangles.passes(dstX, dstY)) {
+            return false;
+        }
         if (!impl_->state->isEnabled(GL_SCISSOR_TEST)) {
             return true;
         }
@@ -6072,6 +6084,11 @@ bool GLContext::copyPixelsCompat(GLint x,
             }
         };
         auto copyInsideScissor = [&](GLint dstX, GLint dstY) -> bool {
+            // A framebuffer object's pixel is tested against the window
+            // rectangles too (GL_EXT_window_rectangles issue 26).
+            if (!impl_->windowRectangles.passes(dstX, dstY)) {
+                return false;
+            }
             if (!impl_->state->isEnabled(GL_SCISSOR_TEST)) {
                 return true;
             }
@@ -9720,6 +9737,13 @@ void GLContext::endImmediate() {
         if (!appglCompatProfileEnabled()) {
             return false;
         }
+        // The copy paints every pixel of the rectangle; under window
+        // rectangles that can fail a fragment of a framebuffer object
+        // (GL_EXT_window_rectangles) the GPU draw alone holds the result.
+        if (impl_->state->boundDrawFramebuffer() != 0 &&
+            impl_->windowRectangles.restricts()) {
+            return false;
+        }
         // The copy writes every sample of a pixel alike; a draw whose
         // sample mask removes a sample (GL 4.6 section 14.9.3) is held
         // by the GPU draw alone.
@@ -11042,6 +11066,11 @@ void GLContext::endImmediate() {
         info.multisampleRasterizationEnabled =
             impl_->state->isEnabled(GL_MULTISAMPLE);
         drawFramebufferSampleLocations(info.sampleLocations);
+        // The window rectangles test (GL_EXT_window_rectangles), for a
+        // framebuffer object.
+        info.windowRectangles = impl_->state->boundDrawFramebuffer() != 0
+            ? impl_->windowRectangles
+            : WindowRectangles{};
         info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
@@ -14520,6 +14549,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         info.multisampleRasterizationEnabled =
             impl_->state->isEnabled(GL_MULTISAMPLE);
         drawFramebufferSampleLocations(info.sampleLocations);
+        // The window rectangles test (GL_EXT_window_rectangles), for a
+        // framebuffer object.
+        info.windowRectangles = impl_->state->boundDrawFramebuffer() != 0
+            ? impl_->windowRectangles
+            : WindowRectangles{};
         info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
@@ -14617,6 +14651,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             // sample mask removes a sample (GL 4.6 section 14.9.3) is
             // held by the GPU draw alone.
             if (impl_->fragmentCoverageSampleMaskForDraw() != 0xFFFFFFFFu) {
+                return false;
+            }
+            // So is a draw into a framebuffer object under window
+            // rectangles that can fail a fragment (GL_EXT_window_rectangles).
+            if (impl_->state->boundDrawFramebuffer() != 0 &&
+                impl_->windowRectangles.restricts()) {
                 return false;
             }
             auto hasFixedFunctionTextureForShadow = [&]() -> bool {

@@ -7262,8 +7262,10 @@ struct AppGLPixelParams {
     float4 rasterColor;
     uint clampGroups;
     uint stencilChannel;
-    uint reserved0;
-    uint reserved1;
+    // GL_EXT_window_rectangles, as AppGLImmediateTextureState holds it.
+    uint windowRectMode;
+    uint windowRectCount;
+    int4 windowRect[8];
 };
 
 // The pixel encoder fills the fixed-function state block with its own C++
@@ -7272,19 +7274,32 @@ struct AppGLPixelParams {
 // layout on either side must change both.
 static_assert(sizeof(AppGLImmediateStage) == 160,
               "the pixel encoder's PixelStageState");
-static_assert(sizeof(AppGLImmediateTextureState) == 480,
+static_assert(sizeof(AppGLImmediateTextureState) == 624,
               "the pixel encoder's PixelTextureState");
-static_assert(sizeof(AppGLPixelParams) == 64,
+static_assert(sizeof(AppGLPixelParams) == 192,
               "the pixel encoder's PixelParams");
 
 // The group a fragment represents (section 18.1.2): group (n, m) covers
 // the window rectangle from (x + zx n, y + zy m) to (x + zx (n + 1),
 // y + zy (m + 1)), either zoom factor may be negative, and a pixel whose
 // centre lies inside it or on its bottom or left boundary takes the
-// group. False outside the image.
+// group. False outside the image, and for a pixel the window rectangles
+// test fails (GL_EXT_window_rectangles: section 18.1.4 and issue 8), which
+// every kind of group is tested by.
 static bool appgl_pixel_group(float4 position,
                               constant AppGLPixelParams& params,
                               thread uint2& group) {
+    if (params.windowRectMode != 0u) {
+        const int2 pixel = int2(floor(position.xy));
+        bool inside = false;
+        for (uint i = 0u; i < min(params.windowRectCount, 8u); ++i) {
+            const int4 box = params.windowRect[i];
+            inside = inside || (all(pixel >= box.xy) && all(pixel < box.zw));
+        }
+        if (inside != (params.windowRectMode == 1u)) {
+            return false;
+        }
+    }
     const float wx = position.x;
     const float wy = params.flipY != 0u
         ? params.targetHeight - position.y
@@ -26450,6 +26465,16 @@ struct AppGLImmediateTextureState {
     uint stipplePad0;
     uint stipplePad1;
     uint stipple[32];
+    // GL_EXT_window_rectangles: 0 while the window rectangles pass every
+    // fragment; 1 when a fragment must be in one of the windowRectCount
+    // boxes (INCLUSIVE_EXT) and 2 when it must be in none (EXCLUSIVE_EXT).
+    // A box is x0, y0, x1, y1 of render target pixels, half-open, in the
+    // rows the draw's scissor box takes.
+    uint windowRectMode;
+    uint windowRectCount;
+    uint windowRectPad0;
+    uint windowRectPad1;
+    int4 windowRect[8];
 };
 
 static bool appgl_immediate_alpha_test_pass(float alpha,
@@ -26499,13 +26524,34 @@ static void appgl_immediate_alpha_test(float alpha,
     }
 }
 
+// The window rectangles test (GL_EXT_window_rectangles section 17.3.X) on
+// the pixel the fragment covers.
+static void appgl_immediate_window_rectangles(
+    float4 position,
+    constant AppGLImmediateTextureState& textureState) {
+    if (textureState.windowRectMode == 0u) {
+        return;
+    }
+    const int2 pixel = int2(floor(position.xy));
+    bool inside = false;
+    for (uint i = 0u; i < min(textureState.windowRectCount, 8u); ++i) {
+        const int4 box = textureState.windowRect[i];
+        inside = inside || (all(pixel >= box.xy) && all(pixel < box.zw));
+    }
+    if (inside != (textureState.windowRectMode == 1u)) {
+        discard_fragment();
+    }
+}
+
 // The final fragment colour (GL 4.6 compatibility sections 15.2.3 and
 // 18.1.1): clamped to [0, 1] when fragment colour clamping is in effect,
 // then the alpha test (section 17.3.2) on its alpha. A fragment the
-// polygon stipple masks out (section 14.6.2) is discarded first.
+// window rectangles or the polygon stipple (section 14.6.2) mask out is
+// discarded first.
 static float4 appgl_immediate_finish(float4 color,
                                      float4 position,
                                      constant AppGLImmediateTextureState& textureState) {
+    appgl_immediate_window_rectangles(position, textureState);
     appgl_immediate_polygon_stipple(position, textureState);
     if (textureState.clampColor != 0u) {
         color = clamp(color, 0.0f, 1.0f);
@@ -32789,10 +32835,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::int32_t stippleRowBase;
             std::uint32_t stipplePad[2];
             std::uint32_t stipple[32];
+            // The window rectangles are tested with the group (PixelParams).
+            std::uint32_t windowRectMode;
+            std::uint32_t windowRectCount;
+            std::uint32_t windowRectPad[2];
+            std::int32_t windowRect[8][4];
         };
         static_assert(sizeof(PixelStageState) == 160,
                       "PixelStageState must match AppGLImmediateStage");
-        static_assert(sizeof(PixelTextureState) == 480,
+        static_assert(sizeof(PixelTextureState) == 624,
                       "PixelTextureState must match AppGLImmediateTextureState");
         auto fillStage = [](PixelStageState& stage,
                             bool enabled,
@@ -32911,9 +32962,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             float rasterColor[4];
             std::uint32_t clampGroups;
             std::uint32_t stencilChannel;
-            std::uint32_t reserved[2];
+            std::uint32_t windowRectMode;
+            std::uint32_t windowRectCount;
+            std::int32_t windowRect[8][4];
         };
-        static_assert(sizeof(PixelParams) == 64,
+        static_assert(sizeof(PixelParams) == 192,
                       "PixelParams must match AppGLPixelParams");
         PixelParams params = {};
         params.rasterOrigin[0] = info.rasterX;
@@ -32929,6 +32982,25 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         params.clampGroups = info.clampGroups ? 1u : 0u;
         params.stencilChannel = stencilChannel;
+        // GL_EXT_window_rectangles: a pixel rectangle into a framebuffer
+        // object is tested as a draw's fragments are, the rectangles
+        // converted to the target's rows as the scissor box above is.
+        if (isFBODraw && state.windowRectangles.restricts()) {
+            params.windowRectMode =
+                state.windowRectangles.mode == GL_INCLUSIVE_EXT ? 1u : 2u;
+            params.windowRectCount = static_cast<std::uint32_t>(
+                state.windowRectangles.targetBoxes(
+                    static_cast<std::int64_t>(rtWidth),
+                    static_cast<std::int64_t>(rtHeight), false,
+                    params.windowRect));
+            if (std::getenv("APPGL_TRACE_WINDOW_RECTANGLES") != nullptr) {
+                std::fprintf(stderr,
+                    "[APPGL_WINDOW_RECTANGLES] route=pixel-rectangle mode=0x%X count=%u target=%lux%lu\n",
+                    static_cast<unsigned>(state.windowRectangles.mode),
+                    params.windowRectCount, static_cast<unsigned long>(rtWidth),
+                    static_cast<unsigned long>(rtHeight));
+            }
+        }
         [encoder setFragmentBytes:&params length:sizeof(params) atIndex:1];
         [encoder setFragmentTexture:groupTexture atIndex:2];
         if (textured) {
@@ -33702,10 +33774,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::int32_t stippleRowBase;
             std::uint32_t stipplePad[2];
             std::uint32_t stipple[32];
+            std::uint32_t windowRectMode;
+            std::uint32_t windowRectCount;
+            std::uint32_t windowRectPad[2];
+            std::int32_t windowRect[8][4];
         };
         static_assert(sizeof(ImmediateStageState) == 160,
                       "ImmediateStageState must match AppGLImmediateStage");
-        static_assert(sizeof(ImmediateTextureState) == 480,
+        static_assert(sizeof(ImmediateTextureState) == 624,
                       "ImmediateTextureState must match AppGLImmediateTextureState");
         const bool compatAlphaTestState =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
@@ -33883,6 +33959,25 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             textureState.stippleRowBase = rowBase;
             std::memcpy(textureState.stipple, info.polygonStipple.data(),
                         sizeof(textureState.stipple));
+        }
+        // GL_EXT_window_rectangles: a draw into a framebuffer object tests
+        // each fragment against the window rectangles first, converted to
+        // the target's rows as the scissor box below is (top-first).
+        if (isFBODraw && info.windowRectangles.restricts()) {
+            textureState.windowRectMode =
+                info.windowRectangles.mode == GL_INCLUSIVE_EXT ? 1u : 2u;
+            textureState.windowRectCount = static_cast<std::uint32_t>(
+                info.windowRectangles.targetBoxes(
+                    static_cast<std::int64_t>(rtWidth),
+                    static_cast<std::int64_t>(rtHeight), false,
+                    textureState.windowRect));
+            if (std::getenv("APPGL_TRACE_WINDOW_RECTANGLES") != nullptr) {
+                std::fprintf(stderr,
+                    "[APPGL_WINDOW_RECTANGLES] route=fixed-function mode=0x%X count=%u target=%lux%lu\n",
+                    static_cast<unsigned>(info.windowRectangles.mode),
+                    textureState.windowRectCount, static_cast<unsigned long>(rtWidth),
+                    static_cast<unsigned long>(rtHeight));
+            }
         }
         [encoder setFragmentBytes:&textureState
                             length:sizeof(textureState)

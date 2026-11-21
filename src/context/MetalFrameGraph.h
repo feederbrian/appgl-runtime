@@ -1370,6 +1370,10 @@ struct ImmediateDrawInfo {
     // for column x.
     bool polygonStippleEnabled = false;
     std::array<std::uint32_t, 32> polygonStipple{};
+    // GL_EXT_window_rectangles: the window rectangles of a draw or a pixel
+    // rectangle into a framebuffer object (the initial state, which passes
+    // every fragment, for the default framebuffer).
+    WindowRectangles windowRectangles;
     TranslatedDrawInfo::BlendState blend;
     // Colour logical operation (GL 4.6 compatibility section 17.3.9):
     // COLOR_LOGIC_OP and the operation LogicOp selected. Blending is off
