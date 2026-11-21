@@ -16840,8 +16840,14 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                             // name empty, so the name alone identifies
                             // nothing: a blank member is the same resource
                             // only at the same offset of the same block, and
-                            // never the blank default-block placeholder.
-                            if (memberEntry.name.empty()) {
+                            // never the blank default-block placeholder. In
+                            // a program of nameless modules that holds for
+                            // every member: the name the reflection composes
+                            // from blank members ("[1]." for each member of
+                            // element 1 of a struct array) is the same for
+                            // different members.
+                            if (memberEntry.name.empty() ||
+                                programObject->spirvResourcesNameless) {
                                 return firstBlockIndex >= 0 &&
                                        entry.blockIndex == firstBlockIndex &&
                                        entry.offset == memberEntry.offset;
@@ -17301,8 +17307,12 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                                 return false;
                             }
                             // Blank names (nameless SPIR-V) identify a
-                            // buffer variable only with its block and offset.
-                            return !bvName.empty() ||
+                            // buffer variable only with its block and offset;
+                            // so does every name of a program of nameless
+                            // modules (the name composed from blank members
+                            // is the same for members of different blocks).
+                            return (!bvName.empty() &&
+                                    !programObject->spirvResourcesNameless) ||
                                    (e.blockIndex == firstBlockIdx &&
                                     e.offset == static_cast<GLint>(member.offset));
                         });
