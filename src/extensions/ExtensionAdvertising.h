@@ -480,7 +480,7 @@ bool arbSampleLocationsRequested();
 // appglGetProcAddress resolves the command to null and the command returns
 // at once if called through its exported symbol. The extension adds
 // nothing to the shading language.
-// False unless APPGL_ADVERTISE_EXT_WINDOW_RECTANGLES=1.
+// True unless APPGL_ADVERTISE_EXT_WINDOW_RECTANGLES=0.
 bool extWindowRectanglesRequested();
 
 // GL_EXT_texture_sRGB_decode: TEXTURE_SRGB_DECODE_EXT, a parameter of

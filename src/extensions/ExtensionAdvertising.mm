@@ -896,7 +896,7 @@ bool arbSampleLocationsRequested() {
 bool extWindowRectanglesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-window-rectangles", {},
-        {"APPGL_ADVERTISE_EXT_WINDOW_RECTANGLES"}, false);
+        {"APPGL_ADVERTISE_EXT_WINDOW_RECTANGLES"}, true);
     return enabled;
 }
 
