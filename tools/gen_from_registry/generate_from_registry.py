@@ -1526,6 +1526,53 @@ SWITCHED_EXTENSION_COMMANDS = [
     ),
 ]
 
+# Commands of an extension that are another command of the runtime under the
+# extension's name, which the registry declares with no <alias> element and
+# the runtime exposes only while a launch switch is on. Each one is generated
+# like a registry alias (an extern "C" forwarder into its target with the
+# target's signature, in gl_aliases.gen.cpp), and appglGetProcAddress resolves
+# it only while its switch function returns true, as SWITCHED_EXTENSION_COMMANDS
+# are resolved. Each entry is (alias, target, extension, switch function), the
+# switch function given as (namespace, name).
+SWITCHED_EXTENSION_ALIASES = [
+    # GL_ARB_robustness: the reset status and the bounded queries, which GL 4.5
+    # took into the core and compatibility profiles with the same parameters
+    # and errors, behind the extension's own launch flag
+    # (src/extensions/ExtensionAdvertising.h). ReadnPixelsARB is an alias in
+    # the registry and is resolved whatever the flag says. GetnColorTableARB,
+    # GetnConvolutionFilterARB, GetnSeparableFilterARB, GetnHistogramARB and
+    # GetnMinmaxARB are not supported without the ARB_imaging subset (the
+    # extension's dependencies), which is not advertised.
+    ("glGetGraphicsResetStatusARB", "glGetGraphicsResetStatus",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnTexImageARB", "glGetnTexImage",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnCompressedTexImageARB", "glGetnCompressedTexImage",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnUniformfvARB", "glGetnUniformfv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnUniformivARB", "glGetnUniformiv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnUniformuivARB", "glGetnUniformuiv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnUniformdvARB", "glGetnUniformdv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnMapdvARB", "glGetnMapdv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnMapfvARB", "glGetnMapfv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnMapivARB", "glGetnMapiv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnPixelMapfvARB", "glGetnPixelMapfv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnPixelMapuivARB", "glGetnPixelMapuiv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnPixelMapusvARB", "glGetnPixelMapusv",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+    ("glGetnPolygonStippleARB", "glGetnPolygonStipple",
+     "GL_ARB_robustness", ("appgl::extensions", "arbRobustnessRequested")),
+]
+
 EXTRA_EXTENSION_ENUMS = [
     ("GL_SPARSE_STORAGE_BIT_ARB", "0x0400"),
     ("GL_SPARSE_BUFFER_PAGE_SIZE_ARB", "0x82F8"),
@@ -2525,6 +2572,38 @@ def parse_registry() -> tuple[
         )
         existing_alias_names.add(alias_name)
 
+    # Inject SWITCHED_EXTENSION_ALIASES: forwarders like the aliases above,
+    # each resolved by appglGetProcAddress only while its switch is on. A
+    # name that is already a command, a fixed-function stub or an alias would
+    # resolve whatever its switch says, so it is an error here.
+    for alias_name, target_name, _extension, switch in SWITCHED_EXTENSION_ALIASES:
+        if (alias_name in command_names or alias_name in fixed_function_names
+                or alias_name in existing_alias_names):
+            raise RuntimeError(
+                f"Switched alias {alias_name} is already generated as a "
+                f"command, a stub or an alias; it would resolve whatever its "
+                f"switch says."
+            )
+        target_signature = lookup_target_signature(target_name)
+        if target_signature is None:
+            raise RuntimeError(
+                f"Switched alias {alias_name} targets command {target_name} "
+                f"but no signature is available in either the core or "
+                f"fixed-function tables."
+            )
+        aliases.append(
+            {
+                "name": alias_name,
+                "target": target_name,
+                "target_is_core": target_name in core_names,
+                "return_type": target_signature["return_type"],
+                "args_decl": target_signature["args_decl"],
+                "params": target_signature["params"],
+                "switch": switch,
+            }
+        )
+        existing_alias_names.add(alias_name)
+
     aliases.sort(key=lambda entry: entry["name"])
 
     # --- Landing C 3e: fixed-function compat-only entry points ------------
@@ -3162,9 +3241,15 @@ def generate_proc_address_cpp(
     for name, _ret, _args in MANUAL_EXTENSION_COMMANDS:
         all_names.add(name)
     # A switched command is looked up in a table of its own, consulted only
-    # while its switch is on (SWITCHED_EXTENSION_COMMANDS).
-    switched = sorted(SWITCHED_EXTENSION_COMMANDS, key=lambda entry: entry[0])
-    all_names.difference_update(entry[0] for entry in switched)
+    # while its switch is on (SWITCHED_EXTENSION_COMMANDS), and so is a
+    # switched alias (SWITCHED_EXTENSION_ALIASES): (name, switch) pairs.
+    switched = sorted(
+        [(entry[0], entry[4]) for entry in SWITCHED_EXTENSION_COMMANDS]
+        + [(entry["name"], entry["switch"]) for entry in aliases
+           if "switch" in entry],
+        key=lambda entry: entry[0],
+    )
+    all_names.difference_update(name for name, _switch in switched)
     sorted_names = sorted(all_names)
 
     lines = [
@@ -3193,7 +3278,7 @@ def generate_proc_address_cpp(
     for name, ret, args in MANUAL_EXTENSION_COMMANDS:
         lines.append(f'{ret} APIENTRY {name}({args});')
     lines.extend(["}  // extern \"C\"", ""])
-    for namespace, function in sorted({entry[4] for entry in switched}):
+    for namespace, function in sorted({switch for _name, switch in switched}):
         lines.extend(
             [
                 f"namespace {namespace} {{",
@@ -3246,7 +3331,7 @@ def generate_proc_address_cpp(
                 "const SwitchedProcEntry kSwitchedProcTable[] = {",
             ]
         )
-        for name, _ret, _args, _version, (namespace, function) in switched:
+        for name, (namespace, function) in switched:
             lines.append(
                 f'    {{"{name}", reinterpret_cast<AppGLProc>(&::{name}), &{namespace}::{function}}},'
             )

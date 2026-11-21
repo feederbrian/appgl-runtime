@@ -190,6 +190,7 @@ GLint APIENTRY glGetFragDataIndexEXT(GLuint program, const GLchar *name);
 GLint APIENTRY glGetFragDataLocationEXT(GLuint program, const GLchar *name);
 void APIENTRY glGetFramebufferAttachmentParameterivEXT(GLenum target, GLenum attachment, GLenum pname, GLint *params);
 void APIENTRY glGetFramebufferParameterivEXT(GLuint framebuffer, GLenum pname, GLint *param);
+GLenum APIENTRY glGetGraphicsResetStatusARB(void);
 GLenum APIENTRY glGetGraphicsResetStatusEXT(void);
 GLenum APIENTRY glGetGraphicsResetStatusKHR(void);
 void APIENTRY glGetInteger64vAPPLE(GLenum pname, GLint64 *data);
@@ -238,10 +239,23 @@ void APIENTRY glGetVertexAttribfvARB(GLuint index, GLenum pname, GLfloat *params
 void APIENTRY glGetVertexAttribfvNV(GLuint index, GLenum pname, GLfloat *params);
 void APIENTRY glGetVertexAttribivARB(GLuint index, GLenum pname, GLint *params);
 void APIENTRY glGetVertexAttribivNV(GLuint index, GLenum pname, GLint *params);
+void APIENTRY glGetnCompressedTexImageARB(GLenum target, GLint lod, GLsizei bufSize, void *pixels);
+void APIENTRY glGetnMapdvARB(GLenum target, GLenum query, GLsizei bufSize, GLdouble *v);
+void APIENTRY glGetnMapfvARB(GLenum target, GLenum query, GLsizei bufSize, GLfloat *v);
+void APIENTRY glGetnMapivARB(GLenum target, GLenum query, GLsizei bufSize, GLint *v);
+void APIENTRY glGetnPixelMapfvARB(GLenum map, GLsizei bufSize, GLfloat *values);
+void APIENTRY glGetnPixelMapuivARB(GLenum map, GLsizei bufSize, GLuint *values);
+void APIENTRY glGetnPixelMapusvARB(GLenum map, GLsizei bufSize, GLushort *values);
+void APIENTRY glGetnPolygonStippleARB(GLsizei bufSize, GLubyte *pattern);
+void APIENTRY glGetnTexImageARB(GLenum target, GLint level, GLenum format, GLenum type, GLsizei bufSize, void *pixels);
+void APIENTRY glGetnUniformdvARB(GLuint program, GLint location, GLsizei bufSize, GLdouble *params);
+void APIENTRY glGetnUniformfvARB(GLuint program, GLint location, GLsizei bufSize, GLfloat *params);
 void APIENTRY glGetnUniformfvEXT(GLuint program, GLint location, GLsizei bufSize, GLfloat *params);
 void APIENTRY glGetnUniformfvKHR(GLuint program, GLint location, GLsizei bufSize, GLfloat *params);
+void APIENTRY glGetnUniformivARB(GLuint program, GLint location, GLsizei bufSize, GLint *params);
 void APIENTRY glGetnUniformivEXT(GLuint program, GLint location, GLsizei bufSize, GLint *params);
 void APIENTRY glGetnUniformivKHR(GLuint program, GLint location, GLsizei bufSize, GLint *params);
+void APIENTRY glGetnUniformuivARB(GLuint program, GLint location, GLsizei bufSize, GLuint *params);
 void APIENTRY glGetnUniformuivKHR(GLuint program, GLint location, GLsizei bufSize, GLuint *params);
 GLboolean APIENTRY glIsBufferARB(GLuint buffer);
 GLboolean APIENTRY glIsEnabledIndexedEXT(GLenum target, GLuint index);
@@ -1274,6 +1288,10 @@ void APIENTRY glGetMultiTexImageEXT(GLenum texunit, GLenum target, GLint level, 
 void APIENTRY glGetMultiTexLevelParameterfvEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLfloat *params);
 void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLint *params);
 }  // extern "C"
+
+namespace appgl::extensions {
+bool arbRobustnessRequested();
+}  // namespace appgl::extensions
 
 namespace appgl::extensions {
 bool arbSampleLocationsRequested();
@@ -3261,6 +3279,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glFramebufferSampleLocationsfvARB", reinterpret_cast<AppGLProc>(&::glFramebufferSampleLocationsfvARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glGenProgramsARB", reinterpret_cast<AppGLProc>(&::glGenProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetAttachedObjectsARB", reinterpret_cast<AppGLProc>(&::glGetAttachedObjectsARB), &appgl::extensions::arbShaderObjectsRequested},
+    {"glGetGraphicsResetStatusARB", reinterpret_cast<AppGLProc>(&::glGetGraphicsResetStatusARB), &appgl::extensions::arbRobustnessRequested},
     {"glGetHandleARB", reinterpret_cast<AppGLProc>(&::glGetHandleARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glGetImageHandleARB", reinterpret_cast<AppGLProc>(&::glGetImageHandleARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetInfoLogARB", reinterpret_cast<AppGLProc>(&::glGetInfoLogARB), &appgl::extensions::arbShaderObjectsRequested},
@@ -3279,6 +3298,19 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glGetTextureHandleARB", reinterpret_cast<AppGLProc>(&::glGetTextureHandleARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetTextureSamplerHandleARB", reinterpret_cast<AppGLProc>(&::glGetTextureSamplerHandleARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetVertexAttribLui64vARB", reinterpret_cast<AppGLProc>(&::glGetVertexAttribLui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glGetnCompressedTexImageARB", reinterpret_cast<AppGLProc>(&::glGetnCompressedTexImageARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnMapdvARB", reinterpret_cast<AppGLProc>(&::glGetnMapdvARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnMapfvARB", reinterpret_cast<AppGLProc>(&::glGetnMapfvARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnMapivARB", reinterpret_cast<AppGLProc>(&::glGetnMapivARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnPixelMapfvARB", reinterpret_cast<AppGLProc>(&::glGetnPixelMapfvARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnPixelMapuivARB", reinterpret_cast<AppGLProc>(&::glGetnPixelMapuivARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnPixelMapusvARB", reinterpret_cast<AppGLProc>(&::glGetnPixelMapusvARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnPolygonStippleARB", reinterpret_cast<AppGLProc>(&::glGetnPolygonStippleARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnTexImageARB", reinterpret_cast<AppGLProc>(&::glGetnTexImageARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnUniformdvARB", reinterpret_cast<AppGLProc>(&::glGetnUniformdvARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnUniformfvARB", reinterpret_cast<AppGLProc>(&::glGetnUniformfvARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnUniformivARB", reinterpret_cast<AppGLProc>(&::glGetnUniformivARB), &appgl::extensions::arbRobustnessRequested},
+    {"glGetnUniformuivARB", reinterpret_cast<AppGLProc>(&::glGetnUniformuivARB), &appgl::extensions::arbRobustnessRequested},
     {"glIsImageHandleResidentARB", reinterpret_cast<AppGLProc>(&::glIsImageHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glIsProgramARB", reinterpret_cast<AppGLProc>(&::glIsProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glIsTextureHandleResidentARB", reinterpret_cast<AppGLProc>(&::glIsTextureHandleResidentARB), &appgl::extensions::bindlessTextureRequested},

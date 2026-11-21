@@ -136,6 +136,19 @@ bool arbVertexType10f11f11fRevRequested();
 // INVALID_ENUM.
 bool intelBlackholeRenderRequested();
 
+// GL_ARB_robustness: the reset status and the bounded queries of GL 4.5
+// under their ARB names (GetGraphicsResetStatusARB, ReadnPixelsARB,
+// GetnTexImageARB, GetnCompressedTexImageARB, the GetnUniform*ARB forms,
+// and in a context of the compatibility profile GetnMap*ARB,
+// GetnPixelMap*ARB and GetnPolygonStippleARB), with
+// RESET_NOTIFICATION_STRATEGY_ARB, in either profile. The extension's
+// imaging-subset commands are not supported, as ARB_imaging is not. False
+// unless APPGL_ADVERTISE_ARB_ROBUSTNESS=1: while it is false the name is not
+// advertised, its shading-language macro is undefined and
+// appglGetProcAddress resolves the ARB names to null (ReadnPixelsARB, an
+// alias in the registry, excepted); the core commands are there either way.
+bool arbRobustnessRequested();
+
 // GL_ARB_shadow and GL_EXT_shadow_funcs: the depth texture comparison of
 // fixed-function texture lookups (GL 4.6 compatibility section 8.23.1),
 // TEXTURE_COMPARE_MODE with COMPARE_R_TO_TEXTURE and the eight functions

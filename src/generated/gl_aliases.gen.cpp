@@ -20,6 +20,13 @@ void APIENTRY glFogCoordd(GLdouble coord);
 void APIENTRY glFogCoorddv(const GLdouble *coord);
 void APIENTRY glFogCoordf(GLfloat coord);
 void APIENTRY glFogCoordfv(const GLfloat *coord);
+void APIENTRY glGetnMapdv(GLenum target, GLenum query, GLsizei bufSize, GLdouble *v);
+void APIENTRY glGetnMapfv(GLenum target, GLenum query, GLsizei bufSize, GLfloat *v);
+void APIENTRY glGetnMapiv(GLenum target, GLenum query, GLsizei bufSize, GLint *v);
+void APIENTRY glGetnPixelMapfv(GLenum map, GLsizei bufSize, GLfloat *values);
+void APIENTRY glGetnPixelMapuiv(GLenum map, GLsizei bufSize, GLuint *values);
+void APIENTRY glGetnPixelMapusv(GLenum map, GLsizei bufSize, GLushort *values);
+void APIENTRY glGetnPolygonStipple(GLsizei bufSize, GLubyte *pattern);
 void APIENTRY glLoadTransposeMatrixd(const GLdouble *m);
 void APIENTRY glLoadTransposeMatrixf(const GLfloat *m);
 void APIENTRY glMultTransposeMatrixd(const GLdouble *m);
@@ -808,6 +815,10 @@ extern "C" void APIENTRY glGetFramebufferParameterivEXT(GLuint framebuffer, GLen
     ::glGetNamedFramebufferParameteriv(framebuffer, pname, param);
 }
 
+extern "C" GLenum APIENTRY glGetGraphicsResetStatusARB(void) {
+    return ::glGetGraphicsResetStatus();
+}
+
 extern "C" GLenum APIENTRY glGetGraphicsResetStatusEXT(void) {
     return ::glGetGraphicsResetStatus();
 }
@@ -1000,6 +1011,50 @@ extern "C" void APIENTRY glGetVertexAttribivNV(GLuint index, GLenum pname, GLint
     ::glGetVertexAttribiv(index, pname, params);
 }
 
+extern "C" void APIENTRY glGetnCompressedTexImageARB(GLenum target, GLint lod, GLsizei bufSize, void *pixels) {
+    ::glGetnCompressedTexImage(target, lod, bufSize, pixels);
+}
+
+extern "C" void APIENTRY glGetnMapdvARB(GLenum target, GLenum query, GLsizei bufSize, GLdouble *v) {
+    ::glGetnMapdv(target, query, bufSize, v);
+}
+
+extern "C" void APIENTRY glGetnMapfvARB(GLenum target, GLenum query, GLsizei bufSize, GLfloat *v) {
+    ::glGetnMapfv(target, query, bufSize, v);
+}
+
+extern "C" void APIENTRY glGetnMapivARB(GLenum target, GLenum query, GLsizei bufSize, GLint *v) {
+    ::glGetnMapiv(target, query, bufSize, v);
+}
+
+extern "C" void APIENTRY glGetnPixelMapfvARB(GLenum map, GLsizei bufSize, GLfloat *values) {
+    ::glGetnPixelMapfv(map, bufSize, values);
+}
+
+extern "C" void APIENTRY glGetnPixelMapuivARB(GLenum map, GLsizei bufSize, GLuint *values) {
+    ::glGetnPixelMapuiv(map, bufSize, values);
+}
+
+extern "C" void APIENTRY glGetnPixelMapusvARB(GLenum map, GLsizei bufSize, GLushort *values) {
+    ::glGetnPixelMapusv(map, bufSize, values);
+}
+
+extern "C" void APIENTRY glGetnPolygonStippleARB(GLsizei bufSize, GLubyte *pattern) {
+    ::glGetnPolygonStipple(bufSize, pattern);
+}
+
+extern "C" void APIENTRY glGetnTexImageARB(GLenum target, GLint level, GLenum format, GLenum type, GLsizei bufSize, void *pixels) {
+    ::glGetnTexImage(target, level, format, type, bufSize, pixels);
+}
+
+extern "C" void APIENTRY glGetnUniformdvARB(GLuint program, GLint location, GLsizei bufSize, GLdouble *params) {
+    ::glGetnUniformdv(program, location, bufSize, params);
+}
+
+extern "C" void APIENTRY glGetnUniformfvARB(GLuint program, GLint location, GLsizei bufSize, GLfloat *params) {
+    ::glGetnUniformfv(program, location, bufSize, params);
+}
+
 extern "C" void APIENTRY glGetnUniformfvEXT(GLuint program, GLint location, GLsizei bufSize, GLfloat *params) {
     ::glGetnUniformfv(program, location, bufSize, params);
 }
@@ -1008,12 +1063,20 @@ extern "C" void APIENTRY glGetnUniformfvKHR(GLuint program, GLint location, GLsi
     ::glGetnUniformfv(program, location, bufSize, params);
 }
 
+extern "C" void APIENTRY glGetnUniformivARB(GLuint program, GLint location, GLsizei bufSize, GLint *params) {
+    ::glGetnUniformiv(program, location, bufSize, params);
+}
+
 extern "C" void APIENTRY glGetnUniformivEXT(GLuint program, GLint location, GLsizei bufSize, GLint *params) {
     ::glGetnUniformiv(program, location, bufSize, params);
 }
 
 extern "C" void APIENTRY glGetnUniformivKHR(GLuint program, GLint location, GLsizei bufSize, GLint *params) {
     ::glGetnUniformiv(program, location, bufSize, params);
+}
+
+extern "C" void APIENTRY glGetnUniformuivARB(GLuint program, GLint location, GLsizei bufSize, GLuint *params) {
+    ::glGetnUniformuiv(program, location, bufSize, params);
 }
 
 extern "C" void APIENTRY glGetnUniformuivKHR(GLuint program, GLint location, GLsizei bufSize, GLuint *params) {
