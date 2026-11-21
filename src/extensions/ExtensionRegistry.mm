@@ -385,6 +385,12 @@ void seedBaseExtensions(RegistryState& state) {
     if (arbDepthClampRequested()) {
         appendExtensionIfMissing(state, "GL_ARB_depth_clamp");
     }
+    // GL_AMD_depth_clamp_separate, in either profile, while its flag is on:
+    // depth clamping at the near and the far plane separately. The
+    // shading-language macro and directive follow the name.
+    if (amdDepthClampSeparateRequested()) {
+        appendExtensionIfMissing(state, "GL_AMD_depth_clamp_separate");
+    }
     // GL_ARB_vertex_array_bgra and GL_EXT_vertex_array_bgra, in either
     // profile, each while its own flag is on: BGRA as the size of the
     // generic and colour arrays is core from GL 3.2.

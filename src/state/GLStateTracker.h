@@ -153,6 +153,15 @@ struct GLTextureUnitState {
 #define GL_PRIMITIVE_RESTART_INDEX_NV 0x8559
 #endif
 
+// GL_AMD_depth_clamp_separate's enables of depth clamping at the near and at
+// the far plane; DEPTH_CLAMP is enabled while either is.
+#ifndef GL_DEPTH_CLAMP_NEAR_AMD
+#define GL_DEPTH_CLAMP_NEAR_AMD 0x901E
+#endif
+#ifndef GL_DEPTH_CLAMP_FAR_AMD
+#define GL_DEPTH_CLAMP_FAR_AMD 0x901F
+#endif
+
 struct GLPixelStoreState {
     GLint packSwapBytes = GL_FALSE;
     GLint packLsbFirst = GL_FALSE;
@@ -495,6 +504,10 @@ public:
     void applyDirtyStateForDraw(GLObjectStore& objects);
 
 private:
+    // DEPTH_CLAMP and the enables of depth clamping at each plane; false for
+    // any other cap.
+    bool setDepthClampPlanes(GLenum cap, bool enabled);
+
     // Matches advertised GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS (144) so
     // texture + sampler bindings at indices 0..143 all reach live
     // state slots. CTS `multi_bind.functional_bind_samplers`

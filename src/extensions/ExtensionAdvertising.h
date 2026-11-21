@@ -119,6 +119,16 @@ bool meshShaderStagesRequested();
 // undefined. DEPTH_CLAMP is core state and is accepted either way.
 bool arbDepthClampRequested();
 
+// GL_AMD_depth_clamp_separate: depth clamping enabled at the near and at the
+// far plane separately, DEPTH_CLAMP_NEAR_AMD and DEPTH_CLAMP_FAR_AMD, in
+// either profile. Enable and Disable of DEPTH_CLAMP set both, and DEPTH_CLAMP
+// reads TRUE while either is enabled. False unless
+// APPGL_ADVERTISE_AMD_DEPTH_CLAMP_SEPARATE=1: while it is false the name is
+// not advertised, its shading-language macro is undefined and its directive
+// unknown, and Enable, Disable, IsEnabled and the Get commands refuse the two
+// tokens with INVALID_ENUM.
+bool amdDepthClampSeparateRequested();
+
 // GL_KHR_texture_compression_astc_sliced_3d: three-dimensional images of the
 // LDR profile's ASTC formats, each image of a level a slice of
 // two-dimensional blocks (CompressedTexImage3D with target TEXTURE_3D), on a

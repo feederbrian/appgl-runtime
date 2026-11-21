@@ -1006,6 +1006,13 @@ bool arbDepthClampRequested() {
     return enabled;
 }
 
+bool amdDepthClampSeparateRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-amd-depth-clamp-separate", {},
+        {"APPGL_ADVERTISE_AMD_DEPTH_CLAMP_SEPARATE"}, false);
+    return enabled;
+}
+
 bool khrTextureCompressionAstcSliced3dRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-khr-texture-compression-astc-sliced-3d", {},

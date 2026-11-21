@@ -850,6 +850,20 @@ static bool queryPackInvertState(const GLStateTracker& state, GLenum pname,
     return true;
 }
 
+/* GL_AMD_depth_clamp_separate: DEPTH_CLAMP_NEAR_AMD and DEPTH_CLAMP_FAR_AMD,
+ * the enables of depth clamping at each plane (the extension's New State,
+ * IsEnabled state that the simple queries answer as well), while the
+ * extension is advertised; otherwise the names are unknown. */
+static bool queryDepthClampSeparateState(const GLStateTracker& state,
+                                         GLenum pname, GLdouble& value) {
+    if ((pname != GL_DEPTH_CLAMP_NEAR_AMD && pname != GL_DEPTH_CLAMP_FAR_AMD) ||
+        !extensions::amdDepthClampSeparateRequested()) {
+        return false;
+    }
+    value = state.isEnabled(pname) ? 1.0 : 0.0;
+    return true;
+}
+
 /* GL_ARB_sample_locations' implementation-dependent and framebuffer state
  * (the extension's New State), while the extension is advertised; otherwise
  * the names are unknown. Locations are rounded to sixteenths of a pixel, the
@@ -963,6 +977,15 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         if (data != nullptr &&
             queryPackInvertState(*impl_->state, pname, packInvert)) {
             data[0] = packInvert != 0.0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
+    {
+        // GL_AMD_depth_clamp_separate's two enables.
+        GLdouble depthClampPlane = 0.0;
+        if (data != nullptr &&
+            queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
+            data[0] = depthClampPlane != 0.0 ? GL_TRUE : GL_FALSE;
             return true;
         }
     }
@@ -1250,6 +1273,15 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         if (data != nullptr &&
             queryPackInvertState(*impl_->state, pname, packInvert)) {
             data[0] = packInvert > 2147483647.0 ? 2147483647 : static_cast<GLint>(packInvert);
+            return true;
+        }
+    }
+    {
+        // GL_AMD_depth_clamp_separate's two enables.
+        GLdouble depthClampPlane = 0.0;
+        if (data != nullptr &&
+            queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
+            data[0] = static_cast<GLint>(depthClampPlane);
             return true;
         }
     }
@@ -1932,6 +1964,15 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         }
     }
     {
+        // GL_AMD_depth_clamp_separate's two enables.
+        GLdouble depthClampPlane = 0.0;
+        if (data != nullptr &&
+            queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
+            data[0] = static_cast<GLint64>(depthClampPlane);
+            return true;
+        }
+    }
+    {
         // GL_ARB_sample_locations' state values.
         GLdouble sampleLocationState = 0.0;
         if (data != nullptr &&
@@ -2469,6 +2510,15 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
         }
     }
     {
+        // GL_AMD_depth_clamp_separate's two enables.
+        GLdouble depthClampPlane = 0.0;
+        if (data != nullptr &&
+            queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
+            data[0] = static_cast<GLfloat>(depthClampPlane);
+            return true;
+        }
+    }
+    {
         // GL_ARB_sample_locations' state values.
         GLdouble sampleLocationState = 0.0;
         if (data != nullptr &&
@@ -2743,6 +2793,15 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         if (data != nullptr &&
             queryPackInvertState(*impl_->state, pname, packInvert)) {
             data[0] = packInvert;
+            return true;
+        }
+    }
+    {
+        // GL_AMD_depth_clamp_separate's two enables.
+        GLdouble depthClampPlane = 0.0;
+        if (data != nullptr &&
+            queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
+            data[0] = depthClampPlane;
             return true;
         }
     }

@@ -675,6 +675,11 @@ bool isValidEnableCap(GLenum cap) {
         // disabled, while the extension is advertised.
         case 0x83FC:  // BLACKHOLE_RENDER_INTEL
             return extensions::intelBlackholeRenderRequested();
+        // AMD_depth_clamp_separate: depth clamping at the near and at the
+        // far plane, initially disabled, while the extension is advertised.
+        case 0x901E:  // DEPTH_CLAMP_NEAR_AMD
+        case 0x901F:  // DEPTH_CLAMP_FAR_AMD
+            return extensions::amdDepthClampSeparateRequested();
         default:
             return false;
     }

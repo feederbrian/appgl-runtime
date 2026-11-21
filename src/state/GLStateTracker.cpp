@@ -1452,7 +1452,45 @@ std::uint32_t dirtyBitsForCap(GLenum cap) {
 
 }  // namespace
 
+// GL 4.6 section 13.7 and GL_AMD_depth_clamp_separate: depth clamping is
+// enabled at the near plane and at the far plane separately
+// (DEPTH_CLAMP_NEAR_AMD, DEPTH_CLAMP_FAR_AMD). Enable and Disable of
+// DEPTH_CLAMP set both, and DEPTH_CLAMP is enabled exactly while either is,
+// so every reader of DEPTH_CLAMP sees depth clamping at some plane. The
+// validation in front of Enable refuses the two plane tokens while the
+// extension is not advertised; then the two planes follow DEPTH_CLAMP.
+bool GLStateTracker::setDepthClampPlanes(GLenum cap, bool enabled) {
+    bool nearPlane = enabled;
+    bool farPlane = enabled;
+    switch (cap) {
+        case GL_DEPTH_CLAMP:
+            break;
+        case GL_DEPTH_CLAMP_NEAR_AMD:
+            farPlane = enabledCaps_.contains(GL_DEPTH_CLAMP_FAR_AMD);
+            break;
+        case GL_DEPTH_CLAMP_FAR_AMD:
+            nearPlane = enabledCaps_.contains(GL_DEPTH_CLAMP_NEAR_AMD);
+            break;
+        default:
+            return false;
+    }
+    const auto place = [this](GLenum plane, bool on) {
+        if (on) {
+            enabledCaps_.insert(plane);
+        } else {
+            enabledCaps_.erase(plane);
+        }
+    };
+    place(GL_DEPTH_CLAMP_NEAR_AMD, nearPlane);
+    place(GL_DEPTH_CLAMP_FAR_AMD, farPlane);
+    place(GL_DEPTH_CLAMP, nearPlane || farPlane);
+    return true;
+}
+
 void GLStateTracker::enable(GLenum cap) {
+    if (setDepthClampPlanes(cap, true)) {
+        return;
+    }
     const bool wasEnabled = enabledCaps_.contains(cap);
     enabledCaps_.insert(cap);
     if (isTextureUnitEnableCap(cap)) {
@@ -1478,6 +1516,9 @@ void GLStateTracker::enable(GLenum cap) {
 }
 
 void GLStateTracker::disable(GLenum cap) {
+    if (setDepthClampPlanes(cap, false)) {
+        return;
+    }
     const bool wasEnabled = enabledCaps_.contains(cap);
     if (isTextureUnitEnableCap(cap)) {
         textureUnits_[activeTextureUnit_].enabledCaps.erase(cap);
