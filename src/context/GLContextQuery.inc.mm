@@ -793,6 +793,84 @@ static Destination fogFloatToInteger(GLenum pname, GLfloat value) {
     return static_cast<Destination>(std::floor(static_cast<double>(value) + 0.5));
 }
 
+#ifndef GL_CURRENT_COLOR
+#define GL_CURRENT_COLOR 0x0B00
+#endif
+#ifndef GL_CURRENT_INDEX
+#define GL_CURRENT_INDEX 0x0B01
+#endif
+#ifndef GL_CURRENT_NORMAL
+#define GL_CURRENT_NORMAL 0x0B02
+#endif
+#ifndef GL_CURRENT_SECONDARY_COLOR
+#define GL_CURRENT_SECONDARY_COLOR 0x8459
+#endif
+
+/* GL 4.6 compatibility table 23.3, Current Values and Associated Data: the
+ * current colour, secondary colour, colour index, normal and texture
+ * coordinates, and the position, distance, colour, secondary colour, colour
+ * index and texture coordinates of the current raster position. Each is
+ * gettable by every Get* width (section 2.2.2): queryFloatUnclamped answers
+ * it, and the other widths convert that answer. A boolean is false iff the
+ * value is zero; an integer takes a colour component or a normal coordinate
+ * through the INT entry of table 18.2 and rounds any other value to nearest;
+ * a double widens. The fog coordinate (fogQueryComponents), the valid bit
+ * and the edge flag are answered elsewhere. Only a context that exposes the
+ * compatibility profile has this state. Returns 0 for any other name. */
+static int currentValueQueryComponents(GLenum pname) {
+    if (!appglAdvertiseCompatProfile()) {
+        return 0;
+    }
+    switch (pname) {
+        case GL_CURRENT_COLOR:
+        case GL_CURRENT_SECONDARY_COLOR:
+        case GL_CURRENT_TEXTURE_COORDS:
+        case GL_CURRENT_RASTER_POSITION:
+        case GL_CURRENT_RASTER_COLOR:
+        case GL_CURRENT_RASTER_SECONDARY_COLOR:
+        case GL_CURRENT_RASTER_TEXTURE_COORDS:
+            return 4;
+        case GL_CURRENT_NORMAL:
+            return 3;
+        case GL_CURRENT_INDEX:
+        case GL_CURRENT_RASTER_INDEX:
+        case GL_CURRENT_RASTER_DISTANCE:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+template <typename Destination>
+static Destination currentValueAs(GLenum pname, GLfloat value) {
+    if constexpr (std::is_same_v<Destination, GLboolean>) {
+        return value != 0.0f ? GL_TRUE : GL_FALSE;
+    } else if constexpr (std::is_floating_point_v<Destination>) {
+        return static_cast<Destination>(value);
+    } else {
+        const bool colorOrNormal =
+            pname == GL_CURRENT_COLOR || pname == GL_CURRENT_SECONDARY_COLOR ||
+            pname == GL_CURRENT_NORMAL || pname == GL_CURRENT_RASTER_COLOR ||
+            pname == GL_CURRENT_RASTER_SECONDARY_COLOR;
+        if (colorOrNormal) {
+            const double clamped = std::clamp(static_cast<double>(value), -1.0, 1.0);
+            return static_cast<Destination>(std::llround(clamped * 2147483647.0));
+        }
+        // A value the type cannot hold returns the nearest one it can.
+        const double rounded = std::floor(static_cast<double>(value) + 0.5);
+        if (std::isnan(rounded)) {
+            return 0;
+        }
+        if (rounded >= static_cast<double>(std::numeric_limits<Destination>::max())) {
+            return std::numeric_limits<Destination>::max();
+        }
+        if (rounded <= static_cast<double>(std::numeric_limits<Destination>::min())) {
+            return std::numeric_limits<Destination>::min();
+        }
+        return static_cast<Destination>(rounded);
+    }
+}
+
 /* EXT_packed_float RGBA_SIGNED_COMPONENTS: element i is TRUE when a colour buffer
  * of this internal format stores component i (R, G, B, A) as a signed value.
  * Signed normalized, signed integer and floating-point formats are signed;
@@ -1004,6 +1082,18 @@ static bool queryPrimitiveRestartState(const GLStateTracker& state, GLenum pname
 }
 
 bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
+    // The current values of table 23.3 (currentValueQueryComponents).
+    if (const int currentComponents = currentValueQueryComponents(pname);
+        currentComponents != 0 && data != nullptr) {
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < currentComponents; ++i) {
+            data[i] = currentValueAs<GLboolean>(pname, values[i]);
+        }
+        return true;
+    }
     {
         // The primitive restart index; GL_NV_primitive_restart's state.
         GLdouble restartState = 0.0;
@@ -1323,6 +1413,18 @@ GLsizei GLContext::drawFramebufferSampleCount() const {
 }
 
 bool GLContext::queryInteger(GLenum pname, GLint* data) {
+    // The current values of table 23.3 (currentValueQueryComponents).
+    if (const int currentComponents = currentValueQueryComponents(pname);
+        currentComponents != 0 && data != nullptr) {
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < currentComponents; ++i) {
+            data[i] = currentValueAs<GLint>(pname, values[i]);
+        }
+        return true;
+    }
     {
         // The primitive restart index; GL_NV_primitive_restart's state.
         GLdouble restartState = 0.0;
@@ -2059,6 +2161,18 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
 }
 
 bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
+    // The current values of table 23.3 (currentValueQueryComponents).
+    if (const int currentComponents = currentValueQueryComponents(pname);
+        currentComponents != 0 && data != nullptr) {
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < currentComponents; ++i) {
+            data[i] = currentValueAs<GLint64>(pname, values[i]);
+        }
+        return true;
+    }
     {
         // The primitive restart index; GL_NV_primitive_restart's state.
         GLdouble restartState = 0.0;
@@ -2820,6 +2934,34 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
         *data = impl_->fixedFunctionCurrentFogCoord;
         return true;
     }
+    // The current colour, secondary colour and normal (table 23.3): as the
+    // commands that set them left them, unclamped. The colour index commands
+    // change nothing in this implementation's RGBA contexts, so the current
+    // colour index and the raster position's keep their initial value 1; no
+    // raster distance is computed, and it keeps its initial value 0.
+    if (currentValueQueryComponents(pname) != 0) {
+        switch (pname) {
+            case GL_CURRENT_COLOR:
+                std::memcpy(data, impl_->immediate.currentColor, 4 * sizeof(GLfloat));
+                return true;
+            case GL_CURRENT_SECONDARY_COLOR:
+                std::memcpy(data, impl_->fixedFunctionCurrentSecondaryColor,
+                            4 * sizeof(GLfloat));
+                return true;
+            case GL_CURRENT_NORMAL:
+                std::memcpy(data, impl_->lighting.currentNormal, 3 * sizeof(GLfloat));
+                return true;
+            case GL_CURRENT_INDEX:
+            case GL_CURRENT_RASTER_INDEX:
+                *data = 1.0f;
+                return true;
+            case GL_CURRENT_RASTER_DISTANCE:
+                *data = 0.0f;
+                return true;
+            default:
+                break;
+        }
+    }
     if (pname == GL_FOG_DISTANCE_MODE_NV &&
         extensions::nvFogDistanceRequested() && appglCompatProfileEnabled()) {
         *data = static_cast<GLfloat>(impl_->fog.distanceMode);
@@ -2939,6 +3081,18 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
 }
 
 bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
+    // The current values of table 23.3 (currentValueQueryComponents).
+    if (const int currentComponents = currentValueQueryComponents(pname);
+        currentComponents != 0 && data != nullptr) {
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < currentComponents; ++i) {
+            data[i] = currentValueAs<GLdouble>(pname, values[i]);
+        }
+        return true;
+    }
     {
         // The primitive restart index; GL_NV_primitive_restart's state.
         GLdouble restartState = 0.0;
