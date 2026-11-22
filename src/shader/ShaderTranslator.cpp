@@ -15341,6 +15341,14 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // not requested a 64-bit atomic is refused, as before.
         mslOpts.appgl_atomic64_lock = extensions::nvShaderAtomicInt64Requested();
         mslOpts.appgl_atomic64_lock_buffer_index = kMaxMetalBufferSlot;
+        // GLSL leaves the result of min, max and clamp open when an operand is
+        // a NaN (4.7.1: an operation on a NaN need not return one). Where the
+        // shader can see a NaN -- it tests a value for NaN or infinity, or an
+        // operand is computed from an operation that can make a NaN of finite
+        // numbers, such as 0.0 / 0.0 -- the cross-compiler returns the operand
+        // that is a number, as IEEE 754's minNum and maxNum do; every other
+        // min, max and clamp keeps Metal's fast form.
+        mslOpts.appgl_nan_exact_min_max = true;
         compiler.set_msl_options(mslOpts);
 
         // Phase 7 [metal-tess-TF]: cross-stage wiring (Track 2 scaffold).
