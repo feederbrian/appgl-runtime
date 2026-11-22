@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 00:53:39 -0700
-Subject: [PATCH 056/100] MSL: give sub-group arithmetic on emulated doubles
+Subject: [PATCH 056/101] MSL: give sub-group arithmetic on emulated doubles
  helpers
 
 Under appgl_fp64_emulation a double is the struct appgl_df64 (and

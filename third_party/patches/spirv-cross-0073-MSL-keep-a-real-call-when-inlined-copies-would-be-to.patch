@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 13:38:49 -0800
-Subject: [PATCH 073/100] MSL: keep a real call when inlined copies would be
+Subject: [PATCH 073/101] MSL: keep a real call when inlined copies would be
  too many
 
 Every MSL helper function is emitted static and force-inline, so the

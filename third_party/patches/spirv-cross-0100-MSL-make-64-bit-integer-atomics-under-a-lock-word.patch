@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 21 Nov 2026 09:57:38 -0800
-Subject: [PATCH 100/100] MSL: make 64-bit integer atomics under a lock word
+Subject: [PATCH 100/101] MSL: make 64-bit integer atomics under a lock word
 
 Metal has no 64-bit atomic function that returns the old value: its
 atomic_ulong declares only the void maximum and minimum. GLSL's atomic

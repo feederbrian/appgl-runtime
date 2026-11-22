@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 21 Nov 2026 17:11:58 -0800
+Subject: [PATCH 101/101] MSL: compare a rectangle gather with the function its
+ caller passes
+
+spvGatherRectCompare gathers through a constexpr sampler: Metal gathers
+only through a sampler with normalized coordinates, and the sampler a
+rectangle texture is bound with has unnormalized ones. A constexpr
+sampler fixes its comparison, so every rectangle comparison gather
+compared with less_equal, whatever comparison the caller's sampler
+held.
+
+The helper and its constant-offsets form now take the comparison as an
+argument, numbered as MTLCompareFunction numbers it, and gather through
+the constexpr sampler of that comparison. Without the argument the
+comparison is less_equal, as before, so a caller that does not pass it
+is unchanged.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 46 +++++++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 39 insertions(+), 7 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index daa97e5b..3e7a9de7 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -11714,26 +11714,58 @@ void CompilerMSL::emit_custom_functions()
+ 			break;
+ 
+ 		case SPVFuncImplGatherRectCompare:
++		{
++			// A constexpr sampler fixes its comparison, and the comparison of a
++			// rectangle gather is the bound sampler's, which the shader cannot
++			// read: the caller passes it as compare_function, numbered as
++			// MTLCompareFunction numbers it, and the sampler is chosen by it.
++			// Without it the comparison is less_equal, the default of a sampler.
+ 			statement("// Wrapper function that gathers depth compares from GL rectangle textures.");
++			statement("// compare_function: 0 never, 1 less, 2 equal, 3 less_equal, 4 greater,");
++			statement("// 5 not_equal, 6 greater_equal, 7 always.");
+ 			statement("template<typename Tex>");
+-			statement("inline float4 spvGatherRectCompare(Tex t, float2 coord, float ref, int2 offset = int2(0))");
++			statement("inline float4 spvGatherRectCompare(Tex t, float2 coord, float ref, int2 offset = int2(0), "
++			          "uint compare_function = 3u)");
++			begin_scope();
++			statement("const float2 spvRectCoord = coord / float2(t.get_width(), t.get_height());");
++			statement("switch (compare_function)");
++			begin_scope();
++			static const char *const rect_compare_funcs[8] = {
++				"never", "less", "equal", "less_equal", "greater", "not_equal", "greater_equal", "always"
++			};
++			for (uint32_t func = 0; func < 8; func++)
++			{
++				if (func == 3)
++					continue;
++				statement("case ", func, "u:");
++				begin_scope();
++				statement("constexpr sampler spvRectCompareSampler(coord::normalized, address::clamp_to_edge, "
++				          "filter::nearest, compare_func::", rect_compare_funcs[func], ");");
++				statement("return t.gather_compare(spvRectCompareSampler, spvRectCoord, ref, offset);");
++				end_scope();
++			}
++			statement("default:");
+ 			begin_scope();
+ 			statement("constexpr sampler spvRectCompareSampler(coord::normalized, address::clamp_to_edge, "
+ 			          "filter::nearest, compare_func::less_equal);");
+-			statement("return t.gather_compare(spvRectCompareSampler, coord / float2(t.get_width(), t.get_height()), ref, offset);");
++			statement("return t.gather_compare(spvRectCompareSampler, spvRectCoord, ref, offset);");
++			end_scope();
++			end_scope();
+ 			end_scope();
+ 			statement("");
+ 			break;
++		}
+ 
+ 		case SPVFuncImplGatherRectCompareConstOffsets:
+ 			statement("// Wrapper function that processes a rectangle depth gather with a constant offset array.");
+ 			statement("template<typename Tex, typename Toff>");
+-			statement("inline float4 spvGatherRectCompareConstOffsets(Tex t, Toff coffsets, float2 coord, float ref)");
++			statement("inline float4 spvGatherRectCompareConstOffsets(Tex t, Toff coffsets, float2 coord, float ref, "
++			          "uint compare_function = 3u)");
+ 			begin_scope();
+-			statement("return float4(spvGatherRectCompare(t, coord, ref, coffsets[0]).w, "
+-			          "spvGatherRectCompare(t, coord, ref, coffsets[1]).w, "
+-			          "spvGatherRectCompare(t, coord, ref, coffsets[2]).w, "
+-			          "spvGatherRectCompare(t, coord, ref, coffsets[3]).w);");
++			statement("return float4(spvGatherRectCompare(t, coord, ref, coffsets[0], compare_function).w, "
++			          "spvGatherRectCompare(t, coord, ref, coffsets[1], compare_function).w, "
++			          "spvGatherRectCompare(t, coord, ref, coffsets[2], compare_function).w, "
++			          "spvGatherRectCompare(t, coord, ref, coffsets[3], compare_function).w);");
+ 			end_scope();
+ 			statement("");
+ 			break;
+-- 
+2.54.0 (Apple Git-157)
+
