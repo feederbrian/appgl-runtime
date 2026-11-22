@@ -1064,7 +1064,7 @@ bool amdDepthClampSeparateRequested() {
 bool extDepthBoundsTestRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-depth-bounds-test", {},
-        {"APPGL_ADVERTISE_EXT_DEPTH_BOUNDS_TEST"}, false);
+        {"APPGL_ADVERTISE_EXT_DEPTH_BOUNDS_TEST"}, true);
     return enabled;
 }
 
