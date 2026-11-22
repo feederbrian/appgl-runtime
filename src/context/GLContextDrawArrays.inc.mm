@@ -4049,6 +4049,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
+    impl_->keepDrawFramebufferDepthStencilRowOrder(
+        impl_->state->clipOrigin() != GL_UPPER_LEFT,
+        Impl::drawStateWritesDepth(setup.info),
+        Impl::drawStateWritesStencil(setup.info),
+        "solid-colour-draw");
     const bool ok = impl_->frameGraph->encodeSolidColorDraw(setup.info);
     if (ok) {
         impl_->markBoundDrawFramebufferWritesForMetalDraw(setup.info);

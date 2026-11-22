@@ -2601,6 +2601,21 @@ bool GLContext::texSubImage(
         (void)impl_->syncDepth32FTextureLevelNativeFromMetal(
             *storageObject, storageLevel);
     }
+    // A sub-image of part of a depth or stencil level that a framebuffer
+    // write stored in the render order: the level's rows are moved into
+    // texel order first, the order the sub-image is written in below, so
+    // that the level keeps one order (GLTextureImageLevel::
+    // framebufferYFlipped).
+    if ((isDepthFormat(image.desc.internalFormat) ||
+         isStencilFormat(image.desc.internalFormat)) &&
+        image.framebufferYFlipped &&
+        storageCubeFaceForSubImage < 0 &&
+        (xoffset != 0 || yoffset != 0 || zoffset != 0 ||
+         width != image.desc.width || height != image.desc.height ||
+         depth != image.desc.depth)) {
+        (void)impl_->keepDepthStencilLevelRowOrder(
+            *storageObject, 0, storageLevel, false, "sub-image");
+    }
     // Section 8.6: a sub-image of this level leaves the other levels as they
     // are. The Metal texture is made again below from the CPU copies of every
     // level, and a level the GPU wrote holds those texels in the Metal
@@ -4577,6 +4592,8 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
     // assigned. See the early-out at the end of this function.
     const GLint previousBaseLevel = object->params.baseLevel;
     const GLint previousMaxLevel = object->params.maxLevel;
+    const GLint previousDepthStencilTextureMode =
+        object->params.depthStencilTextureMode;
     if (!setTextureParameterInteger(object->params, pname, params, normalizedBorderColor)) {
         pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
         return false;
@@ -4601,14 +4618,23 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
     // already filters out unknown names by returning false above), and
     // swizzle/border changes also require a rebuild via the descriptor.
     object->samplerDirty = true;
-    // Swizzle changes invalidate the cached texture view.
-    if (pname == GL_TEXTURE_SWIZZLE_R || pname == GL_TEXTURE_SWIZZLE_G ||
-        pname == GL_TEXTURE_SWIZZLE_B || pname == GL_TEXTURE_SWIZZLE_A ||
-        pname == GL_TEXTURE_SWIZZLE_RGBA ||
-        pname == GL_DEPTH_STENCIL_TEXTURE_MODE ||
-        pname == GL_DEPTH_TEXTURE_MODE ||
-        pname == GL_TEXTURE_BASE_LEVEL ||
-        pname == GL_TEXTURE_MAX_LEVEL) {
+    // Swizzle changes invalidate the cached texture view. A call that
+    // sets DEPTH_STENCIL_TEXTURE_MODE to the mode the texture already has
+    // changes nothing a lookup returns and keeps the view: the stencil of
+    // a level drawn in the render order is read through a copy of every
+    // level, which a call that changes nothing does not make again.
+    const bool depthStencilTextureModeKept =
+        pname == GL_DEPTH_STENCIL_TEXTURE_MODE &&
+        object->params.depthStencilTextureMode ==
+            previousDepthStencilTextureMode;
+    if (!depthStencilTextureModeKept &&
+        (pname == GL_TEXTURE_SWIZZLE_R || pname == GL_TEXTURE_SWIZZLE_G ||
+         pname == GL_TEXTURE_SWIZZLE_B || pname == GL_TEXTURE_SWIZZLE_A ||
+         pname == GL_TEXTURE_SWIZZLE_RGBA ||
+         pname == GL_DEPTH_STENCIL_TEXTURE_MODE ||
+         pname == GL_DEPTH_TEXTURE_MODE ||
+         pname == GL_TEXTURE_BASE_LEVEL ||
+         pname == GL_TEXTURE_MAX_LEVEL)) {
         object->swizzleDirty = true;
     }
     // A texture whose levels live only in its compressed Metal texture keeps

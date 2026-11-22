@@ -3281,6 +3281,19 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
     if (!impl_->materializeLazyFboCanonicalClearsForDrawFramebuffer()) {
         return false;
     }
+    {
+        // The planes the quad writes, as markBoundDrawFramebufferWrites
+        // takes them below, keep one row order in each level.
+        const bool stencilQuad =
+            info.kind == Kind::Stencil || info.kind == Kind::DepthStencil;
+        impl_->keepDrawFramebufferDepthStencilRowOrder(
+            state.clipOrigin != GL_UPPER_LEFT,
+            stencilQuad
+                ? (info.kind == Kind::DepthStencil && state.depthWriteMask)
+                : (state.depthTestEnabled && state.depthWriteMask),
+            stencilQuad || state.stencilTestEnabled,
+            "pixel-rectangle");
+    }
     if (!impl_->frameGraph->encodePixelRectangleDraw(info)) {
         emitDebugMessage(GL_DEBUG_SOURCE_API,
                          GL_DEBUG_TYPE_ERROR,
@@ -11760,6 +11773,11 @@ void GLContext::endImmediate() {
     // recorded for it.
     bool encodedNothing = false;
     info.encodedNothingOut = &encodedNothing;
+    impl_->keepDrawFramebufferDepthStencilRowOrder(
+        info.clipOrigin != GL_UPPER_LEFT,
+        Impl::drawStateWritesDepth(info),
+        Impl::drawStateWritesStencil(info),
+        "fixed-function-draw");
     const bool ok = impl_->frameGraph->encodeImmediateModeDraw(info);
     const bool drawEncoded = ok && !encodedNothing;
     bool filledRectShadowPainted = false;
@@ -15165,6 +15183,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             return false;
         }
         info.encodedNothingOut = &batchEncodedNothing;
+        impl_->keepDrawFramebufferDepthStencilRowOrder(
+            impl_->state->clipOrigin() != GL_UPPER_LEFT,
+            Impl::drawStateWritesDepth(info),
+            Impl::drawStateWritesStencil(info),
+            "fixed-function-draw");
         return impl_->frameGraph->encodeImmediateModeDraw(info);
     };
 

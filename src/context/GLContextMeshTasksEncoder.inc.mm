@@ -722,6 +722,11 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         return refuse("no-render-target",
                       "a deferred clear of the draw framebuffer was not written");
     }
+    impl_->keepDrawFramebufferDepthStencilRowOrder(
+        tdi.clipOrigin == GL_LOWER_LEFT,
+        Impl::drawStateWritesDepth(tdi),
+        Impl::drawStateWritesStencil(tdi),
+        "mesh-draw");
     // An image a stage writes takes its pending clear before the draw, and
     // its CPU copies are dropped, as before every translated draw.
     for (GLuint texName : writtenImageTextureNames) {

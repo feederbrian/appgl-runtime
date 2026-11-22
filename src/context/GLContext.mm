@@ -12169,6 +12169,177 @@ struct GLContext::Impl {
         }
     }
 
+    // A writer that stores part of a depth or stencil level in the row
+    // order topRowFirst keeps the level's record exact (OpenGL 4.6 core
+    // profile, section 9.5: every texel of the level stays at its texel
+    // row): when the level holds texels in the other order, their rows are
+    // moved into the writer's order first (the CPU copy of every level is
+    // brought up to date, this level's rows are reversed layer by layer,
+    // and the Metal texture is made again from the copies, as a scissored
+    // clear makes it), so that the writer's texels and the level's other
+    // texels share one order, which the level then records. A level that
+    // holds no texel whose order matters (rowsOrderFree), and a
+    // one-dimensional level, whose rows are single texels or layers, only
+    // record the order. Returns false when the level could not be moved (a
+    // multisample level, a cube map, a level without a CPU copy of its
+    // texels): the writer then proceeds as before. APPGL_TRACE_DEPTH_ROWS=1
+    // prints each record taken and each move.
+    bool keepDepthStencilLevelRowOrder(GLTextureObject& texture,
+                                       GLuint textureName,
+                                       GLint level,
+                                       bool topRowFirst,
+                                       const char* writer) {
+        auto levelIt = texture.levels.find(level);
+        if (levelIt == texture.levels.end() || !levelIt->second.defined) {
+            return false;
+        }
+        GLTextureImageLevel& image = levelIt->second;
+        if (!isDepthFormat(image.desc.internalFormat) &&
+            !isStencilFormat(image.desc.internalFormat)) {
+            return false;
+        }
+        if (image.framebufferYFlipped == topRowFirst) {
+            return true;
+        }
+        static const bool trace =
+            appglEnvEnabledDefaultOff("APPGL_TRACE_DEPTH_ROWS");
+        const GLenum target = texture.target;
+        if (image.rowsOrderFree || target == GL_TEXTURE_1D ||
+            target == GL_TEXTURE_1D_ARRAY) {
+            setTextureLevelFramebufferYFlipped(texture, level, topRowFirst);
+            if (trace) {
+                std::fprintf(stderr,
+                             "[APPGL_DEPTH_ROWS] take texture=%u level=%d "
+                             "rows=%s writer=%s\n",
+                             textureName, static_cast<int>(level),
+                             topRowFirst ? "render-order" : "texel-order",
+                             writer);
+            }
+            return true;
+        }
+        id<MTLTexture> metalTex = metalTextureFromRaw(texture.metalTexture);
+        if (!depthStencilProxyRowsFollowRecord(target) || metalTex == nil ||
+            metalTex.sampleCount > 1) {
+            return false;
+        }
+        if (!texture.depthStencilShadowAuthoritative) {
+            if (frameGraph != nullptr &&
+                frameGraph->materializePendingFboClearsForTexture(
+                    texture.metalTexture)) {
+                frameGraph->flushForReadback();
+            }
+            for (const auto& [index, other] : texture.levels) {
+                if (other.defined &&
+                    !syncDepthStencilTextureLevelNativeFromMetal(
+                        texture, index, true, true)) {
+                    return false;
+                }
+            }
+        }
+        const std::size_t width = safeDimension(image.desc.width);
+        const std::size_t height = safeDimension(image.desc.height);
+        const std::size_t layers = target == GL_TEXTURE_2D_ARRAY
+            ? safeDimension(image.desc.depth) : 1u;
+        auto reverseRows = [&](std::vector<std::uint8_t>& copy,
+                               std::size_t texelBytes) {
+            const std::size_t rowBytes = width * texelBytes;
+            if (texelBytes == 0 || height < 2 ||
+                copy.size() < rowBytes * height * layers) {
+                return;
+            }
+            std::vector<std::uint8_t> row(rowBytes);
+            for (std::size_t layer = 0; layer < layers; ++layer) {
+                std::uint8_t* base = copy.data() + layer * rowBytes * height;
+                for (std::size_t r = 0; r < height / 2; ++r) {
+                    std::uint8_t* upper = base + r * rowBytes;
+                    std::uint8_t* lower = base + (height - 1 - r) * rowBytes;
+                    std::memcpy(row.data(), upper, rowBytes);
+                    std::memcpy(upper, lower, rowBytes);
+                    std::memcpy(lower, row.data(), rowBytes);
+                }
+            }
+        };
+        if (image.nativeBpp == 0 ||
+            image.nativeData.size() < width * height * layers * image.nativeBpp) {
+            return false;
+        }
+        reverseRows(image.nativeData, image.nativeBpp);
+        reverseRows(image.rgba8, 4u);
+        setTextureLevelFramebufferYFlipped(texture, level, topRowFirst);
+        texture.depthStencilShadowAuthoritative = true;
+        markDepthStencilSamplingCopyStale(texture, textureName, writer);
+        if (trace) {
+            std::fprintf(stderr,
+                         "[APPGL_DEPTH_ROWS] move texture=%u level=%d "
+                         "rows=%s writer=%s\n",
+                         textureName, static_cast<int>(level),
+                         topRowFirst ? "render-order" : "texel-order",
+                         writer);
+        }
+        return replaceMetalTexture(texture, textureName);
+    }
+
+    // Before a draw stores the depth or stencil planes it writes in the
+    // row order topRowFirst (the order recordDepthStencilAttachmentRows
+    // records after it), every texture level of the bound draw
+    // framebuffer that it writes keeps one order.
+    void keepDrawFramebufferDepthStencilRowOrder(bool topRowFirst,
+                                                 bool depthWritten,
+                                                 bool stencilWritten,
+                                                 const char* writer) {
+        if (state == nullptr || objects == nullptr ||
+            (!depthWritten && !stencilWritten)) {
+            return;
+        }
+        const GLuint drawFboName = state->boundDrawFramebuffer();
+        if (drawFboName == 0) {
+            return;
+        }
+        const GLFramebufferObject* fbo =
+            objects->framebuffers().get(drawFboName);
+        if (fbo == nullptr) {
+            return;
+        }
+        for (const auto& kv : fbo->attachments) {
+            if (isColorAttachment(kv.first) ||
+                kv.second.kind != GLFramebufferAttachment::Kind::Texture ||
+                kv.second.object == 0) {
+                continue;
+            }
+            if (!((depthWritten && kv.first != GL_STENCIL_ATTACHMENT) ||
+                  (stencilWritten && kv.first != GL_DEPTH_ATTACHMENT))) {
+                continue;
+            }
+            const ResolvedTextureAttachment resolved =
+                resolveTextureAttachmentStorage(kv.second);
+            if (!resolved.valid || resolved.storageTexture == nullptr) {
+                continue;
+            }
+            (void)keepDepthStencilLevelRowOrder(
+                *resolved.storageTexture, resolved.storageName,
+                resolved.level, topRowFirst, writer);
+        }
+    }
+
+    // The planes a draw of these states can change (sections 17.3.4 and
+    // 17.3.5), for keepDrawFramebufferDepthStencilRowOrder.
+    template <typename DrawState>
+    static bool drawStateWritesDepth(const DrawState& info) {
+        return info.depthTestEnabled && info.depthWriteMask;
+    }
+    template <typename DrawState>
+    static bool drawStateWritesStencil(const DrawState& info) {
+        return info.stencilTestEnabled &&
+            (stencilFaceWritesStencil(info.stencilFrontWriteMask,
+                                      info.stencilFrontFail,
+                                      info.stencilFrontDepthFail,
+                                      info.stencilFrontDepthPass) ||
+             stencilFaceWritesStencil(info.stencilBackWriteMask,
+                                      info.stencilBackFail,
+                                      info.stencilBackDepthFail,
+                                      info.stencilBackDepthPass));
+    }
+
     // The record of the depth or stencil level an attachment names.
     bool depthStencilAttachmentRowsFlipped(
         const GLFramebufferAttachment& attachment) const {
@@ -12381,40 +12552,23 @@ struct GLContext::Impl {
         }
     }
 
-    // A lookup without depth comparison of a combined depth-stencil
-    // texture follows its two render-order flags (resolveSwizzledTexture
-    // reads it through a reflected copy while they are set, a copy that
-    // keeps neither the depth texture mode nor the texture swizzle); a
-    // lookup of a depth-only or a stencil-only texture follows neither.
-    // Every combined depth-stencil texture is made in the one Metal format
-    // tested here (the three combined internal formats map to it).
-    static bool depthStencilLookupsFollowRowFlags(
-        const GLTextureObject& texture) {
-        id<MTLTexture> metalTex = metalTextureFromRaw(texture.metalTexture);
-        return metalTex != nil &&
-            metalTex.pixelFormat == MTLPixelFormatDepth32Float_Stencil8;
-    }
-
     // A draw without a program stores the depth of a depth texture
     // attachment in the row order a program's draw stores it: under the
     // lower-left clip origin (readbackYFlip, the value the draw records for
     // a depth renderbuffer) the texture's first Metal row holds window row
     // height - 1. The level the draw wrote records that order
-    // (recordDepthStencilAttachmentRows), which ReadPixels, GetTexImage
-    // and the depth comparison read; the texture's two render-order flags
-    // say that a framebuffer write produced it, as a program's draw sets
-    // them (encodeTranslatedDrawAndMarkFbo), so this draw sets them too.
-    // They are left as they are under the upper-left origin, as a
-    // program's draw leaves them, and on a combined depth-stencil texture,
-    // whose lookups follow the same flags: setting them would change what
-    // a lookup of it returns.
+    // (recordDepthStencilAttachmentRows), which every reader of the level
+    // follows; the texture's two render-order flags say that a framebuffer
+    // write produced it, as a program's draw sets them
+    // (encodeTranslatedDrawAndMarkFbo), so this draw sets them too. They
+    // are left as they are under the upper-left origin, as a program's
+    // draw leaves them.
     void markFixedFunctionDepthTextureRows(GLTextureObject& texture,
                                            GLuint textureName,
                                            bool readbackYFlip) const {
         static const bool traceRows =
             std::getenv("APPGL_TRACE_IMMEDIATE_ROWS") != nullptr;
-        const bool lookupsFollow = depthStencilLookupsFollowRowFlags(texture);
-        if (readbackYFlip && !lookupsFollow) {
+        if (readbackYFlip) {
             texture.wasFramebufferRenderedTo = true;
             texture.wasViewportRenderedTo = true;
         }
@@ -12423,8 +12577,7 @@ struct GLContext::Impl {
                 "[APPGL_IMMEDIATE_ROWS] depth texture %u %s\n",
                 static_cast<unsigned>(textureName),
                 !readbackYFlip ? "upper-left origin: left as it is"
-                : !lookupsFollow ? "marked render order"
-                                 : "combined depth-stencil format: left as it is");
+                               : "marked render order");
             std::fflush(stderr);
         }
     }
@@ -20043,9 +20196,41 @@ struct GLContext::Impl {
         return 0;
     }
 
+    // The targets whose levels a framebuffer write stores with their rows in
+    // the render order and whose lookups take a reflection for it: the
+    // two-dimensional ones, as the colour lookups reflect theirs
+    // (textureTargetUsesNormalizedSampleY and the rectangle's). A row of a
+    // one-dimensional array level is one of its layers.
+    static bool depthStencilProxyRowsFollowRecord(GLenum target) {
+        return target == GL_TEXTURE_2D ||
+               target == GL_TEXTURE_RECTANGLE ||
+               target == GL_TEXTURE_2D_ARRAY;
+    }
+
+    // The texel a copy of a depth or stencil level holds at pixel p, counted
+    // as the CPU copy counts them (layer after layer of height rows of width
+    // texels): the same pixel, or the one in the mirrored row of its layer
+    // when the level's record says its rows run in the render order. The
+    // copy then holds texel row j at row j for every lookup that reads it.
+    static std::size_t depthStencilProxySourcePixel(std::size_t p,
+                                                    std::size_t width,
+                                                    std::size_t height,
+                                                    bool reverseRows) {
+        if (!reverseRows || width == 0 || height == 0) {
+            return p;
+        }
+        const std::size_t layerPixels = width * height;
+        const std::size_t layer = p / layerPixels;
+        const std::size_t within = p % layerPixels;
+        const std::size_t row = within / width;
+        return layer * layerPixels + (height - 1u - row) * width +
+               within % width;
+    }
+
     static std::vector<std::uint8_t> buildDepthStencilSwizzleProxyLevelData(
         const GLTextureImageLevel& image,
-        MTLPixelFormat proxyFormat
+        MTLPixelFormat proxyFormat,
+        bool reverseRows = false
     ) {
         const std::size_t width = safeDimension(image.desc.width);
         const std::size_t height = safeDimension(image.desc.height);
@@ -20054,13 +20239,17 @@ struct GLContext::Impl {
         if (proxyFormat == MTLPixelFormatR8Uint) {
             std::vector<std::uint8_t> data(pixelCount, 0);
             for (std::size_t i = 0; i < pixelCount; ++i) {
-                data[i] = stencilSampleProxyValue(image, i);
+                data[i] = stencilSampleProxyValue(
+                    image, depthStencilProxySourcePixel(
+                               i, width, height, reverseRows));
             }
             return data;
         }
         std::vector<std::uint8_t> data(pixelCount * sizeof(float), 0);
         for (std::size_t i = 0; i < pixelCount; ++i) {
-            const float value = depthSampleProxyValue(image, i);
+            const float value = depthSampleProxyValue(
+                image, depthStencilProxySourcePixel(
+                           i, width, height, reverseRows));
             std::memcpy(data.data() + i * sizeof(float), &value, sizeof(value));
         }
         return data;
@@ -20092,6 +20281,18 @@ struct GLContext::Impl {
         if (proxy == nil) {
             return nil;
         }
+        static const bool traceBuilds =
+            appglEnvEnabledDefaultOff("APPGL_TRACE_SAMPLING_COPY");
+        if (traceBuilds) {
+            std::fprintf(stderr,
+                         "[APPGL_SAMPLING_COPY] build format=%s levels=%lu "
+                         "slices=%lu\n",
+                         proxyFormat == MTLPixelFormatR8Uint ? "stencil"
+                                                             : "depth",
+                         static_cast<unsigned long>(proxy.mipmapLevelCount),
+                         static_cast<unsigned long>(
+                             std::max<NSUInteger>(proxy.arrayLength, 1)));
+        }
 
         if (!texObj.depthStencilShadowAuthoritative &&
             (isDepthFormat(texObj.desc.internalFormat) ||
@@ -20118,8 +20319,17 @@ struct GLContext::Impl {
                 continue;
             }
 
+            // A lookup reads texel (i, j) of the level (GL 4.6 core section
+            // 8.14.2), so a level whose record says a framebuffer write
+            // stored its rows in the render order is copied with them
+            // reversed: every reader of the copy (a sample, a texel fetch,
+            // a gather, the fixed-function texture environment) then takes
+            // texel row j from row j, as it does from an uploaded level.
             std::vector<std::uint8_t> levelData =
-                buildDepthStencilSwizzleProxyLevelData(image, proxyFormat);
+                buildDepthStencilSwizzleProxyLevelData(
+                    image, proxyFormat,
+                    image.framebufferYFlipped &&
+                        depthStencilProxyRowsFollowRecord(texObj.target));
             if (levelData.empty()) {
                 continue;
             }
@@ -20183,119 +20393,6 @@ struct GLContext::Impl {
         }
 
         return proxy;
-    }
-
-    id<MTLTexture> buildFlippedDepthStencilSamplingTexture(id<MTLTexture> baseTex) {
-        if (baseTex == nil || device == nil || commandQueue == nil ||
-            baseTex.textureType != MTLTextureType2D ||
-            baseTex.sampleCount > 1) {
-            return nil;
-        }
-        const MTLPixelFormat pf = baseTex.pixelFormat;
-        if (pf != MTLPixelFormatDepth32Float_Stencil8 &&
-            pf != MTLPixelFormatDepth24Unorm_Stencil8) {
-            return nil;
-        }
-
-        const NSUInteger width = baseTex.width;
-        const NSUInteger height = baseTex.height;
-        if (width == 0 || height == 0) return nil;
-        const NSUInteger depthRowBytes = width * 4u;
-        const NSUInteger depthImageBytes = depthRowBytes * height;
-        const NSUInteger stencilRowBytes = width;
-        const NSUInteger stencilImageBytes = stencilRowBytes * height;
-
-        id<MTLBuffer> depthBuf =
-            [device newBufferWithLength:depthImageBytes
-                                options:MTLResourceStorageModeShared];
-        id<MTLBuffer> stencilBuf =
-            [device newBufferWithLength:stencilImageBytes
-                                options:MTLResourceStorageModeShared];
-        // A buffer made by a new... call is owned by its maker under manual
-        // reference counting: release it once the readback has copied it
-        // out (nothing to do under automatic reference counting).
-        ScopedOwnedMetalObject depthBufRelease(depthBuf);
-        ScopedOwnedMetalObject stencilBufRelease(stencilBuf);
-        if (depthBuf == nil || stencilBuf == nil) return nil;
-
-        auto readLease = makeCommandBuffer(AppGLCommandReason::DepthStencilFlip);
-        id<MTLCommandBuffer> readCmd = readLease.get();
-        id<MTLBlitCommandEncoder> readBlit = [readCmd blitCommandEncoder];
-        if (readCmd == nil || readBlit == nil) return nil;
-        MTLRegion fullRegion = MTLRegionMake2D(0, 0, width, height);
-        [readBlit copyFromTexture:baseTex
-                       sourceSlice:0
-                       sourceLevel:0
-                      sourceOrigin:fullRegion.origin
-                        sourceSize:fullRegion.size
-                          toBuffer:depthBuf
-                 destinationOffset:0
-            destinationBytesPerRow:depthRowBytes
-          destinationBytesPerImage:depthImageBytes
-                           options:MTLBlitOptionDepthFromDepthStencil];
-        [readBlit copyFromTexture:baseTex
-                       sourceSlice:0
-                       sourceLevel:0
-                      sourceOrigin:fullRegion.origin
-                        sourceSize:fullRegion.size
-                          toBuffer:stencilBuf
-                 destinationOffset:0
-            destinationBytesPerRow:stencilRowBytes
-          destinationBytesPerImage:stencilImageBytes
-                           options:MTLBlitOptionStencilFromDepthStencil];
-        [readBlit endEncoding];
-        readLease.commitAndWait(AppGLCommandReason::DepthStencilFlip);
-
-        const auto* depthBytes =
-            static_cast<const std::uint8_t*>([depthBuf contents]);
-        const auto* stencilBytes =
-            static_cast<const std::uint8_t*>([stencilBuf contents]);
-        constexpr std::size_t nativeBpp = 8u;
-        const std::size_t nativeRowBytes =
-            static_cast<std::size_t>(width) * nativeBpp;
-        std::vector<std::uint8_t> flipped(nativeRowBytes *
-                                          static_cast<std::size_t>(height), 0);
-        for (NSUInteger row = 0; row < height; ++row) {
-            const NSUInteger srcRow = height - 1u - row;
-            for (NSUInteger col = 0; col < width; ++col) {
-                auto* dst = flipped.data() +
-                    (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
-                     static_cast<std::size_t>(col)) * nativeBpp;
-                const auto* srcDepth = depthBytes +
-                    (static_cast<std::size_t>(srcRow) * static_cast<std::size_t>(width) +
-                     static_cast<std::size_t>(col)) * 4u;
-                std::memcpy(dst, srcDepth, 4u);
-                dst[4] = stencilBytes[
-                    static_cast<std::size_t>(srcRow) * static_cast<std::size_t>(width) +
-                    static_cast<std::size_t>(col)];
-            }
-        }
-
-        id<MTLTexture> flippedTex = nil;
-        @autoreleasepool {
-            MTLTextureDescriptor* desc =
-                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pf
-                                                                   width:width
-                                                                  height:height
-                                                               mipmapped:NO];
-            desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-            desc.storageMode = MTLStorageModePrivate;
-            flippedTex = [device newTextureWithDescriptor:desc];
-        }
-        if (flippedTex == nil) return nil;
-
-        auto uploadLease = makeCommandBuffer(AppGLCommandReason::DepthStencilFlip);
-        id<MTLCommandBuffer> uploadCmd = uploadLease.get();
-        id<MTLBlitCommandEncoder> uploadBlit = [uploadCmd blitCommandEncoder];
-        if (uploadCmd == nil || uploadBlit == nil) return nil;
-        const bool uploaded = blitUpload2DRegion(
-            flippedTex, uploadBlit, flipped.data(),
-            static_cast<NSUInteger>(nativeRowBytes),
-            static_cast<NSUInteger>(flipped.size()),
-            fullRegion, 0, 0, nativeBpp);
-        [uploadBlit endEncoding];
-        uploadLease.commitAndWait(AppGLCommandReason::DepthStencilFlip);
-        return uploaded ? flippedTex : nil;
     }
 
     static bool isCubeFamilyTextureTarget(GLenum target) {
@@ -21195,15 +21292,15 @@ struct GLContext::Impl {
             (msSRGBSamplingView || bptcSRGBSamplingView)
             ? MTLPixelFormatRGBA8Unorm_sRGB
             : baseTex.pixelFormat;
-        const bool depthStencilNeedsSamplingFlip =
-            (baseTex.pixelFormat == MTLPixelFormatDepth32Float_Stencil8 ||
-             baseTex.pixelFormat == MTLPixelFormatDepth24Unorm_Stencil8) &&
-            (texObj.wasFramebufferRenderedTo || texObj.wasViewportRenderedTo) &&
-            state->clipOrigin() != GL_UPPER_LEFT;
+        // A lookup without depth comparison of a single-sample depth texture
+        // of a two-dimensional, rectangle, one-dimensional or array target
+        // reads the single-channel copy below, whose levels hold texel row
+        // j at row j whatever order the record of each level names (a
+        // combined depth-stencil texture included: its copy also applies
+        // the depth texture mode and the texture swizzle).
         const MTLPixelFormat depthStencilProxyFormat =
             depthStencilSwizzleProxyFormat(texObj);
         const bool depthStencilNeedsSwizzleProxy =
-            !depthStencilNeedsSamplingFlip &&
             needsDepthStencilSwizzleProxy(texObj, baseTex);
         const NSUInteger mipCount = nonZeroMipLevelCount(baseTex.mipmapLevelCount);
         const GLint requestedBaseLevel = std::max<GLint>(texObj.params.baseLevel, 0);
@@ -21240,7 +21337,6 @@ struct GLContext::Impl {
             !isDefaultSwizzle(effectiveSwizzle) ||
             needsAlphaOneView ||
             samplingPixelFormat != baseTex.pixelFormat ||
-            depthStencilNeedsSamplingFlip ||
             depthStencilNeedsSwizzleProxy ||
             needsMipRangeView;
 
@@ -21257,16 +21353,30 @@ struct GLContext::Impl {
         // layer as it is, with no copy to rebuild and no readback. Metal
         // leaves the other components of a stencil read undefined, so the
         // view's swizzle carries 0, 0 and 1 together with the texture
-        // swizzle. A two-dimensional texture drawn into with a lower-left
-        // origin is still read through its reflected copy below; when no
-        // view can be made, the paths below are taken as before.
+        // swizzle. A view keeps the rows as they are stored, so a texture of
+        // a two-dimensional or array target with a level its record names
+        // in the render order is read through the stencil copy below, which
+        // holds texel row j at row j; when no view can be made, the paths
+        // below are taken as before.
+        bool stencilLevelRowsReversed = false;
+        if (depthStencilProxyRowsFollowRecord(texObj.target) &&
+            depthStencilNeedsSwizzleProxy &&
+            depthStencilProxyFormat == MTLPixelFormatR8Uint) {
+            for (NSUInteger level = viewLevels.location;
+                 level < viewLevels.location + viewLevels.length; ++level) {
+                if (textureLevelRowsFlipped(texObj,
+                                            static_cast<GLint>(level))) {
+                    stencilLevelRowsReversed = true;
+                    break;
+                }
+            }
+        }
         const MTLPixelFormat stencilAspectFormat =
             stencilAspectSamplingFormat(baseTex);
         if (stencilAspectFormat != MTLPixelFormatInvalid &&
             isPackedDepthStencilInternalFormat(texObj.desc.internalFormat) &&
             texObj.params.depthStencilTextureMode == GL_STENCIL_INDEX &&
-            !(depthStencilNeedsSamplingFlip &&
-              baseTex.textureType == MTLTextureType2D)) {
+            !stencilLevelRowsReversed) {
             if (!texObj.swizzleDirty && texObj.metalSwizzledView != nullptr) {
                 touchR5SwizzledTextureView(texObj);
                 return texObj.metalSwizzledView;
@@ -21326,27 +21436,6 @@ struct GLContext::Impl {
             }
             texObj.swizzleDirty = false;
             return baseTextureRaw;
-        }
-
-        if (depthStencilNeedsSamplingFlip) {
-            if (!texObj.swizzleDirty && texObj.metalSwizzledView != nullptr) {
-                touchR5SwizzledTextureView(texObj);
-                return texObj.metalSwizzledView;
-            }
-            releaseRetainedMetalObject(texObj.metalSwizzledView);
-            texObj.metalSwizzledView = nullptr;
-            if (id<MTLTexture> flipped =
-                    buildFlippedDepthStencilSamplingTexture(baseTex)) {
-                texObj.metalSwizzledView = transferRetainedMetalObject(flipped);
-            }
-            texObj.swizzleDirty = false;
-            if (texObj.metalSwizzledView != nullptr) {
-                touchR5SwizzledTextureView(texObj);
-                noteR5SwizzledViewRebuilt(texObj);
-            }
-            return texObj.metalSwizzledView != nullptr
-                ? texObj.metalSwizzledView
-                : baseTextureRaw;
         }
 
         // Non-default swizzle — rebuild view if dirty.
@@ -23954,12 +24043,6 @@ struct GLContext::Impl {
                     const bool cubeFamily =
                         boundTex.textureType == MTLTextureTypeCube ||
                         boundTex.textureType == MTLTextureTypeCubeArray;
-                    const bool servedByFlipCopy =
-                        (pf == MTLPixelFormatDepth32Float_Stencil8 ||
-                         pf == MTLPixelFormatDepth24Unorm_Stencil8) &&
-                        boundTex.textureType == MTLTextureType2D &&
-                        boundTex.sampleCount <= 1 &&
-                        binding.metalTexture != texObject->metalTexture;
                     // The comparison reads texel (i, j) of the levels it
                     // samples (compatibility profile section 8.23.1), so it
                     // reflects its coordinate when those levels take the
@@ -23971,7 +24054,7 @@ struct GLContext::Impl {
                             GL_FALSE) {
                         binding.compareFlags |=
                             kDepthCompareFlagClampCubeFace;
-                    } else if (depthFamily && !servedByFlipCopy &&
+                    } else if (depthFamily &&
                                textureSampleRangeRowsFlipped(
                                    *texObject,
                                    binding.sampledMipFirst,
@@ -25220,13 +25303,22 @@ struct GLContext::Impl {
                         static_cast<std::size_t>(width) *
                         static_cast<std::size_t>(height) *
                         static_cast<std::size_t>(layerFaces);
+                    // Texel row j at row j, as the lookups' copy holds it
+                    // (buildDepthStencilSwizzleProxyLevelData).
+                    const bool reverseRows =
+                        image.framebufferYFlipped &&
+                        depthStencilProxyRowsFollowRecord(texObject->target);
                     if (stencilMode) {
                         for (std::size_t p = 0; p < pixelCount; ++p) {
-                            slot.data[p] = stencilSampleProxyValue(image, p);
+                            slot.data[p] = stencilSampleProxyValue(
+                                image, depthStencilProxySourcePixel(
+                                           p, width, height, reverseRows));
                         }
                     } else {
                         for (std::size_t p = 0; p < pixelCount; ++p) {
-                            const float value = depthSampleProxyValue(image, p);
+                            const float value = depthSampleProxyValue(
+                                image, depthStencilProxySourcePixel(
+                                           p, width, height, reverseRows));
                             std::memcpy(slot.data.data() + p * sizeof(float),
                                         &value, sizeof(value));
                         }
@@ -25338,9 +25430,17 @@ struct GLContext::Impl {
                         slot.mipLayerFaces.push_back(mipLayerFaces);
                         slot.data.resize(
                             offset + pixelCount * sizeof(float), 0u);
+                        // Texel row j at row j, as the lookups' copy
+                        // holds it (buildDepthStencilSwizzleProxyLevelData).
+                        const bool reverseRows =
+                            image.framebufferYFlipped &&
+                            depthStencilProxyRowsFollowRecord(
+                                texObject->target);
                         for (std::size_t p = 0; p < pixelCount; ++p) {
-                            const float value =
-                                depthSampleProxyValue(image, p);
+                            const float value = depthSampleProxyValue(
+                                image, depthStencilProxySourcePixel(
+                                           p, mipWidth, mipHeight,
+                                           reverseRows));
                             std::memcpy(slot.data.data() + offset +
                                             p * sizeof(float),
                                         &value, sizeof(value));
@@ -33281,6 +33381,12 @@ struct GLContext::Impl {
                 }
                 if (minX > 0 || minY > 0 || maxX < width || maxY < height ||
                     firstLayer > 0 || lastLayer < layerCount) {
+                    // The texels the clear leaves keep their rows in the
+                    // order the clear stores its own in, which it records.
+                    (void)keepDepthStencilLevelRowOrder(
+                        *texture, attachment.object, attachment.level,
+                        state->clipOrigin() != GL_UPPER_LEFT,
+                        "scissored-clear");
                     (void)primeDepthStencilShadowFromMetal(
                         *texture, attachment.level);
                 }
@@ -33564,6 +33670,12 @@ struct GLContext::Impl {
                 }
                 if (minX > 0 || minY > 0 || maxX < width || maxY < height ||
                     firstLayer > 0 || lastLayer < layerCount) {
+                    // The texels the clear leaves keep their rows in the
+                    // order the clear stores its own in, which it records.
+                    (void)keepDepthStencilLevelRowOrder(
+                        *texture, attachment.object, attachment.level,
+                        state->clipOrigin() != GL_UPPER_LEFT,
+                        "scissored-clear");
                     (void)primeDepthStencilShadowFromMetal(
                         *texture, attachment.level);
                 }
@@ -36380,6 +36492,11 @@ struct GLContext::Impl {
             }
             if (x > 0 || y > 0 || x + width < destWidth ||
                 y + height < destHeight || layerCount > 1) {
+                // The texels the write leaves keep their rows in the order
+                // the write stores its own in, which it records.
+                (void)keepDepthStencilLevelRowOrder(
+                    *texture, attachment.object, attachment.level,
+                    state->clipOrigin() != GL_UPPER_LEFT, "pixel-write");
                 (void)primeDepthStencilShadowFromMetal(
                     *texture, attachment.level);
             }
@@ -36491,6 +36608,11 @@ struct GLContext::Impl {
             }
             if (x > 0 || y > 0 || x + width < destWidth ||
                 y + height < destHeight || layerCount > 1) {
+                // The texels the write leaves keep their rows in the order
+                // the write stores its own in, which it records.
+                (void)keepDepthStencilLevelRowOrder(
+                    *texture, attachment.object, attachment.level,
+                    state->clipOrigin() != GL_UPPER_LEFT, "pixel-write");
                 (void)primeDepthStencilShadowFromMetal(
                     *texture, attachment.level);
             }
@@ -39547,6 +39669,30 @@ fragment float4 appgl_scaled_resolve_array_fs(
             if (device == nil || commandQueue == nil || needsScale ||
                 writeWindow.empty || state->isEnabled(GL_SCISSOR_TEST)) {
                 return dsBlitBail("precondition(device/queue/scale/emptywin/scissor)");
+            }
+            // A blit into part of a depth or stencil texture level stores
+            // its rows in the order of the clip origin, which the level then
+            // records (markMetalAttachmentBlitDestination): the texels it
+            // leaves are moved into that order first, before the views
+            // below are taken (a move makes the Metal texture again).
+            if (dstAttachment.kind == GLFramebufferAttachment::Kind::Texture) {
+                const ResolvedTextureAttachment resolvedDst =
+                    resolveTextureAttachmentStorage(dstAttachment);
+                if (resolvedDst.valid && resolvedDst.storageTexture != nullptr) {
+                    const auto dstLevel =
+                        resolvedDst.storageTexture->levels.find(resolvedDst.level);
+                    if (dstLevel != resolvedDst.storageTexture->levels.end() &&
+                        (writeWindow.x > 0 || writeWindow.y > 0 ||
+                         writeWindow.x + writeWindow.width <
+                             dstLevel->second.desc.width ||
+                         writeWindow.y + writeWindow.height <
+                             dstLevel->second.desc.height)) {
+                        (void)keepDepthStencilLevelRowOrder(
+                            *resolvedDst.storageTexture,
+                            resolvedDst.storageName, resolvedDst.level,
+                            state->clipOrigin() != GL_UPPER_LEFT, "blit");
+                    }
+                }
             }
             const MetalAttachmentBlitView srcView =
                 resolveMetalAttachmentBlitView(srcAttachment);
@@ -64165,6 +64311,13 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             state->boundDrawFramebuffer())) {
         return false;
     }
+    if (tessWillRender) {
+        keepDrawFramebufferDepthStencilRowOrder(
+            state->clipOrigin() == GL_LOWER_LEFT,
+            drawStateWritesDepth(info),
+            drawStateWritesStencil(info),
+            "tessellated-draw");
+    }
     const bool encodeOk = frameGraph->encodeMetalTessellationDraw(info);
     if (encodeOk && info.didRender && state->boundDrawFramebuffer() == 0) {
         invalidateDefaultFramebufferShadow();
@@ -68329,6 +68482,19 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
     if (!materializeLazyFboCanonicalClearsForDrawFramebuffer(drawFboName)) {
         return false;
     }
+    // The order the draw stores a depth or stencil attachment's rows in:
+    // the render order under the lower-left origin without the vertex
+    // mirror (encodeTranslatedDrawAndMarkFbo's record after the draw).
+    keepDrawFramebufferDepthStencilRowOrder(
+        tdi.clipOrigin == GL_LOWER_LEFT &&
+            !(translatedDrawUsesClipControlYSign(
+                  tdi,
+                  hotpathInvariantMslPredicatesEnabled,
+                  hotpathInvariantMslPredicatesValidateEnabled) &&
+              !tdi.stencilTestEnabled),
+        drawStateWritesDepth(tdi),
+        drawStateWritesStencil(tdi),
+        "draw");
     for (GLuint texName : tdi.writtenImageTextureNames) {
         prepareLazyFboCanonicalClearForTextureGpuWrite(
             texName, "translated-draw-storage-image-write");
@@ -68747,15 +68913,11 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         // the rows are stored in window order (the depth
                         // renderbuffer's flag above is cleared for it), so
                         // only a draw under the lower-left origin without
-                        // the mirror marks them render order. A combined
-                        // depth-stencil texture is marked as before: its
-                        // lookups follow the mark.
+                        // the mirror marks them render order.
                         const bool renderOrderRows =
                             tdi.clipOrigin == GL_LOWER_LEFT &&
                             !clipControlShaderYFixup;
-                        if (renderOrderRows ||
-                            (clipControlShaderYFixup &&
-                             depthStencilLookupsFollowRowFlags(*tex))) {
+                        if (renderOrderRows) {
                             tex->wasFramebufferRenderedTo = true;
                             tex->wasViewportRenderedTo = true;
                         }
