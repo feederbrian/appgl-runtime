@@ -400,7 +400,7 @@ bool nvPackedDepthStencilRequested();
 // compatibility profile: while that is false the name is not advertised, its
 // shading-language macro is undefined and CopyPixels refuses the two types
 // with INVALID_ENUM.
-// False unless APPGL_ADVERTISE_NV_COPY_DEPTH_TO_COLOR=1.
+// True unless APPGL_ADVERTISE_NV_COPY_DEPTH_TO_COLOR=0.
 bool nvCopyDepthToColorRequested();
 bool nvCopyDepthToColorAvailable();
 

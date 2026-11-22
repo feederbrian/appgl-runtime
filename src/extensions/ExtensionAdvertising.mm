@@ -939,7 +939,7 @@ bool nvCopyDepthToColorRequested() {
     static const bool enabled = nvPackedDepthStencilRequested() &&
         feature_flags::isBooleanFlagEnabled(
             "advertise-nv-copy-depth-to-color", {},
-            {"APPGL_ADVERTISE_NV_COPY_DEPTH_TO_COLOR"}, false);
+            {"APPGL_ADVERTISE_NV_COPY_DEPTH_TO_COLOR"}, true);
     return enabled;
 }
 
