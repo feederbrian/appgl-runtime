@@ -329,6 +329,18 @@ bool nvComputeShaderDerivativesRequested();
 // INVALID_ENUM, and the distance is the eye plane absolute one.
 bool nvFogDistanceRequested();
 
+// GL_NV_packed_depth_stencil: the pixel format DEPTH_STENCIL_NV and the packed
+// type UNSIGNED_INT_24_8_NV, whose values are those of the core DEPTH_STENCIL
+// and UNSIGNED_INT_24_8 (DrawPixels, ReadPixels and CopyPixels of depth and
+// stencil pairs and the texture image commands: GL 4.6 compatibility sections
+// 8.4.4, 18.1.4, 18.2 and 18.3.1), under the extension's name in a context of
+// the compatibility profile. The extension adds nothing to the shading
+// language.
+// False unless APPGL_ADVERTISE_NV_PACKED_DEPTH_STENCIL=1: while it is false
+// the name is not advertised and its shading-language macro is undefined;
+// the format and type are core and are accepted either way.
+bool nvPackedDepthStencilRequested();
+
 // GL_ARB_pipeline_statistics_query: the eleven pipeline statistics query
 // targets (VERTICES_SUBMITTED to CLIPPING_OUTPUT_PRIMITIVES, GL 4.6
 // section 4.2) under the extension's name, in either profile. The targets

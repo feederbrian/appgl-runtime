@@ -909,6 +909,13 @@ bool nvFogDistanceRequested() {
     return enabled;
 }
 
+bool nvPackedDepthStencilRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-packed-depth-stencil", {},
+        {"APPGL_ADVERTISE_NV_PACKED_DEPTH_STENCIL"}, false);
+    return enabled;
+}
+
 bool arbPipelineStatisticsQueryRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-pipeline-statistics-query", {},

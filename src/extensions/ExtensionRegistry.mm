@@ -483,6 +483,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (appglCompatProfileEnabled()) {
         state.activeExtensions.push_back("GL_EXT_framebuffer_blit");
         state.activeExtensions.push_back("GL_EXT_packed_depth_stencil");
+        // The same packed depth and stencil format and type under the NV
+        // name, while its flag is on.
+        if (nvPackedDepthStencilRequested()) {
+            state.activeExtensions.push_back("GL_NV_packed_depth_stencil");
+        }
         // Compatibility-profile features under their EXT / SGIS names: the
         // texture-environment combiner (the ARB_texture_env_combine tokens)
         // and automatic mipmap generation (the GENERATE_MIPMAP parameter).
