@@ -1161,4 +1161,18 @@ std::uint32_t atomic64LockTableBufferSlot(const std::string& msl);
 bool spirvModuleHasInt64Atomics(const std::uint32_t* spirv,
                                 std::size_t wordCount);
 
+// GL_EXT_fragment_shading_rate, section 14.X.2: "If the last active
+// pre-rasterization shader stage does not write to
+// gl_PrimitiveShadingRateEXT, then it is as if the shader specified a
+// fragment shading rate value of 0". A translated fragment function reads
+// gl_ShadingRateEXT as its integer input spv_ShadingRateEXT, which the
+// vertex function writes with the combined rate, and Metal builds no
+// pipeline whose fragment function reads an input the vertex function does
+// not write. When the fragment function reads the rate and the vertex
+// function has no such output (its shader writes no primitive rate), the
+// vertex function is given the output, its primitive rate 0, combined as a
+// written one is. True when the vertex text was changed.
+bool supplyVertexShadingRateForFragment(std::string& vertexMSL,
+                                        const std::string& fragmentMSL);
+
 }  // namespace appgl

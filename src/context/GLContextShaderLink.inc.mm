@@ -12533,6 +12533,11 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 "fragment", fsSpirvData, fsSpirvWords, fragmentShader->source,
                 programObject->fragmentMSL, fsRefl, fsOptions);
             if (vsOk && fsOk) {
+                // GL_EXT_fragment_shading_rate: a fragment shader that reads
+                // gl_ShadingRateEXT takes it from the vertex stage, whether
+                // or not the vertex shader writes gl_PrimitiveShadingRateEXT.
+                (void)supplyVertexShadingRateForFragment(
+                    programObject->vertexMSL, programObject->fragmentMSL);
                 if (!programObject->spirvInterfaceByLocation) {
                     rewriteMslOutputLocationsForFragmentInputs(
                         programObject->vertexMSL, programObject->fragmentMSL,
@@ -13374,6 +13379,12 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                         linked.fragmentSpirv.size(), fragmentShader->source,
                         programObject->fragmentMSL, fsRefl, fsOptions);
                     if (vsOk && fsOk) {
+                        // GL_EXT_fragment_shading_rate: the vertex stage made
+                        // for a fragment-only program writes no primitive
+                        // rate; a fragment shader that reads gl_ShadingRateEXT
+                        // takes the rate from it all the same.
+                        (void)supplyVertexShadingRateForFragment(
+                            programObject->vertexMSL, programObject->fragmentMSL);
                         if (!programObject->spirvInterfaceByLocation) {
                             rewriteMslOutputLocationsForFragmentInputs(
                                 programObject->vertexMSL, programObject->fragmentMSL);

@@ -5401,11 +5401,26 @@ static inline float4 _appgl_cmpGatherRectOffsets(
     return true;
 }
 
+// GL_EXT_fragment_shading_rate, sections 14.X.2 and 14.X.4: gl_ShadingRateEXT
+// reports the draw call rate combined with the primitive rate by combinerOp0,
+// and that result combined with the attachment rate by combinerOp1. The
+// primitive rate is the value the last pre-rasterization stage wrote to
+// gl_PrimitiveShadingRateEXT, or 0 (one pixel by one) when it wrote none.
+// The translated vertex function hands the rate to the fragment function in
+// its spv_ShadingRateEXT output, which the fragment function reads as an
+// integer input of the same name. The output holds what the shader wrote (0
+// from the zeroed output when it wrote nothing) until the function returns:
+// the combined rate replaces it just before each return of the entry point,
+// so that a write on any path, or none, gives the rate the letter gives. The
+// draw call rate, the attachment rate of each view (four bits a view) and the
+// two operations come in a buffer; a view other than the first exists only in
+// a function of the multiview form, which declares gl_ViewIndex.
 bool injectPrimitiveFragmentShadingRateCombiner(std::string& msl) {
-    static constexpr const char* kPrimitiveRateAttr = "[[primitive_shading_rate]]";
+    static constexpr const char* kRateMember =
+        "spv_ShadingRateEXT [[primitive_shading_rate]]";
     static constexpr const char* kStateName = "_appgl_FSRState";
-    static constexpr const char* kCombineFunction = "appgl_fsr_combine_vertex_rate";
-    if (msl.find(kPrimitiveRateAttr) == std::string::npos ||
+    static constexpr const char* kReturn = "return out;";
+    if (msl.find(kRateMember) == std::string::npos ||
         msl.find(kStateName) != std::string::npos) {
         return false;
     }
@@ -5420,44 +5435,42 @@ bool injectPrimitiveFragmentShadingRateCombiner(std::string& msl) {
     if (!findMain0ParameterEnd(msl, paramEnd)) {
         return false;
     }
-
-    bool wrappedAssignment = false;
-    static constexpr const char* kAssignNeedle = ".spv_ShadingRateEXT =";
-    std::size_t pos = 0;
-    while ((pos = msl.find(kAssignNeedle, pos)) != std::string::npos) {
-        const std::size_t rhsStart = pos + std::strlen(kAssignNeedle);
-        const std::size_t semi = msl.find(';', rhsStart);
-        if (semi == std::string::npos) {
-            break;
-        }
-
-        std::string rhs = msl.substr(rhsStart, semi - rhsStart);
-        if (rhs.find(kCombineFunction) != std::string::npos) {
-            pos = semi + 1;
-            continue;
-        }
-        const std::size_t exprBegin = rhs.find_first_not_of(" \t\r\n");
-        const std::size_t exprEnd = rhs.find_last_not_of(" \t\r\n");
-        if (exprBegin == std::string::npos || exprEnd == std::string::npos) {
-            pos = semi + 1;
-            continue;
-        }
-
-        const std::string expr = rhs.substr(exprBegin, exprEnd - exprBegin + 1);
-        const std::string replacement =
-            " " + std::string(kCombineFunction) + "((" + expr + "), " + kStateName + ")";
-        msl.replace(rhsStart, semi - rhsStart, replacement);
-        pos = rhsStart + replacement.size();
-        wrappedAssignment = true;
+    std::size_t bodyOpen = paramEnd + 1;
+    while (bodyOpen < msl.size() &&
+           std::isspace(static_cast<unsigned char>(msl[bodyOpen]))) {
+        ++bodyOpen;
     }
-
-    if (!wrappedAssignment) {
+    std::size_t bodyClose = 0;
+    if (!findMatchingBrace(msl, bodyOpen, bodyClose)) {
         return false;
     }
 
-    if (!findMain0ParameterEnd(msl, paramEnd)) {
+    // Every return of the entry point, each a statement on a line of its own.
+    std::vector<std::size_t> returns;
+    for (std::size_t at = msl.find(kReturn, bodyOpen);
+         at != std::string::npos && at < bodyClose;
+         at = msl.find(kReturn, at + 1)) {
+        const std::size_t lineBreak = msl.rfind('\n', at);
+        if (lineBreak == std::string::npos ||
+            msl.find_first_not_of(" \t", lineBreak + 1) != at) {
+            return false;
+        }
+        returns.push_back(at);
+    }
+    if (returns.empty()) {
         return false;
     }
+    const std::size_t viewAt = msl.find("uint gl_ViewIndex = ", bodyOpen);
+    const bool hasView = viewAt != std::string::npos && viewAt < returns.front();
+    const std::string combine =
+        std::string("out.spv_ShadingRateEXT = appgl_fsr_combine_vertex_rate("
+                    "out.spv_ShadingRateEXT, ") +
+        kStateName + (hasView ? ", gl_ViewIndex);\n" : ", 0u);\n");
+    for (auto it = returns.rbegin(); it != returns.rend(); ++it) {
+        const std::size_t lineStart = msl.rfind('\n', *it) + 1;
+        msl.insert(*it, combine + msl.substr(lineStart, *it - lineStart));
+    }
+
     const std::string param =
         ", constant AppGLFragmentShadingRateState& " + std::string(kStateName) +
         " [[buffer(" + std::to_string(kFragmentShadingRateParamsBufferSlot) + ")]]";
@@ -5499,10 +5512,12 @@ inline uint appgl_fsr_combine(uint first, uint second, uint op) {
 }
 
 inline uint appgl_fsr_combine_vertex_rate(uint primitiveRate,
-                                          constant AppGLFragmentShadingRateState& state) {
+                                          constant AppGLFragmentShadingRateState& state,
+                                          uint view) {
     const uint primitiveCombined =
         appgl_fsr_combine(state.apiRate, primitiveRate, state.combinerOp0);
-    return appgl_fsr_combine(primitiveCombined, state.attachmentRate, state.combinerOp1);
+    const uint attachmentRate = (state.attachmentRate >> (4u * min(view, 7u))) & 15u;
+    return appgl_fsr_combine(primitiveCombined, attachmentRate, state.combinerOp1);
 }
 
 )MSL";
@@ -11694,6 +11709,46 @@ std::size_t glslPreambleInsertOffset(const std::string& source) {
 }
 
 }  // namespace
+
+bool supplyVertexShadingRateForFragment(std::string& vertexMSL,
+                                        const std::string& fragmentMSL) {
+    static constexpr const char* kRateName = "spv_ShadingRateEXT";
+    const std::size_t inStruct = fragmentMSL.find("struct main0_in");
+    const std::size_t inBody = inStruct == std::string::npos
+        ? std::string::npos
+        : fragmentMSL.find('{', inStruct);
+    const std::size_t inEnd = inBody == std::string::npos
+        ? std::string::npos
+        : fragmentMSL.find("};", inBody);
+    const std::size_t input = inBody == std::string::npos
+        ? std::string::npos
+        : fragmentMSL.find("spv_ShadingRateEXT [[shading_rate]]", inBody);
+    if (inEnd == std::string::npos || input == std::string::npos ||
+        input > inEnd) {
+        return false;
+    }
+    if (vertexMSL.find(kRateName) != std::string::npos ||
+        vertexMSL.find("main0_out out = {};") == std::string::npos) {
+        return false;
+    }
+    const std::size_t outStruct = vertexMSL.find("struct main0_out");
+    const std::size_t outBody = outStruct == std::string::npos
+        ? std::string::npos
+        : vertexMSL.find('{', outStruct);
+    const std::size_t outEnd = outBody == std::string::npos
+        ? std::string::npos
+        : vertexMSL.find("};", outBody);
+    if (outEnd == std::string::npos) {
+        return false;
+    }
+    std::string supplied = vertexMSL;
+    supplied.insert(outEnd, "    uint spv_ShadingRateEXT [[primitive_shading_rate]];\n");
+    if (!injectPrimitiveFragmentShadingRateCombiner(supplied)) {
+        return false;
+    }
+    vertexMSL = std::move(supplied);
+    return true;
+}
 
 // GL_NV_shader_atomic_int64: the buffer slot at which a translated stage
 // declares the lock table of its 64-bit atomics (`device uint*
