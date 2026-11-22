@@ -61412,6 +61412,47 @@ GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(
         setPipelineEmulationStageUniformSnapshot(
             target, 4, fsName != 0 ? objects->programs().get(fsName) : nullptr);
     };
+    // The atomic counter buffers each stage's program uses are the
+    // synthesized program's as well: the draw reads this table to keep a
+    // program with a counter in any stage off the Metal tessellation route,
+    // whose encoder binds no counter buffer, and the CPU route maps every
+    // stage's counters through it. One entry a binding point, referenced by
+    // the stages the pipeline takes from each program. Refreshed with the
+    // uniforms: a stage's program may be linked again under the same name.
+    const auto refreshStageCounterBuffers = [&](GLProgramObject* target) {
+        if (target == nullptr) return;
+        target->resourceAtomicCounterBuffers.clear();
+        const struct {
+            GLuint program;
+            GLbitfield stageBit;
+        } stages[] = {
+            {vsName, 0x01u}, {tcsName, 0x08u}, {tesName, 0x10u}, {fsName, 0x02u},
+        };
+        for (const auto& stage : stages) {
+            const GLProgramObject* source =
+                stage.program != 0 ? objects->programs().get(stage.program) : nullptr;
+            if (source == nullptr) continue;
+            for (const GLProgramResourceEntry& buffer : source->resourceAtomicCounterBuffers) {
+                if ((buffer.referencedBy & stage.stageBit) == 0) continue;
+                auto existing = std::find_if(
+                    target->resourceAtomicCounterBuffers.begin(),
+                    target->resourceAtomicCounterBuffers.end(),
+                    [&](const GLProgramResourceEntry& entry) {
+                        return entry.binding == buffer.binding;
+                    });
+                if (existing != target->resourceAtomicCounterBuffers.end()) {
+                    existing->referencedBy |= stage.stageBit;
+                    existing->offset = std::max(existing->offset, buffer.offset);
+                    continue;
+                }
+                GLProgramResourceEntry merged = buffer;
+                merged.referencedBy = stage.stageBit;
+                // Indices into the source program's uniforms: not this one's.
+                merged.activeVariables.clear();
+                target->resourceAtomicCounterBuffers.push_back(std::move(merged));
+            }
+        }
+    };
 
     const bool snapshotMatches =
         ppo.syntheticTessVsSnapshot == vsName &&
@@ -61420,6 +61461,7 @@ GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(
         ppo.syntheticTessFsSnapshot == fsName;
     if (snapshotMatches && ppo.syntheticTessProbeAttempted) {
         refreshStageUniformSnapshots(ppo.syntheticTessProgram.get());
+        refreshStageCounterBuffers(ppo.syntheticTessProgram.get());
         return ppo.syntheticTessProgram.get();
     }
 
@@ -61711,6 +61753,7 @@ GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(
     mergeStageUniforms(tesProg);
     mergeStageUniforms(fsProg);
     refreshStageUniformSnapshots(synth.get());
+    refreshStageCounterBuffers(synth.get());
     synth->synthesizedMatrixSlots.vertexProgramTwoSide =
         fsProg != nullptr
             ? fsProg->synthesizedMatrixSlots.vertexProgramTwoSide
