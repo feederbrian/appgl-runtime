@@ -1,0 +1,658 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 21 Nov 2026 17:10:46 -0800
+Subject: [PATCH 102/102] MSL: give min, max and clamp the number where a NaN
+ can reach them
+
+GLSL leaves the result of min, max and clamp open when an operand is a
+NaN (4.60 section 4.7.1: an operation on a NaN need not return one),
+and SPIR-V's FMin, FMax and FClamp leave which operand is returned
+undefined. Metal's min and max return the operand that is a number,
+but once the compiler folds a chain of them, for instance
+min(max(min(a, 1.0), 0.0), 1.0) into a saturate of a, or derives a
+range from a max of abs(x), the NaN gives a bound or a wrong
+comparison instead. The precise:: forms do not prevent it under the
+default math mode, and NMin, NMax and NClamp, which SPIR-V defines to
+return the number, were emitted as those forms.
+
+Add the option appgl_nan_exact_min_max. When it is set, a 32-bit float
+min, max or clamp that can see a NaN is emitted as spvMinNum,
+spvMaxNum or spvClampNum, which return IEEE 754's minNum and maxNum
+(clamp is maxNum then minNum, GLSL's definition): a select on isnan
+around the fast form, since isnan tests the bit pattern and no math
+mode removes it. An instruction takes the form when it is NMin, NMax
+or NClamp; when its module tests a value for NaN or infinity; or when
+an operand is computed, in the module's data flow, from an operation
+that can return NaN for finite operands (a quotient or remainder
+whose operands no constant rules out, a square root, logarithm,
+power, arc sine or cosine, inverse hyperbolic cosine or tangent, a
+matrix inverse or a normalize) or from a NaN constant. A value read
+from outside the module is taken as a number. Every other min, max
+and clamp keeps the fast form, and half, double and integer forms are
+unchanged. The option is off by default.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 496 +++++++++++++++++++++++++++++++++++++++++++++++++-
+ spirv_msl.hpp |  24 +++
+ 2 files changed, 514 insertions(+), 6 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 3e7a9de7..c0e475f1 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -2261,6 +2261,8 @@ string CompilerMSL::compile()
+ 		else if (ep_flags.get(ExecutionModeDerivativeGroupLinearNV))
+ 			appgl_compute_derivative_group = 2;
+ 	}
++	// [appgl-local] Before the op-code preprocessor, which asks for the helpers of the instructions it finds.
++	appgl_analyze_nan_exact_min_max();
+ 	preprocess_op_codes();
+ 	build_implicit_builtins();
+ 
+@@ -10944,6 +10946,41 @@ void CompilerMSL::emit_custom_functions()
+ 			statement("");
+ 			break;
+ 
++		// [appgl-local] appgl_nan_exact_min_max: IEEE 754's minNum and maxNum, the operand that is a number when one
++		// operand is a NaN (a NaN when both are). isnan tests the bit pattern, which no math mode removes, and the
++		// select keeps the compiler from folding a chain of these calls or from deriving a range from a NaN operand,
++		// as it does with fast:: and precise:: min and max alike.
++		case SPVFuncImplMinNum:
++			statement("// IEEE 754 minNum: the operand that is a number when the other is a NaN");
++			statement("template<typename T>");
++			statement("inline T spvMinNum(T a, T b)");
++			begin_scope();
++			statement("return select(select(fast::min(a, b), b, isnan(a)), a, isnan(b));");
++			end_scope();
++			statement("");
++			break;
++
++		case SPVFuncImplMaxNum:
++			statement("// IEEE 754 maxNum: the operand that is a number when the other is a NaN");
++			statement("template<typename T>");
++			statement("inline T spvMaxNum(T a, T b)");
++			begin_scope();
++			statement("return select(select(fast::max(a, b), b, isnan(a)), a, isnan(b));");
++			end_scope();
++			statement("");
++			break;
++
++		case SPVFuncImplClampNum:
++			statement("// GLSL's clamp, min(max(x, lo), hi), as IEEE 754 maxNum then minNum");
++			statement("template<typename T>");
++			statement("inline T spvClampNum(T x, T lo, T hi)");
++			begin_scope();
++			statement("T m = select(select(fast::max(x, lo), lo, isnan(x)), x, isnan(lo));");
++			statement("return select(select(fast::min(m, hi), hi, isnan(m)), m, isnan(hi));");
++			end_scope();
++			statement("");
++			break;
++
+ 		case SPVFuncImplSSign:
+ 			statement("// Implementation of the GLSL sign() function for integer types");
+ 			statement("template<typename T, typename E = typename enable_if<is_integral<T>::value>::type>");
+@@ -19107,14 +19144,18 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+ 		// If the result type isn't float, don't bother calling the specific
+ 		// precise::/fast:: version. Metal doesn't have those for half and
+ 		// double types.
+-		if (get<SPIRType>(result_type).basetype != SPIRType::Float)
++		if (appgl_nan_exact_ids.count(id)) // [appgl-local] appgl_nan_exact_min_max
++			emit_binary_func_op(result_type, id, args[0], args[1], "spvMinNum");
++		else if (get<SPIRType>(result_type).basetype != SPIRType::Float)
+ 			emit_binary_func_op(result_type, id, args[0], args[1], "min");
+ 		else
+ 			emit_binary_func_op(result_type, id, args[0], args[1], "fast::min");
+ 		break;
+ 
+ 	case GLSLstd450FMax:
+-		if (get<SPIRType>(result_type).basetype != SPIRType::Float)
++		if (appgl_nan_exact_ids.count(id)) // [appgl-local]
++			emit_binary_func_op(result_type, id, args[0], args[1], "spvMaxNum");
++		else if (get<SPIRType>(result_type).basetype != SPIRType::Float)
+ 			emit_binary_func_op(result_type, id, args[0], args[1], "max");
+ 		else
+ 			emit_binary_func_op(result_type, id, args[0], args[1], "fast::max");
+@@ -19122,21 +19163,27 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+ 
+ 	case GLSLstd450FClamp:
+ 		// TODO: If args[1] is 0 and args[2] is 1, emit a saturate() call.
+-		if (get<SPIRType>(result_type).basetype != SPIRType::Float)
++		if (appgl_nan_exact_ids.count(id)) // [appgl-local]
++			emit_trinary_func_op(result_type, id, args[0], args[1], args[2], "spvClampNum");
++		else if (get<SPIRType>(result_type).basetype != SPIRType::Float)
+ 			emit_trinary_func_op(result_type, id, args[0], args[1], args[2], "clamp");
+ 		else
+ 			emit_trinary_func_op(result_type, id, args[0], args[1], args[2], "fast::clamp");
+ 		break;
+ 
+ 	case GLSLstd450NMin:
+-		if (get<SPIRType>(result_type).basetype != SPIRType::Float)
++		if (appgl_nan_exact_ids.count(id)) // [appgl-local]
++			emit_binary_func_op(result_type, id, args[0], args[1], "spvMinNum");
++		else if (get<SPIRType>(result_type).basetype != SPIRType::Float)
+ 			emit_binary_func_op(result_type, id, args[0], args[1], "min");
+ 		else
+ 			emit_binary_func_op(result_type, id, args[0], args[1], "precise::min");
+ 		break;
+ 
+ 	case GLSLstd450NMax:
+-		if (get<SPIRType>(result_type).basetype != SPIRType::Float)
++		if (appgl_nan_exact_ids.count(id)) // [appgl-local]
++			emit_binary_func_op(result_type, id, args[0], args[1], "spvMaxNum");
++		else if (get<SPIRType>(result_type).basetype != SPIRType::Float)
+ 			emit_binary_func_op(result_type, id, args[0], args[1], "max");
+ 		else
+ 			emit_binary_func_op(result_type, id, args[0], args[1], "precise::max");
+@@ -19144,7 +19191,9 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+ 
+ 	case GLSLstd450NClamp:
+ 		// TODO: If args[1] is 0 and args[2] is 1, emit a saturate() call.
+-		if (get<SPIRType>(result_type).basetype != SPIRType::Float)
++		if (appgl_nan_exact_ids.count(id)) // [appgl-local]
++			emit_trinary_func_op(result_type, id, args[0], args[1], args[2], "spvClampNum");
++		else if (get<SPIRType>(result_type).basetype != SPIRType::Float)
+ 			emit_trinary_func_op(result_type, id, args[0], args[1], args[2], "clamp");
+ 		else
+ 			emit_trinary_func_op(result_type, id, args[0], args[1], args[2], "precise::clamp");
+@@ -28462,6 +28511,426 @@ void CompilerMSL::analyze_workgroup_variables()
+ 	});
+ }
+ 
++// [appgl-local] appgl_nan_exact_min_max: the 32-bit float min, max and clamp instructions emitted as spvMinNum,
++// spvMaxNum and spvClampNum (the option's comment states the rule). The data flow is flow-insensitive over every
++// function of the module. A value may be a NaN when an operation that can return NaN for finite operands made it, or
++// when one of its operands may be a NaN. A store of such a value marks the memory object it is stored to (an access
++// chain, a pointer copy and a function's pointer parameter and its arguments name one object) and a load from a
++// marked object may be a NaN; a value parameter takes its arguments, a call its returned values, a phi its incoming
++// values, and an image texel read the texels written to the same image.
++void CompilerMSL::appgl_analyze_nan_exact_min_max()
++{
++	appgl_nan_exact_ids.clear();
++	if (!msl_options.appgl_nan_exact_min_max)
++		return;
++
++	struct OpRef
++	{
++		Op op;
++		const uint32_t *args;
++		uint32_t length;
++	};
++	SmallVector<OpRef> ops;
++	std::unordered_map<uint32_t, uint32_t> defined_by;
++	bool tests_nan = false;
++	ir.for_each_typed_id<SPIRBlock>([&](uint32_t, SPIRBlock &block) {
++		for (auto &i : block.ops)
++		{
++			auto op = static_cast<Op>(i.op);
++			const uint32_t *args = stream(i);
++			bool has_result = false, has_type = false;
++			HasResultAndType(op, &has_result, &has_type);
++			if (has_result && has_type && i.length >= 2)
++				defined_by[args[1]] = uint32_t(ops.size());
++			if (op == OpIsNan || op == OpIsInf || op == OpOrdered || op == OpUnordered)
++				tests_nan = true;
++			ops.push_back({ op, args, i.length });
++		}
++	});
++
++	const auto is_glsl_set = [&](uint32_t set_id) -> bool {
++		auto *ext = maybe_get<SPIRExtension>(set_id);
++		return ext && ext->ext == SPIRExtension::GLSL;
++	};
++	// The candidates: the 32-bit float min, max and clamp instructions. Without one there is nothing to decide; in a
++	// module that tests for NaN or infinity every one takes the form.
++	SmallVector<uint32_t> candidates;
++	for (uint32_t i = 0; i < uint32_t(ops.size()); i++)
++	{
++		auto &o = ops[i];
++		if (o.op != OpExtInst || o.length < 5 || !is_glsl_set(o.args[2]))
++			continue;
++		auto g = static_cast<GLSLstd450>(o.args[3]);
++		if (g != GLSLstd450FMin && g != GLSLstd450FMax && g != GLSLstd450FClamp && g != GLSLstd450NMin &&
++		    g != GLSLstd450NMax && g != GLSLstd450NClamp)
++			continue;
++		auto &type = get<SPIRType>(o.args[0]);
++		if (type.basetype == SPIRType::Float && type.width == 32 && !type.pointer)
++			candidates.push_back(i);
++	}
++	if (candidates.empty())
++		return;
++	if (tests_nan)
++	{
++		for (auto i : candidates)
++			appgl_nan_exact_ids.insert(ops[i].args[1]);
++		return;
++	}
++
++	const auto is_pointer_type = [&](uint32_t type_id) -> bool {
++		auto *type = maybe_get<SPIRType>(type_id);
++		return type && type->pointer;
++	};
++	std::function<bool(uint32_t, uint32_t)> holds_float = [&](uint32_t type_id, uint32_t depth) -> bool {
++		auto *type = maybe_get<SPIRType>(type_id);
++		if (!type || type->pointer || depth > 16)
++			return false;
++		if (type->basetype == SPIRType::Half || type->basetype == SPIRType::Float || type->basetype == SPIRType::Double)
++			return true;
++		if (type->basetype == SPIRType::Struct)
++			for (auto member : type->member_types)
++				if (holds_float(member, depth + 1))
++					return true;
++		return false;
++	};
++	// A constant (or a composite built from constants) whose every component is a finite number other than zero: a
++	// quotient with such an operand is not 0 / 0, a remainder by one is not by zero.
++	std::function<bool(uint32_t, uint32_t)> finite_nonzero = [&](uint32_t id, uint32_t depth) -> bool {
++		if (depth > 8)
++			return false;
++		if (auto *c = maybe_get<SPIRConstant>(id))
++		{
++			if (c->specialization)
++				return false;
++			if (!c->subconstants.empty())
++			{
++				for (auto sub : c->subconstants)
++					if (!finite_nonzero(sub, depth + 1))
++						return false;
++				return true;
++			}
++			auto &type = get<SPIRType>(c->constant_type);
++			for (uint32_t col = 0; col < c->columns(); col++)
++			{
++				for (uint32_t row = 0; row < c->vector_size(); row++)
++				{
++					double v;
++					if (type.basetype == SPIRType::Float)
++						v = c->scalar_f32(col, row);
++					else if (type.basetype == SPIRType::Half)
++						v = c->scalar_f16(col, row);
++					else if (type.basetype == SPIRType::Double)
++						v = c->scalar_f64(col, row);
++					else
++						return false;
++					if (!std::isfinite(v) || v == 0.0)
++						return false;
++				}
++			}
++			return true;
++		}
++		auto itr = defined_by.find(id);
++		if (itr == end(defined_by) || ops[itr->second].op != OpCompositeConstruct || ops[itr->second].length < 3)
++			return false;
++		auto &o = ops[itr->second];
++		for (uint32_t k = 2; k < o.length; k++)
++			if (!finite_nonzero(o.args[k], depth + 1))
++				return false;
++		return true;
++	};
++	std::function<bool(uint32_t, uint32_t)> nan_constant = [&](uint32_t id, uint32_t depth) -> bool {
++		auto *c = maybe_get<SPIRConstant>(id);
++		if (!c || depth > 8)
++			return false;
++		if (!c->subconstants.empty())
++		{
++			for (auto sub : c->subconstants)
++				if (nan_constant(sub, depth + 1))
++					return true;
++			return false;
++		}
++		auto &type = get<SPIRType>(c->constant_type);
++		for (uint32_t col = 0; col < c->columns(); col++)
++		{
++			for (uint32_t row = 0; row < c->vector_size(); row++)
++			{
++				if ((type.basetype == SPIRType::Float && std::isnan(c->scalar_f32(col, row))) ||
++				    (type.basetype == SPIRType::Half && std::isnan(c->scalar_f16(col, row))) ||
++				    (type.basetype == SPIRType::Double && std::isnan(c->scalar_f64(col, row))))
++					return true;
++			}
++		}
++		return false;
++	};
++
++	// The memory objects: a root id for every pointer, through access chains, pointer copies, selects and phis, and a
++	// function's pointer parameters with their arguments. A value parameter keeps its arguments.
++	std::unordered_map<uint32_t, uint32_t> parent;
++	std::function<uint32_t(uint32_t)> find = [&](uint32_t x) -> uint32_t {
++		auto itr = parent.find(x);
++		if (itr == end(parent) || itr->second == x)
++			return x;
++		uint32_t root = find(itr->second);
++		parent[x] = root;
++		return root;
++	};
++	const auto unite = [&](uint32_t a, uint32_t b) {
++		uint32_t ra = find(a), rb = find(b);
++		if (ra != rb)
++			parent[ra] = rb;
++	};
++	std::unordered_map<uint32_t, SmallVector<uint32_t>> value_args;
++	for (auto &o : ops)
++	{
++		switch (o.op)
++		{
++		case OpAccessChain:
++		case OpInBoundsAccessChain:
++		case OpPtrAccessChain:
++		case OpInBoundsPtrAccessChain:
++			if (o.length >= 3)
++				unite(o.args[1], o.args[2]);
++			break;
++		case OpCopyObject:
++		case OpCopyLogical:
++			if (o.length >= 3 && is_pointer_type(o.args[0]))
++				unite(o.args[1], o.args[2]);
++			break;
++		case OpSelect:
++			if (o.length >= 5 && is_pointer_type(o.args[0]))
++			{
++				unite(o.args[1], o.args[3]);
++				unite(o.args[1], o.args[4]);
++			}
++			break;
++		case OpFunctionCall:
++		{
++			auto *callee = o.length >= 3 ? maybe_get<SPIRFunction>(o.args[2]) : nullptr;
++			if (!callee)
++				break;
++			for (uint32_t k = 0; k < callee->arguments.size() && 3 + k < o.length; k++)
++			{
++				auto &param = callee->arguments[k];
++				if (is_pointer_type(param.type))
++					unite(param.id, o.args[3 + k]);
++				else
++					value_args[param.id].push_back(o.args[3 + k]);
++			}
++			break;
++		}
++		default:
++			break;
++		}
++	}
++	ir.for_each_typed_id<SPIRBlock>([&](uint32_t, SPIRBlock &block) {
++		for (auto &phi : block.phi_variables)
++			if (is_pointer_type(get<SPIRVariable>(phi.function_variable).basetype))
++				unite(phi.function_variable, phi.local_variable);
++	});
++	std::function<uint32_t(uint32_t, uint32_t)> image_root = [&](uint32_t id, uint32_t depth) -> uint32_t {
++		if (depth > 8)
++			return 0;
++		auto itr = defined_by.find(id);
++		if (itr == end(defined_by))
++			return 0;
++		auto &o = ops[itr->second];
++		if (o.op == OpLoad && o.length >= 3)
++			return find(o.args[2]);
++		if ((o.op == OpSampledImage || o.op == OpImage || o.op == OpCopyObject) && o.length >= 3)
++			return image_root(o.args[2], depth + 1);
++		return 0;
++	};
++
++	// The fixed point, from the NaN constants.
++	std::unordered_set<uint32_t> nan_values, nan_objects, nan_functions;
++	ir.for_each_typed_id<SPIRConstant>([&](uint32_t id, SPIRConstant &) {
++		if (nan_constant(id, 0))
++			nan_values.insert(id);
++	});
++	bool changed = true;
++	const auto mark = [&](std::unordered_set<uint32_t> &set, uint32_t id) {
++		if (id && set.insert(id).second)
++			changed = true;
++	};
++	while (changed)
++	{
++		changed = false;
++		ir.for_each_typed_id<SPIRBlock>([&](uint32_t, SPIRBlock &block) {
++			for (auto &phi : block.phi_variables)
++				if (nan_values.count(phi.local_variable))
++					mark(nan_values, phi.function_variable);
++		});
++		ir.for_each_typed_id<SPIRVariable>([&](uint32_t id, SPIRVariable &var) {
++			if (var.initializer && nan_values.count(var.initializer))
++				mark(nan_objects, find(id));
++		});
++		ir.for_each_typed_id<SPIRFunction>([&](uint32_t id, SPIRFunction &func) {
++			for (auto block_id : func.blocks)
++			{
++				auto &block = get<SPIRBlock>(block_id);
++				if (block.terminator == SPIRBlock::Return && block.return_value &&
++				    nan_values.count(block.return_value))
++					mark(nan_functions, id);
++			}
++		});
++		for (auto &p : value_args)
++			for (auto arg : p.second)
++				if (nan_values.count(arg))
++					mark(nan_values, p.first);
++
++		for (auto &o : ops)
++		{
++			const uint32_t *a = o.args;
++			const uint32_t n = o.length;
++			switch (o.op)
++			{
++			case OpStore:
++				if (n >= 2 && nan_values.count(a[1]))
++					mark(nan_objects, find(a[0]));
++				continue;
++			case OpCopyMemory:
++			case OpCopyMemorySized:
++				if (n >= 2 && nan_objects.count(find(a[1])))
++					mark(nan_objects, find(a[0]));
++				continue;
++			case OpAtomicStore:
++				if (n >= 4 && nan_values.count(a[3]))
++					mark(nan_objects, find(a[0]));
++				continue;
++			case OpImageWrite:
++				if (n >= 3 && nan_values.count(a[2]))
++					mark(nan_objects, image_root(a[0], 0));
++				continue;
++			default:
++				break;
++			}
++			bool has_result = false, has_type = false;
++			HasResultAndType(o.op, &has_result, &has_type);
++			if (!has_result || !has_type || n < 2 || nan_values.count(a[1]) || !holds_float(a[0], 0))
++				continue;
++			const auto any_operand = [&](uint32_t first) -> bool {
++				for (uint32_t k = first; k < n; k++)
++					if (nan_values.count(a[k]))
++						return true;
++				return false;
++			};
++			bool hit = false;
++			switch (o.op)
++			{
++			case OpFDiv:
++				hit = (n >= 4 && !finite_nonzero(a[2], 0) && !finite_nonzero(a[3], 0)) || any_operand(2);
++				break;
++			case OpFRem:
++			case OpFMod:
++				hit = (n >= 4 && !finite_nonzero(a[3], 0)) || any_operand(2);
++				break;
++			case OpExtInst:
++				if (n >= 4 && is_glsl_set(a[2]))
++				{
++					switch (static_cast<GLSLstd450>(a[3]))
++					{
++					case GLSLstd450Asin:
++					case GLSLstd450Acos:
++					case GLSLstd450Acosh:
++					case GLSLstd450Atanh:
++					case GLSLstd450Pow:
++					case GLSLstd450Log:
++					case GLSLstd450Log2:
++					case GLSLstd450Sqrt:
++					case GLSLstd450InverseSqrt:
++					case GLSLstd450MatrixInverse:
++					case GLSLstd450Normalize:
++						hit = true;
++						break;
++					default:
++						hit = any_operand(4);
++						break;
++					}
++					auto g = static_cast<GLSLstd450>(a[3]);
++					if (hit && (g == GLSLstd450Modf || g == GLSLstd450Frexp) && n >= 6)
++						mark(nan_objects, find(a[5]));
++				}
++				else
++					hit = any_operand(4);
++				break;
++			case OpLoad:
++			case OpAtomicLoad:
++				hit = n >= 3 && nan_objects.count(find(a[2]));
++				break;
++			case OpAtomicExchange:
++			case OpAtomicCompareExchange:
++			case OpAtomicFAddEXT:
++			case OpAtomicFMinEXT:
++			case OpAtomicFMaxEXT:
++				if (n >= 4 && nan_values.count(a[n - 1]))
++					mark(nan_objects, find(a[2]));
++				hit = n >= 3 && nan_objects.count(find(a[2]));
++				break;
++			case OpFunctionCall:
++				hit = n >= 3 && nan_functions.count(a[2]);
++				break;
++			case OpConvertSToF:
++			case OpConvertUToF:
++			case OpUndef:
++				break;
++			case OpBitcast:
++			case OpCompositeExtract:
++				hit = n >= 3 && nan_values.count(a[2]);
++				break;
++			case OpCompositeInsert:
++			case OpVectorShuffle:
++				hit = n >= 4 && (nan_values.count(a[2]) || nan_values.count(a[3]));
++				break;
++			case OpImageSampleImplicitLod:
++			case OpImageSampleExplicitLod:
++			case OpImageSampleDrefImplicitLod:
++			case OpImageSampleDrefExplicitLod:
++			case OpImageSampleProjImplicitLod:
++			case OpImageSampleProjExplicitLod:
++			case OpImageSampleProjDrefImplicitLod:
++			case OpImageSampleProjDrefExplicitLod:
++			case OpImageFetch:
++			case OpImageGather:
++			case OpImageDrefGather:
++			case OpImageRead:
++			case OpImageSparseSampleImplicitLod:
++			case OpImageSparseSampleExplicitLod:
++			case OpImageSparseSampleDrefImplicitLod:
++			case OpImageSparseSampleDrefExplicitLod:
++			case OpImageSparseSampleProjImplicitLod:
++			case OpImageSparseSampleProjExplicitLod:
++			case OpImageSparseSampleProjDrefImplicitLod:
++			case OpImageSparseSampleProjDrefExplicitLod:
++			case OpImageSparseFetch:
++			case OpImageSparseGather:
++			case OpImageSparseDrefGather:
++			case OpImageSparseRead:
++			{
++				uint32_t root = n >= 3 ? image_root(a[2], 0) : 0;
++				hit = root && nan_objects.count(root);
++				break;
++			}
++			default:
++				hit = any_operand(2);
++				break;
++			}
++			if (hit)
++				mark(nan_values, a[1]);
++		}
++	}
++
++	for (auto i : candidates)
++	{
++		auto &o = ops[i];
++		auto g = static_cast<GLSLstd450>(o.args[3]);
++		bool exact = (g == GLSLstd450NMin || g == GLSLstd450NMax || g == GLSLstd450NClamp) && !options.relax_nan_checks;
++		for (uint32_t k = 4; k < o.length && !exact; k++)
++			exact = nan_values.count(o.args[k]) != 0;
++		if (exact)
++			appgl_nan_exact_ids.insert(o.args[1]);
++	}
++}
++
+ bool CompilerMSL::SampledImageScanner::handle(Op opcode, const uint32_t *args, uint32_t length)
+ {
+ 	switch (opcode)
+@@ -29063,6 +29532,21 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+ 				return SPVFuncImplPackUnorm2x16;
+ 			case GLSLstd450PackSnorm2x16: // [appgl-local]
+ 				return SPVFuncImplPackSnorm2x16;
++			case GLSLstd450FMin: // [appgl-local] appgl_nan_exact_min_max
++			case GLSLstd450NMin:
++				if (self.appgl_nan_exact_ids.count(args[1]))
++					return SPVFuncImplMinNum;
++				break;
++			case GLSLstd450FMax: // [appgl-local]
++			case GLSLstd450NMax:
++				if (self.appgl_nan_exact_ids.count(args[1]))
++					return SPVFuncImplMaxNum;
++				break;
++			case GLSLstd450FClamp: // [appgl-local]
++			case GLSLstd450NClamp:
++				if (self.appgl_nan_exact_ids.count(args[1]))
++					return SPVFuncImplClampNum;
++				break;
+ 			case GLSLstd450Reflect:
+ 			{
+ 				auto &type = get<SPIRType>(args[0]);
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 815a0722..14d6a6d5 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -538,6 +538,23 @@ public:
+ 		bool appgl_atomic64_lock = false;
+ 		uint32_t appgl_atomic64_lock_buffer_index = 30;
+ 
++		// AppGL fork: GLSL and SPIR-V leave the result of FMin, FMax and FClamp
++		// open when an operand is a NaN, and once the compiler folds a chain of
++		// Metal's min, max and clamp, or relies on their operands being numbers,
++		// it can return the NaN or a bound in place of the operand that is a
++		// number, in the precise:: forms too. When set, the instructions that can
++		// see a NaN return IEEE 754's minNum and maxNum (the operand that is a
++		// number; clamp is maxNum then minNum): every NMin, NMax and NClamp, which
++		// SPIR-V defines that way; every 32-bit float FMin, FMax and FClamp of a
++		// module that tests a value for NaN or infinity; and every one an operand
++		// of which the module can make a NaN itself, a value computed in its data
++		// flow from an operation that can return NaN for finite operands (a
++		// quotient or remainder, a square root, logarithm, power, arc sine or
++		// cosine, inverse hyperbolic cosine or tangent, a matrix inverse, a
++		// normalize) or from a NaN constant. A value the module reads from outside
++		// it is taken as a number. Half and double forms are unchanged.
++		bool appgl_nan_exact_min_max = false;
++
+ 		// AppGL fork addition (phase-3B-metal-tess-TF): when set, a
+ 		// tessellation evaluation shader is translated as a compute
+ 		// kernel rather than a `[[patch(...)]] vertex` function.
+@@ -1229,6 +1246,9 @@ protected:
+ 		SPVFuncImplPackSnorm4x8, // [appgl-local]
+ 		SPVFuncImplPackUnorm2x16, // [appgl-local]
+ 		SPVFuncImplPackSnorm2x16, // [appgl-local]
++		SPVFuncImplMinNum, // [appgl-local] appgl_nan_exact_min_max
++		SPVFuncImplMaxNum, // [appgl-local]
++		SPVFuncImplClampNum, // [appgl-local]
+ 		SPVFuncImplArrayCopy,
+ 		SPVFuncImplArrayCopyMultidim,
+ 		SPVFuncImplArrayCopyExtendedSrc,
+@@ -1879,6 +1899,10 @@ protected:
+ 	uint32_t appgl_atomic64_lock_id = 0;
+ 	uint32_t appgl_atomic64_table_id = 0;
+ 	void appgl_note_atomic64(uint32_t ptr, uint32_t ptr_type_id);
++	// [appgl-local] appgl_nan_exact_min_max: the result ids of the float min, max and clamp instructions emitted as
++	// spvMinNum, spvMaxNum and spvClampNum.
++	std::unordered_set<uint32_t> appgl_nan_exact_ids;
++	void appgl_analyze_nan_exact_min_max();
+ 	std::unordered_map<uint32_t, uint32_t> fragment_output_components;
+ 	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
+ 	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
+-- 
+2.54.0 (Apple Git-157)
+

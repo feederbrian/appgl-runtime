@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 20 Nov 2026 13:33:03 -0800
-Subject: [PATCH 099/101] MSL: remove appgl_depth_typed_comparison_samplers
+Subject: [PATCH 099/102] MSL: remove appgl_depth_typed_comparison_samplers
 
 The option declared a resource the shader uses with a depth comparison
 as a depth texture (depth2d<T>, depthcube<T>, ...) and called the
