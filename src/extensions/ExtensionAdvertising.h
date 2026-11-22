@@ -221,6 +221,26 @@ bool extShadowFuncsRequested();
 bool nvPrimitiveRestartRequested();
 bool nvPrimitiveRestartAvailable();
 
+// GL_EXT_vertex_array: VertexPointerEXT, NormalPointerEXT, ColorPointerEXT,
+// IndexPointerEXT, TexCoordPointerEXT and EdgeFlagPointerEXT, which set the
+// compatibility profile's fixed-function arrays (GL 4.6 compatibility section
+// 10.3.3) under the extension's own sizes, types and errors, with a count
+// kept as VERTEX_ARRAY_COUNT_EXT and its five siblings; ArrayElementEXT;
+// DrawArraysEXT, the ten primitive types of GL 1.0 only; and GetPointervEXT,
+// the six array pointers only. The enables, pointers, sizes, types and
+// strides are the core state of the same numbers. The count is the number of
+// elements, counting from the first, that the application promises not to
+// change: nothing is cached, so every draw reads each array as it is when the
+// draw is issued, the elements past the count too. extVertexArrayAvailable()
+// is true while the flag is on in a context of the compatibility profile;
+// while it is false the name is not advertised and its shading-language macro
+// is undefined, appglGetProcAddress resolves the nine commands to null, each
+// returns at once if called through its exported symbol, and the six count
+// names are unknown to the Get commands.
+// False unless APPGL_ADVERTISE_EXT_VERTEX_ARRAY=1.
+bool extVertexArrayRequested();
+bool extVertexArrayAvailable();
+
 // GL_MESA_pack_invert: the pixel-storage parameter PACK_INVERT_MESA, with
 // which an image is packed in top-to-bottom order (ReadPixels, the
 // texture image queries and GetPolygonStipple), in either profile. True

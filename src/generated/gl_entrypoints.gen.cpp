@@ -6955,6 +6955,87 @@ extern "C" void APIENTRY glPrimitiveRestartIndexNV(GLuint index) {
     appgl::unimplementedReturn<void>(appgl::FunctionId::glPrimitiveRestartIndexNV, "glPrimitiveRestartIndexNV");
 }
 
+extern "C" void APIENTRY glArrayElementEXT(GLint i) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glArrayElementEXT, "glArrayElementEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glArrayElementEXT) {
+        fn(i);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glArrayElementEXT, "glArrayElementEXT");
+}
+
+extern "C" void APIENTRY glDrawArraysEXT(GLenum mode, GLint first, GLsizei count) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysEXT, "glDrawArraysEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glDrawArraysEXT) {
+        fn(mode, first, count);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDrawArraysEXT, "glDrawArraysEXT");
+}
+
+extern "C" void APIENTRY glVertexPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexPointerEXT, "glVertexPointerEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glVertexPointerEXT) {
+        fn(size, type, stride, count, pointer);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glVertexPointerEXT, "glVertexPointerEXT");
+}
+
+extern "C" void APIENTRY glNormalPointerEXT(GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNormalPointerEXT, "glNormalPointerEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNormalPointerEXT) {
+        fn(type, stride, count, pointer);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNormalPointerEXT, "glNormalPointerEXT");
+}
+
+extern "C" void APIENTRY glColorPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorPointerEXT, "glColorPointerEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glColorPointerEXT) {
+        fn(size, type, stride, count, pointer);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glColorPointerEXT, "glColorPointerEXT");
+}
+
+extern "C" void APIENTRY glIndexPointerEXT(GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIndexPointerEXT, "glIndexPointerEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glIndexPointerEXT) {
+        fn(type, stride, count, pointer);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glIndexPointerEXT, "glIndexPointerEXT");
+}
+
+extern "C" void APIENTRY glTexCoordPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexCoordPointerEXT, "glTexCoordPointerEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glTexCoordPointerEXT) {
+        fn(size, type, stride, count, pointer);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTexCoordPointerEXT, "glTexCoordPointerEXT");
+}
+
+extern "C" void APIENTRY glEdgeFlagPointerEXT(GLsizei stride, GLsizei count, const GLboolean *pointer) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEdgeFlagPointerEXT, "glEdgeFlagPointerEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glEdgeFlagPointerEXT) {
+        fn(stride, count, pointer);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glEdgeFlagPointerEXT, "glEdgeFlagPointerEXT");
+}
+
+extern "C" void APIENTRY glGetPointervEXT(GLenum pname, void **params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPointervEXT, "glGetPointervEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetPointervEXT) {
+        fn(pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetPointervEXT, "glGetPointervEXT");
+}
+
 extern "C" void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode) {
     appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaToCoverageDitherControlNV, "glAlphaToCoverageDitherControlNV");
     if (auto fn = appgl::Runtime::shared().dispatch().glAlphaToCoverageDitherControlNV) {

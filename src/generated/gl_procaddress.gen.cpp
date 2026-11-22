@@ -12,7 +12,6 @@
 // keeps the codegen graph simple and avoids a second include layer.
 extern "C" {
 void APIENTRY glActiveTextureARB(GLenum texture);
-void APIENTRY glArrayElementEXT(GLint i);
 void APIENTRY glAttachObjectARB(GLuint program, GLuint shader);
 void APIENTRY glBeginConditionalRenderNV(GLuint id, GLenum mode);
 void APIENTRY glBeginQueryARB(GLenum target, GLuint id);
@@ -106,7 +105,6 @@ void APIENTRY glDisableVertexAttribArrayARB(GLuint index);
 void APIENTRY glDisableiEXT(GLenum target, GLuint index);
 void APIENTRY glDisableiNV(GLenum target, GLuint index);
 void APIENTRY glDisableiOES(GLenum target, GLuint index);
-void APIENTRY glDrawArraysEXT(GLenum mode, GLint first, GLsizei count);
 void APIENTRY glDrawArraysInstancedANGLE(GLenum mode, GLint first, GLsizei count, GLsizei instancecount);
 void APIENTRY glDrawArraysInstancedARB(GLenum mode, GLint first, GLsizei count, GLsizei instancecount);
 void APIENTRY glDrawArraysInstancedBaseInstanceEXT(GLenum mode, GLint first, GLsizei count, GLsizei instancecount, GLuint baseinstance);
@@ -203,7 +201,6 @@ void APIENTRY glGetNamedFramebufferAttachmentParameterivEXT(GLuint framebuffer, 
 void APIENTRY glGetNamedRenderbufferParameterivEXT(GLuint renderbuffer, GLenum pname, GLint *params);
 void APIENTRY glGetObjectLabelKHR(GLenum identifier, GLuint name, GLsizei bufSize, GLsizei *length, GLchar *label);
 void APIENTRY glGetObjectPtrLabelKHR(const void *ptr, GLsizei bufSize, GLsizei *length, GLchar *label);
-void APIENTRY glGetPointervEXT(GLenum pname, void **params);
 void APIENTRY glGetPointervKHR(GLenum pname, void **params);
 void APIENTRY glGetProgramBinaryOES(GLuint program, GLsizei bufSize, GLsizei *length, GLenum *binaryFormat, void *binary);
 void APIENTRY glGetQueryObjecti64vEXT(GLuint id, GLenum pname, GLint64 *params);
@@ -1334,6 +1331,10 @@ bool extShaderFramebufferFetchNonCoherentRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool extVertexArrayAvailable();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool extWindowRectanglesRequested();
 }  // namespace appgl::extensions
 
@@ -1369,7 +1370,6 @@ const ProcEntry kProcTable[] = {
     {"glAlphaFunc", reinterpret_cast<AppGLProc>(&::glAlphaFunc)},
     {"glAreTexturesResident", reinterpret_cast<AppGLProc>(&::glAreTexturesResident)},
     {"glArrayElement", reinterpret_cast<AppGLProc>(&::glArrayElement)},
-    {"glArrayElementEXT", reinterpret_cast<AppGLProc>(&::glArrayElementEXT)},
     {"glAttachObjectARB", reinterpret_cast<AppGLProc>(&::glAttachObjectARB)},
     {"glAttachShader", reinterpret_cast<AppGLProc>(&::glAttachShader)},
     {"glBegin", reinterpret_cast<AppGLProc>(&::glBegin)},
@@ -1686,7 +1686,6 @@ const ProcEntry kProcTable[] = {
     {"glDispatchComputeGroupSizeARB", reinterpret_cast<AppGLProc>(&::glDispatchComputeGroupSizeARB)},
     {"glDispatchComputeIndirect", reinterpret_cast<AppGLProc>(&::glDispatchComputeIndirect)},
     {"glDrawArrays", reinterpret_cast<AppGLProc>(&::glDrawArrays)},
-    {"glDrawArraysEXT", reinterpret_cast<AppGLProc>(&::glDrawArraysEXT)},
     {"glDrawArraysIndirect", reinterpret_cast<AppGLProc>(&::glDrawArraysIndirect)},
     {"glDrawArraysInstanced", reinterpret_cast<AppGLProc>(&::glDrawArraysInstanced)},
     {"glDrawArraysInstancedANGLE", reinterpret_cast<AppGLProc>(&::glDrawArraysInstancedANGLE)},
@@ -1957,7 +1956,6 @@ const ProcEntry kProcTable[] = {
     {"glGetPointerIndexedvEXT", reinterpret_cast<AppGLProc>(&::glGetPointerIndexedvEXT)},
     {"glGetPointeri_vEXT", reinterpret_cast<AppGLProc>(&::glGetPointeri_vEXT)},
     {"glGetPointerv", reinterpret_cast<AppGLProc>(&::glGetPointerv)},
-    {"glGetPointervEXT", reinterpret_cast<AppGLProc>(&::glGetPointervEXT)},
     {"glGetPointervKHR", reinterpret_cast<AppGLProc>(&::glGetPointervKHR)},
     {"glGetPolygonStipple", reinterpret_cast<AppGLProc>(&::glGetPolygonStipple)},
     {"glGetProgramBinary", reinterpret_cast<AppGLProc>(&::glGetProgramBinary)},
@@ -3293,8 +3291,10 @@ struct SwitchedProcEntry {
 const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glActiveProgramEXT", reinterpret_cast<AppGLProc>(&::glActiveProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glAlphaToCoverageDitherControlNV", reinterpret_cast<AppGLProc>(&::glAlphaToCoverageDitherControlNV), &appgl::extensions::nvAlphaToCoverageDitherControlRequested},
+    {"glArrayElementEXT", reinterpret_cast<AppGLProc>(&::glArrayElementEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glBindProgramARB", reinterpret_cast<AppGLProc>(&::glBindProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glBufferStorageMemEXT", reinterpret_cast<AppGLProc>(&::glBufferStorageMemEXT), &appgl::extensions::extMemoryObjectRequested},
+    {"glColorPointerEXT", reinterpret_cast<AppGLProc>(&::glColorPointerEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glCreateMemoryObjectsEXT", reinterpret_cast<AppGLProc>(&::glCreateMemoryObjectsEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glCreateShaderProgramEXT", reinterpret_cast<AppGLProc>(&::glCreateShaderProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glDeleteMemoryObjectsEXT", reinterpret_cast<AppGLProc>(&::glDeleteMemoryObjectsEXT), &appgl::extensions::extMemoryObjectRequested},
@@ -3302,8 +3302,10 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glDeleteProgramsARB", reinterpret_cast<AppGLProc>(&::glDeleteProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glDeleteSemaphoresEXT", reinterpret_cast<AppGLProc>(&::glDeleteSemaphoresEXT), &appgl::extensions::extSemaphoreRequested},
     {"glDepthBoundsEXT", reinterpret_cast<AppGLProc>(&::glDepthBoundsEXT), &appgl::extensions::extDepthBoundsTestRequested},
+    {"glDrawArraysEXT", reinterpret_cast<AppGLProc>(&::glDrawArraysEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glEdgeFlagPointerEXT", reinterpret_cast<AppGLProc>(&::glEdgeFlagPointerEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glEvaluateDepthValuesARB", reinterpret_cast<AppGLProc>(&::glEvaluateDepthValuesARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glFramebufferFetchBarrierEXT", reinterpret_cast<AppGLProc>(&::glFramebufferFetchBarrierEXT), &appgl::extensions::extShaderFramebufferFetchNonCoherentRequested},
     {"glFramebufferSampleLocationsfvARB", reinterpret_cast<AppGLProc>(&::glFramebufferSampleLocationsfvARB), &appgl::extensions::arbSampleLocationsRequested},
@@ -3321,6 +3323,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glGetNamedProgramivEXT", reinterpret_cast<AppGLProc>(&::glGetNamedProgramivEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetObjectParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetObjectParameterfvARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glGetObjectParameterivARB", reinterpret_cast<AppGLProc>(&::glGetObjectParameterivARB), &appgl::extensions::arbShaderObjectsRequested},
+    {"glGetPointervEXT", reinterpret_cast<AppGLProc>(&::glGetPointervEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glGetProgramEnvParameterdvARB", reinterpret_cast<AppGLProc>(&::glGetProgramEnvParameterdvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramEnvParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetProgramEnvParameterfvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramLocalParameterdvARB", reinterpret_cast<AppGLProc>(&::glGetProgramLocalParameterdvARB), &appgl::extensions::assemblyProgramCommandsRequested},
@@ -3346,6 +3349,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glGetnUniformfvARB", reinterpret_cast<AppGLProc>(&::glGetnUniformfvARB), &appgl::extensions::arbRobustnessRequested},
     {"glGetnUniformivARB", reinterpret_cast<AppGLProc>(&::glGetnUniformivARB), &appgl::extensions::arbRobustnessRequested},
     {"glGetnUniformuivARB", reinterpret_cast<AppGLProc>(&::glGetnUniformuivARB), &appgl::extensions::arbRobustnessRequested},
+    {"glIndexPointerEXT", reinterpret_cast<AppGLProc>(&::glIndexPointerEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glIsImageHandleResidentARB", reinterpret_cast<AppGLProc>(&::glIsImageHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glIsMemoryObjectEXT", reinterpret_cast<AppGLProc>(&::glIsMemoryObjectEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glIsProgramARB", reinterpret_cast<AppGLProc>(&::glIsProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
@@ -3365,6 +3369,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glNamedProgramLocalParameter4fEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4fEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramLocalParameter4fvEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4fvEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramStringEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramStringEXT), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glNormalPointerEXT", reinterpret_cast<AppGLProc>(&::glNormalPointerEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glPrimitiveRestartIndexNV", reinterpret_cast<AppGLProc>(&::glPrimitiveRestartIndexNV), &appgl::extensions::nvPrimitiveRestartAvailable},
     {"glPrimitiveRestartNV", reinterpret_cast<AppGLProc>(&::glPrimitiveRestartNV), &appgl::extensions::nvPrimitiveRestartAvailable},
     {"glProgramEnvParameter4dARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4dARB), &appgl::extensions::assemblyProgramCommandsRequested},
@@ -3380,6 +3385,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glProgramUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
     {"glSemaphoreParameterui64vEXT", reinterpret_cast<AppGLProc>(&::glSemaphoreParameterui64vEXT), &appgl::extensions::extSemaphoreRequested},
     {"glSignalSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glSignalSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
+    {"glTexCoordPointerEXT", reinterpret_cast<AppGLProc>(&::glTexCoordPointerEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glTexStorageMem1DEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem1DEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glTexStorageMem2DEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem2DEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glTexStorageMem2DMultisampleEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem2DMultisampleEXT), &appgl::extensions::extMemoryObjectRequested},
@@ -3395,6 +3401,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glUseShaderProgramEXT", reinterpret_cast<AppGLProc>(&::glUseShaderProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glVertexAttribL1ui64ARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glVertexAttribL1ui64vARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glVertexPointerEXT", reinterpret_cast<AppGLProc>(&::glVertexPointerEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glWaitSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glWaitSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
     {"glWindowRectanglesEXT", reinterpret_cast<AppGLProc>(&::glWindowRectanglesEXT), &appgl::extensions::extWindowRectanglesRequested},
 };

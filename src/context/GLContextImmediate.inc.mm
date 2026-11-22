@@ -6888,6 +6888,33 @@ bool GLContext::setLegacyEdgeFlagPointer(GLsizei stride, const void* pointer) {
     return true;
 }
 
+// GL_EXT_vertex_array (its Array Specification): the count of an array is
+// the number of its elements, counting from the first, that are static. It
+// is kept with the array, as the vertex array object state it belongs with,
+// and changes nothing a draw reads.
+bool GLContext::setLegacyClientArrayStaticCount(GLenum array, GLsizei count) {
+    Impl::LegacyClientArray* state = nullptr;
+    switch (array) {
+        case GL_VERTEX_ARRAY: state = &impl_->legacyVertexArray; break;
+        case GL_NORMAL_ARRAY: state = &impl_->legacyNormalArray; break;
+        case GL_COLOR_ARRAY: state = &impl_->legacyColorArray; break;
+        case GL_INDEX_ARRAY: state = &impl_->legacyIndexArray; break;
+        case GL_EDGE_FLAG_ARRAY: state = &impl_->legacyEdgeFlagArray; break;
+        case GL_TEXTURE_COORD_ARRAY:
+            state = &impl_->legacyTexCoordArrays[
+                legacyTexCoordClientArrayUnit(impl_->state->clientActiveTextureUnit())];
+            break;
+        default:
+            return false;
+    }
+    state->staticCount = count;
+    if (array == GL_TEXTURE_COORD_ARRAY) {
+        impl_->legacyTexCoordArray = *state;
+    }
+    impl_->syncCompatClientArraysToBoundVertexArray();
+    return true;
+}
+
 bool GLContext::setLegacyClientArrayEnabled(GLenum array, bool enabled) {
     switch (array) {
         case GL_EDGE_FLAG_ARRAY:

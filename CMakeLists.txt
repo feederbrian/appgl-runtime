@@ -89,6 +89,7 @@ set(APPGL_SOURCES
   src/runtime/AppGLMemoryPressure.mm
   src/runtime/AppGLMatrixOverrides.cpp
   src/runtime/AppGLImmediateMode.cpp
+  src/runtime/AppGLVertexArrayEXT.cpp
   src/caps/GLCapabilities.mm
   src/context/GLContext.mm
   src/context/GLContextTextureHelpers.mm

@@ -1111,6 +1111,17 @@ bool nvPrimitiveRestartAvailable() {
     return nvPrimitiveRestartRequested() && appglCompatProfileEnabled();
 }
 
+bool extVertexArrayRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-vertex-array", {},
+        {"APPGL_ADVERTISE_EXT_VERTEX_ARRAY"}, false);
+    return enabled;
+}
+
+bool extVertexArrayAvailable() {
+    return extVertexArrayRequested() && appglCompatProfileEnabled();
+}
+
 bool mesaPackInvertRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-mesa-pack-invert", {},

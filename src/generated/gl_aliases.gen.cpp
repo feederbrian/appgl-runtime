@@ -13,7 +13,6 @@
 // target's prototype visible at compile time; the actual symbol
 // is resolved at link time within libAppGL.
 extern "C" {
-void APIENTRY glArrayElement(GLint i);
 void APIENTRY glClientActiveTexture(GLenum texture);
 void APIENTRY glFogCoordPointer(GLenum type, GLsizei stride, const void *pointer);
 void APIENTRY glFogCoordd(GLdouble coord);
@@ -101,10 +100,6 @@ void APIENTRY glWindowPos3sv(const GLshort *v);
 
 extern "C" void APIENTRY glActiveTextureARB(GLenum texture) {
     ::glActiveTexture(texture);
-}
-
-extern "C" void APIENTRY glArrayElementEXT(GLint i) {
-    ::glArrayElement(i);
 }
 
 extern "C" void APIENTRY glAttachObjectARB(GLuint program, GLuint shader) {
@@ -477,10 +472,6 @@ extern "C" void APIENTRY glDisableiNV(GLenum target, GLuint index) {
 
 extern "C" void APIENTRY glDisableiOES(GLenum target, GLuint index) {
     ::glDisablei(target, index);
-}
-
-extern "C" void APIENTRY glDrawArraysEXT(GLenum mode, GLint first, GLsizei count) {
-    ::glDrawArrays(mode, first, count);
 }
 
 extern "C" void APIENTRY glDrawArraysInstancedANGLE(GLenum mode, GLint first, GLsizei count, GLsizei instancecount) {
@@ -865,10 +856,6 @@ extern "C" void APIENTRY glGetObjectLabelKHR(GLenum identifier, GLuint name, GLs
 
 extern "C" void APIENTRY glGetObjectPtrLabelKHR(const void *ptr, GLsizei bufSize, GLsizei *length, GLchar *label) {
     ::glGetObjectPtrLabel(ptr, bufSize, length, label);
-}
-
-extern "C" void APIENTRY glGetPointervEXT(GLenum pname, void **params) {
-    ::glGetPointerv(pname, params);
 }
 
 extern "C" void APIENTRY glGetPointervKHR(GLenum pname, void **params) {

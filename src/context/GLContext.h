@@ -1015,6 +1015,10 @@ public:
     bool rejectDisplayListCompileIndirectDraw(const char* debugLabel);
     bool rejectDisplayListCompileInstancedDraw(const char* debugLabel);
     bool setLegacyClientArrayPointer(GLenum array, GLint size, GLenum type, GLsizei stride, const void* pointer);
+    // GL_EXT_vertex_array: the count an array's pointer command of the
+    // extension gave (VERTEX_ARRAY_COUNT_EXT and its five siblings), held
+    // with the array's other state; the core pointer commands leave it.
+    bool setLegacyClientArrayStaticCount(GLenum array, GLsizei count);
     bool setLegacyClientArrayEnabled(GLenum array, bool enabled);
     bool isLegacyClientArrayEnabled(GLenum array) const;
     bool setLegacyTextureCoordArrayEnabledIndexed(GLuint index, bool enabled);

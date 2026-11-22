@@ -850,6 +850,8 @@ struct GLCompatClientArrayState {
     GLsizei stride = 0;
     std::uintptr_t pointer = 0;
     GLuint bufferName = 0;
+    // GL_EXT_vertex_array's count of the array's static elements.
+    GLsizei staticCount = 0;
 };
 
 struct GLVertexArrayBufferBinding {

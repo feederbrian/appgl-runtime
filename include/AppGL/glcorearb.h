@@ -4830,6 +4830,24 @@ typedef void(APIENTRY *GLVULKANPROCNV)(void);
 #ifndef GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT
 #define GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT 0x959F
 #endif
+#ifndef GL_VERTEX_ARRAY_COUNT_EXT
+#define GL_VERTEX_ARRAY_COUNT_EXT 0x807D
+#endif
+#ifndef GL_NORMAL_ARRAY_COUNT_EXT
+#define GL_NORMAL_ARRAY_COUNT_EXT 0x8080
+#endif
+#ifndef GL_COLOR_ARRAY_COUNT_EXT
+#define GL_COLOR_ARRAY_COUNT_EXT 0x8084
+#endif
+#ifndef GL_INDEX_ARRAY_COUNT_EXT
+#define GL_INDEX_ARRAY_COUNT_EXT 0x8087
+#endif
+#ifndef GL_TEXTURE_COORD_ARRAY_COUNT_EXT
+#define GL_TEXTURE_COORD_ARRAY_COUNT_EXT 0x808B
+#endif
+#ifndef GL_EDGE_FLAG_ARRAY_COUNT_EXT
+#define GL_EDGE_FLAG_ARRAY_COUNT_EXT 0x808D
+#endif
 #ifndef GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV
 #define GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV 0x934D
 #endif
@@ -5783,6 +5801,15 @@ typedef void (APIENTRYP PFNGLGETNAMEDPROGRAMSTRINGEXTPROC)(GLuint program, GLenu
 typedef void (APIENTRYP PFNGLFRAMEBUFFERFETCHBARRIEREXTPROC)(void);
 typedef void (APIENTRYP PFNGLPRIMITIVERESTARTNVPROC)(void);
 typedef void (APIENTRYP PFNGLPRIMITIVERESTARTINDEXNVPROC)(GLuint index);
+typedef void (APIENTRYP PFNGLARRAYELEMENTEXTPROC)(GLint i);
+typedef void (APIENTRYP PFNGLDRAWARRAYSEXTPROC)(GLenum mode, GLint first, GLsizei count);
+typedef void (APIENTRYP PFNGLVERTEXPOINTEREXTPROC)(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+typedef void (APIENTRYP PFNGLNORMALPOINTEREXTPROC)(GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+typedef void (APIENTRYP PFNGLCOLORPOINTEREXTPROC)(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+typedef void (APIENTRYP PFNGLINDEXPOINTEREXTPROC)(GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+typedef void (APIENTRYP PFNGLTEXCOORDPOINTEREXTPROC)(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+typedef void (APIENTRYP PFNGLEDGEFLAGPOINTEREXTPROC)(GLsizei stride, GLsizei count, const GLboolean *pointer);
+typedef void (APIENTRYP PFNGLGETPOINTERVEXTPROC)(GLenum pname, void **params);
 typedef void (APIENTRYP PFNGLALPHATOCOVERAGEDITHERCONTROLNVPROC)(GLenum mode);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
 typedef void (APIENTRYP PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
@@ -6596,6 +6623,15 @@ GLAPI void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum target, GL
 GLAPI void APIENTRY glFramebufferFetchBarrierEXT(void);
 GLAPI void APIENTRY glPrimitiveRestartNV(void);
 GLAPI void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
+GLAPI void APIENTRY glArrayElementEXT(GLint i);
+GLAPI void APIENTRY glDrawArraysEXT(GLenum mode, GLint first, GLsizei count);
+GLAPI void APIENTRY glVertexPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+GLAPI void APIENTRY glNormalPointerEXT(GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+GLAPI void APIENTRY glColorPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+GLAPI void APIENTRY glIndexPointerEXT(GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+GLAPI void APIENTRY glTexCoordPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer);
+GLAPI void APIENTRY glEdgeFlagPointerEXT(GLsizei stride, GLsizei count, const GLboolean *pointer);
+GLAPI void APIENTRY glGetPointervEXT(GLenum pname, void **params);
 GLAPI void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode);
 GLAPI void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
 GLAPI void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);

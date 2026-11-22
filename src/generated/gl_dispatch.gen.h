@@ -784,6 +784,15 @@ struct GLDispatchTable {
     PFNGLFRAMEBUFFERFETCHBARRIEREXTPROC glFramebufferFetchBarrierEXT = nullptr;
     PFNGLPRIMITIVERESTARTNVPROC glPrimitiveRestartNV = nullptr;
     PFNGLPRIMITIVERESTARTINDEXNVPROC glPrimitiveRestartIndexNV = nullptr;
+    PFNGLARRAYELEMENTEXTPROC glArrayElementEXT = nullptr;
+    PFNGLDRAWARRAYSEXTPROC glDrawArraysEXT = nullptr;
+    PFNGLVERTEXPOINTEREXTPROC glVertexPointerEXT = nullptr;
+    PFNGLNORMALPOINTEREXTPROC glNormalPointerEXT = nullptr;
+    PFNGLCOLORPOINTEREXTPROC glColorPointerEXT = nullptr;
+    PFNGLINDEXPOINTEREXTPROC glIndexPointerEXT = nullptr;
+    PFNGLTEXCOORDPOINTEREXTPROC glTexCoordPointerEXT = nullptr;
+    PFNGLEDGEFLAGPOINTEREXTPROC glEdgeFlagPointerEXT = nullptr;
+    PFNGLGETPOINTERVEXTPROC glGetPointervEXT = nullptr;
     PFNGLALPHATOCOVERAGEDITHERCONTROLNVPROC glAlphaToCoverageDitherControlNV = nullptr;
     PFNGLFRAMEBUFFERSAMPLELOCATIONSFVARBPROC glFramebufferSampleLocationsfvARB = nullptr;
     PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC glNamedFramebufferSampleLocationsfvARB = nullptr;

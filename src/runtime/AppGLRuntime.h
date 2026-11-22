@@ -651,6 +651,16 @@ void APIENTRY glFramebufferFetchBarrierEXT(void);
 // GL_NV_primitive_restart (2 functions)
 void APIENTRY glPrimitiveRestartNV(void);
 void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
+// GL_EXT_vertex_array (9 functions; AppGLVertexArrayEXT.cpp)
+void APIENTRY glArrayElementEXT(GLint i);
+void APIENTRY glDrawArraysEXT(GLenum mode, GLint first, GLsizei count);
+void APIENTRY glVertexPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void* pointer);
+void APIENTRY glNormalPointerEXT(GLenum type, GLsizei stride, GLsizei count, const void* pointer);
+void APIENTRY glColorPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void* pointer);
+void APIENTRY glIndexPointerEXT(GLenum type, GLsizei stride, GLsizei count, const void* pointer);
+void APIENTRY glTexCoordPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void* pointer);
+void APIENTRY glEdgeFlagPointerEXT(GLsizei stride, GLsizei count, const GLboolean* pointer);
+void APIENTRY glGetPointervEXT(GLenum pname, void** params);
 // GL_ARB_sample_locations (3 functions)
 void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat* v);
 void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat* v);

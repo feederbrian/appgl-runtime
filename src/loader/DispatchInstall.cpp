@@ -1153,6 +1153,25 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     coverage.markImplemented(FunctionId::glPrimitiveRestartIndexNV,
                              "GL_NV_primitive_restart command.");
 
+    // GL_EXT_vertex_array. appglGetProcAddress resolves its commands only
+    // while the extension is available (extensions::extVertexArrayAvailable).
+    dispatch.glArrayElementEXT = &impl::glArrayElementEXT;
+    dispatch.glDrawArraysEXT = &impl::glDrawArraysEXT;
+    dispatch.glVertexPointerEXT = &impl::glVertexPointerEXT;
+    dispatch.glNormalPointerEXT = &impl::glNormalPointerEXT;
+    dispatch.glColorPointerEXT = &impl::glColorPointerEXT;
+    dispatch.glIndexPointerEXT = &impl::glIndexPointerEXT;
+    dispatch.glTexCoordPointerEXT = &impl::glTexCoordPointerEXT;
+    dispatch.glEdgeFlagPointerEXT = &impl::glEdgeFlagPointerEXT;
+    dispatch.glGetPointervEXT = &impl::glGetPointervEXT;
+    for (auto id : {FunctionId::glArrayElementEXT, FunctionId::glDrawArraysEXT,
+                    FunctionId::glVertexPointerEXT, FunctionId::glNormalPointerEXT,
+                    FunctionId::glColorPointerEXT, FunctionId::glIndexPointerEXT,
+                    FunctionId::glTexCoordPointerEXT, FunctionId::glEdgeFlagPointerEXT,
+                    FunctionId::glGetPointervEXT}) {
+        coverage.markImplemented(id, "GL_EXT_vertex_array command.");
+    }
+
     // GL_NV_alpha_to_coverage_dither_control. appglGetProcAddress resolves
     // its command only while the extension is requested at launch
     // (extensions::nvAlphaToCoverageDitherControlRequested).

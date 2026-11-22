@@ -43780,6 +43780,8 @@ fragment float4 appgl_scaled_resolve_array_fs(
         GLsizei stride = 0;
         const void* pointer = nullptr;
         GLuint bufferName = 0;
+        // GL_EXT_vertex_array's count (setLegacyClientArrayStaticCount).
+        GLsizei staticCount = 0;
     };
     // The initial values of tables 23.4 and 23.5 (GL 4.6 compatibility
     // profile): size 4 and type FLOAT for the vertex, colour and texture
@@ -43928,6 +43930,7 @@ fragment float4 appgl_scaled_resolve_array_fs(
         dst.stride = src.stride;
         dst.pointer = reinterpret_cast<std::uintptr_t>(src.pointer);
         dst.bufferName = src.bufferName;
+        dst.staticCount = src.staticCount;
     }
 
     static void importLegacyClientArray(const GLCompatClientArrayState& src,
@@ -43938,6 +43941,7 @@ fragment float4 appgl_scaled_resolve_array_fs(
         dst.stride = src.stride;
         dst.pointer = reinterpret_cast<const void*>(src.pointer);
         dst.bufferName = src.bufferName;
+        dst.staticCount = src.staticCount;
     }
 
     void syncCompatClientArraysToVertexArray(GLVertexArrayObject& vao) {

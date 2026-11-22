@@ -609,6 +609,14 @@ bool isLegacyClientArrayScalarPname(GLenum pname) {
         case GL_SECONDARY_COLOR_ARRAY_STRIDE:
         case GL_SECONDARY_COLOR_ARRAY_BUFFER_BINDING:
             return true;
+        // GL_EXT_vertex_array's counts, while the extension is available.
+        case GL_VERTEX_ARRAY_COUNT_EXT:
+        case GL_NORMAL_ARRAY_COUNT_EXT:
+        case GL_COLOR_ARRAY_COUNT_EXT:
+        case GL_INDEX_ARRAY_COUNT_EXT:
+        case GL_TEXTURE_COORD_ARRAY_COUNT_EXT:
+        case GL_EDGE_FLAG_ARRAY_COUNT_EXT:
+            return extensions::extVertexArrayAvailable();
         default:
             return false;
     }
@@ -1570,6 +1578,27 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
             GL_SECONDARY_COLOR_ARRAY_BUFFER_BINDING,
             GL_SECONDARY_COLOR_ARRAY_POINTER, data)) {
         return true;
+    }
+    // GL_EXT_vertex_array: the count each array's pointer command of the
+    // extension gave (its New State), while the extension is available;
+    // otherwise the names are unknown.
+    if (extensions::extVertexArrayAvailable()) {
+        const decltype(impl_->legacyVertexArray)* counted = nullptr;
+        switch (pname) {
+            case GL_VERTEX_ARRAY_COUNT_EXT: counted = &impl_->legacyVertexArray; break;
+            case GL_NORMAL_ARRAY_COUNT_EXT: counted = &impl_->legacyNormalArray; break;
+            case GL_COLOR_ARRAY_COUNT_EXT: counted = &impl_->legacyColorArray; break;
+            case GL_INDEX_ARRAY_COUNT_EXT: counted = &impl_->legacyIndexArray; break;
+            case GL_TEXTURE_COORD_ARRAY_COUNT_EXT:
+                counted = &impl_->legacyTexCoordArrays[activeTexCoordUnit];
+                break;
+            case GL_EDGE_FLAG_ARRAY_COUNT_EXT: counted = &impl_->legacyEdgeFlagArray; break;
+            default: break;
+        }
+        if (counted != nullptr) {
+            *data = static_cast<GLint>(counted->staticCount);
+            return true;
+        }
     }
     if (pname == GL_DEBUG_GROUP_STACK_DEPTH) {
         *data = static_cast<GLint>(impl_->debugGroupStack.size());

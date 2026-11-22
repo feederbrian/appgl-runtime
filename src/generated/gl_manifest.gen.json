@@ -7010,6 +7010,87 @@
       "notes": ""
     },
     {
+      "name": "glArrayElementEXT",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glDrawArraysEXT",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glVertexPointerEXT",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glNormalPointerEXT",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glColorPointerEXT",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glIndexPointerEXT",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTexCoordPointerEXT",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glEdgeFlagPointerEXT",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetPointervEXT",
+      "subsystem": "context and state",
+      "introducedVersion": "GL_EXT_vertex_array",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glAlphaToCoverageDitherControlNV",
       "subsystem": "context and state",
       "introducedVersion": "GL_NV_alpha_to_coverage_dither_control",

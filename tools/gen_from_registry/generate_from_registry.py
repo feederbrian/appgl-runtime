@@ -1499,6 +1499,76 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_NV_primitive_restart",
         ("appgl::extensions", "nvPrimitiveRestartAvailable"),
     ),
+    # GL_EXT_vertex_array (its New Procedures and Functions): the array
+    # specification commands with their count, ArrayElementEXT,
+    # DrawArraysEXT and GetPointervEXT, behind the extension's own launch
+    # flag, in a context of the compatibility profile
+    # (src/extensions/ExtensionAdvertising.h). Each has the extension's own
+    # rules; the registry's aliases of three of them to the core commands
+    # are not generated, as the core commands take more than the extension.
+    (
+        "glArrayElementEXT",
+        "void",
+        "GLint i",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
+    (
+        "glDrawArraysEXT",
+        "void",
+        "GLenum mode, GLint first, GLsizei count",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
+    (
+        "glVertexPointerEXT",
+        "void",
+        "GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
+    (
+        "glNormalPointerEXT",
+        "void",
+        "GLenum type, GLsizei stride, GLsizei count, const void *pointer",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
+    (
+        "glColorPointerEXT",
+        "void",
+        "GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
+    (
+        "glIndexPointerEXT",
+        "void",
+        "GLenum type, GLsizei stride, GLsizei count, const void *pointer",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
+    (
+        "glTexCoordPointerEXT",
+        "void",
+        "GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
+    (
+        "glEdgeFlagPointerEXT",
+        "void",
+        "GLsizei stride, GLsizei count, const GLboolean *pointer",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
+    (
+        "glGetPointervEXT",
+        "void",
+        "GLenum pname, void **params",
+        "GL_EXT_vertex_array",
+        ("appgl::extensions", "extVertexArrayAvailable"),
+    ),
     # GL_NV_alpha_to_coverage_dither_control (its New Procedures and
     # Functions): the dither mode of alpha to coverage, behind the
     # extension's own launch flag (src/extensions/ExtensionAdvertising.h).
@@ -1985,6 +2055,14 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_TASK_SUBROUTINE_UNIFORM_EXT", "0x957F"),
     ("GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_MESH_SHADER_EXT", "0x959E"),
     ("GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT", "0x959F"),
+    # GL_EXT_vertex_array: the count of each array (its New State); the
+    # extension's other tokens are the core values of the same numbers.
+    ("GL_VERTEX_ARRAY_COUNT_EXT", "0x807D"),
+    ("GL_NORMAL_ARRAY_COUNT_EXT", "0x8080"),
+    ("GL_COLOR_ARRAY_COUNT_EXT", "0x8084"),
+    ("GL_INDEX_ARRAY_COUNT_EXT", "0x8087"),
+    ("GL_TEXTURE_COORD_ARRAY_COUNT_EXT", "0x808B"),
+    ("GL_EDGE_FLAG_ARRAY_COUNT_EXT", "0x808D"),
     # GL_NV_alpha_to_coverage_dither_control: the three modes and the state
     # value.
     ("GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV", "0x934D"),
@@ -3335,6 +3413,14 @@ def classify_subsystem(name: str) -> str:
         "glPrimitiveRestart",
         "glVertexAttrib",
         "glVertexBindingDivisor",
+        # GL_EXT_vertex_array's array commands.
+        "glArrayElementEXT",
+        "glColorPointerEXT",
+        "glEdgeFlagPointerEXT",
+        "glIndexPointerEXT",
+        "glNormalPointerEXT",
+        "glTexCoordPointerEXT",
+        "glVertexPointerEXT",
     )
     if name.startswith(draw_prefixes) or contains_any("VertexArray", "VertexAttrib"):
         return "vertex input and drawing"
