@@ -1146,7 +1146,7 @@ bool extFramebufferMultisampleBlitScaledRequested() {
 bool amdFramebufferMultisampleAdvancedRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-amd-framebuffer-multisample-advanced", {},
-        {"APPGL_ADVERTISE_AMD_FRAMEBUFFER_MULTISAMPLE_ADVANCED"}, false);
+        {"APPGL_ADVERTISE_AMD_FRAMEBUFFER_MULTISAMPLE_ADVANCED"}, true);
     return enabled;
 }
 

@@ -287,7 +287,7 @@ bool extFramebufferMultisampleBlitScaledRequested();
 // undefined, appglGetProcAddress resolves the two commands to null, each
 // returns at once if called through its exported symbol, and the six token
 // names are unknown to the Get commands and to GetRenderbufferParameteriv.
-// False unless APPGL_ADVERTISE_AMD_FRAMEBUFFER_MULTISAMPLE_ADVANCED=1.
+// True unless APPGL_ADVERTISE_AMD_FRAMEBUFFER_MULTISAMPLE_ADVANCED=0.
 bool amdFramebufferMultisampleAdvancedRequested();
 
 // GL_ARB_vertex_program and GL_ARB_fragment_program: the assembly program
