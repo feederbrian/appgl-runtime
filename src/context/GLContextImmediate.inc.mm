@@ -7573,6 +7573,47 @@ void GLContext::primitiveRestartIndexCompat(GLuint index, const char* name) {
     impl_->state->setPrimitiveRestartIndex(index);
 }
 
+// Element `element` of a fixed-function client array, read as
+// arrayElementCompat reads it (Impl::readLegacyArrayElement).
+bool GLContext::Impl::readLegacyArrayElement(const LegacyClientArray& array,
+                                             GLuint element,
+                                             GLint componentCount,
+                                             bool normalize,
+                                             float out[4]) {
+    static const float kDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    if (!array.enabled) {
+        return false;
+    }
+    const std::uint8_t* base = nullptr;
+    std::size_t availableBytes = 0;
+    if (array.bufferName != 0) {
+        GLBufferObject* buffer = objects->buffers().get(array.bufferName);
+        if (buffer == nullptr || buffer->shadowBytes.empty()) {
+            return false;
+        }
+        const std::uintptr_t offset =
+            reinterpret_cast<std::uintptr_t>(array.pointer);
+        if (offset > buffer->shadowBytes.size()) {
+            return false;
+        }
+        // The storage of a persistent write mapping, else the shadow.
+        base = bufferBytesForCpuRead(*buffer) + static_cast<std::size_t>(offset);
+        availableBytes = buffer->shadowBytes.size() - static_cast<std::size_t>(offset);
+    } else {
+        if (array.pointer == nullptr) {
+            return false;
+        }
+        base = static_cast<const std::uint8_t*>(array.pointer);
+        availableBytes = std::numeric_limits<std::size_t>::max();
+    }
+    const std::size_t stride = array.stride > 0
+        ? static_cast<std::size_t>(array.stride)
+        : appglLegacyClientArrayElementSize(array.type, componentCount);
+    return appglLegacyClientArrayReadFloatVector(
+        base, availableBytes, element, stride, componentCount, array.type,
+        normalize, kDefaults, out);
+}
+
 // GL 4.6 compatibility section 10.7.4: ArrayElement(i) transfers element
 // i of each enabled array as the commands of the section's pseudocode
 // would: Normal3, Color, SecondaryColor3, FogCoord, MultiTexCoord for
@@ -7612,41 +7653,8 @@ void GLContext::arrayElementCompat(GLint i) {
                            GLint componentCount,
                            bool normalize,
                            float out[4]) -> bool {
-        static const float kDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-        if (!array.enabled) {
-            return false;
-        }
-        const std::uint8_t* base = nullptr;
-        std::size_t availableBytes = 0;
-        if (array.bufferName != 0) {
-            GLBufferObject* buffer =
-                impl_->objects->buffers().get(array.bufferName);
-            if (buffer == nullptr || buffer->shadowBytes.empty()) {
-                return false;
-            }
-            const std::uintptr_t offset =
-                reinterpret_cast<std::uintptr_t>(array.pointer);
-            if (offset > buffer->shadowBytes.size()) {
-                return false;
-            }
-            // The storage of a persistent write mapping, else the shadow.
-            base = impl_->bufferBytesForCpuRead(*buffer) +
-                static_cast<std::size_t>(offset);
-            availableBytes = buffer->shadowBytes.size() -
-                static_cast<std::size_t>(offset);
-        } else {
-            if (array.pointer == nullptr) {
-                return false;
-            }
-            base = static_cast<const std::uint8_t*>(array.pointer);
-            availableBytes = std::numeric_limits<std::size_t>::max();
-        }
-        const std::size_t stride = array.stride > 0
-            ? static_cast<std::size_t>(array.stride)
-            : appglLegacyClientArrayElementSize(array.type, componentCount);
-        return appglLegacyClientArrayReadFloatVector(
-            base, availableBytes, element, stride, componentCount, array.type,
-            normalize, kDefaults, out);
+        return impl_->readLegacyArrayElement(array, element, componentCount,
+                                             normalize, out);
     };
     float value[4] = {};
     if (readElement(impl_->legacyNormalArray, 3, true, value)) {
@@ -11949,25 +11957,81 @@ void GLContext::callListCompat(GLuint list) {
                     command.drawVertices.empty()) {
                     break;
                 }
-                beginImmediate(command.enumValue);
-                if (!impl_->immediate.active) {
-                    break;
-                }
-                for (const auto& vertex : command.drawVertices) {
-                    if (command.drawClientArrayHasColor) {
-                        immediateColor(vertex.color[0], vertex.color[1],
-                                       vertex.color[2], vertex.color[3]);
+                {
+                    // Section 10.4: the current value of an attribute whose array
+                    // the draw transfers is unaffected by the draw. The vertices
+                    // are drawn by the commands that set those values, which are
+                    // put back when the primitive ends.
+                    const auto savedColor = std::to_array(impl_->immediate.currentColor);
+                    const auto savedTexcoord = std::to_array(impl_->immediate.currentTexcoord);
+                    const auto savedTexcoords = impl_->fixedFunctionCurrentTexcoords;
+                    const auto savedNormal = std::to_array(impl_->lighting.currentNormal);
+                    const auto savedSecondaryColor =
+                        std::to_array(impl_->fixedFunctionCurrentSecondaryColor);
+                    const GLfloat savedFogCoord = impl_->fixedFunctionCurrentFogCoord;
+                    const bool savedEdgeFlag = impl_->immediate.currentEdgeFlag;
+                    beginImmediate(command.enumValue);
+                    if (!impl_->immediate.active) {
+                        break;
                     }
-                    if (command.drawClientArrayHasTexCoord) {
-                        immediateTexCoord(0, vertex.texcoord[0],
-                                          vertex.texcoord[1],
-                                          vertex.texcoord[2],
-                                          vertex.texcoord[3]);
+                    {
+                        // Each vertex's attributes in the order of its
+                        // ArrayElement commands (section 10.7.4).
+                        using Command = Impl::DisplayListCommand;
+                        const std::uint32_t mask = command.drawAttributeMask;
+                        const std::size_t stride = Command::drawAttributeStride(mask);
+                        for (std::size_t i = 0; i < command.drawVertices.size(); ++i) {
+                            const auto& vertex = command.drawVertices[i];
+                            const float* attribute = stride == 0
+                                ? nullptr
+                                : command.drawAttributes.data() + i * stride;
+                            if ((mask & Command::kDrawNormal) != 0) {
+                                setNormalCompat(attribute[0], attribute[1], attribute[2]);
+                                attribute += 3;
+                            }
+                            if (command.drawClientArrayHasColor) {
+                                immediateColor(vertex.color[0], vertex.color[1],
+                                               vertex.color[2], vertex.color[3]);
+                            }
+                            if ((mask & Command::kDrawSecondaryColor) != 0) {
+                                setSecondaryColorCompat(attribute[0], attribute[1], attribute[2]);
+                                attribute += 3;
+                            }
+                            if ((mask & Command::kDrawFogCoord) != 0) {
+                                immediateFogCoord(attribute[0]);
+                                attribute += 1;
+                            }
+                            if (command.drawClientArrayHasTexCoord) {
+                                immediateTexCoord(0, vertex.texcoord[0],
+                                                  vertex.texcoord[1],
+                                                  vertex.texcoord[2],
+                                                  vertex.texcoord[3]);
+                            }
+                            for (unsigned int unit = 1; unit < MatrixStateMirror::kMaxTextureUnits; ++unit) {
+                                if ((mask & Command::drawTexCoordUnit(unit)) != 0) {
+                                    immediateTexCoord(unit, attribute[0], attribute[1],
+                                                      attribute[2], attribute[3]);
+                                    attribute += 4;
+                                }
+                            }
+                            if ((mask & Command::kDrawEdgeFlag) != 0) {
+                                immediateEdgeFlag(attribute[0] != 0.0f);
+                            }
+                            immediateVertex(vertex.position[0], vertex.position[1],
+                                            vertex.position[2], vertex.position[3]);
+                        }
                     }
-                    immediateVertex(vertex.position[0], vertex.position[1],
-                                    vertex.position[2], vertex.position[3]);
+                    endImmediate();
+                    std::copy(savedColor.begin(), savedColor.end(), impl_->immediate.currentColor);
+                    std::copy(savedTexcoord.begin(), savedTexcoord.end(),
+                              impl_->immediate.currentTexcoord);
+                    impl_->fixedFunctionCurrentTexcoords = savedTexcoords;
+                    std::copy(savedNormal.begin(), savedNormal.end(), impl_->lighting.currentNormal);
+                    std::copy(savedSecondaryColor.begin(), savedSecondaryColor.end(),
+                              impl_->fixedFunctionCurrentSecondaryColor);
+                    impl_->fixedFunctionCurrentFogCoord = savedFogCoord;
+                    impl_->immediate.currentEdgeFlag = savedEdgeFlag;
                 }
-                endImmediate();
                 break;
             case Impl::DisplayListCommand::Kind::DrawArraysCall:
                 if (impl_->immediate.active) {
@@ -12815,30 +12879,22 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
     // captured-vertex form goes through immediate mode, which has no
     // tessellation.
     if (appglCompatProfileEnabled() && count > 0 && mode != GL_PATCHES) {
+        // Section 21.4: the command keeps the elements it transfers from the
+        // fixed-function arrays, read when it is compiled as ArrayElement
+        // reads them (section 10.7.4, readLegacyArrayElement): the vertex,
+        // normal, colour, secondary colour, fog coordinate, texture
+        // coordinate and edge flag arrays, each of any type its command
+        // accepts. The call of the list draws them with immediate mode as
+        // their ArrayElement commands would. Texture unit 0's coordinates
+        // come from array 0, not from the array CLIENT_ACTIVE_TEXTURE
+        // selects.
+        using Command = Impl::DisplayListCommand;
+        auto hasSource = [](const Impl::LegacyClientArray& array) {
+            return array.enabled &&
+                   (array.pointer != nullptr || array.bufferName != 0);
+        };
         const auto& vertexArray = impl_->legacyVertexArray;
-        const auto& colorArray = impl_->legacyColorArray;
-        // Texture unit 0's coordinates come from array 0 (GL 4.6
-        // compatibility section 10.7.4), not from the array
-        // CLIENT_ACTIVE_TEXTURE selects.
-        const auto& texCoordArray = impl_->legacyTexCoordArrays[0];
-        const bool colorArrayHasSource =
-            colorArray.pointer != nullptr || colorArray.bufferName != 0;
-        const bool colorArrayUsable =
-            colorArray.enabled &&
-            colorArrayHasSource &&
-            colorArray.type == GL_FLOAT &&
-            colorArray.size >= 3 && colorArray.size <= 4;
-        const bool texCoordArrayHasSource =
-            texCoordArray.pointer != nullptr || texCoordArray.bufferName != 0;
-        const bool texCoordArrayUsable =
-            texCoordArray.enabled &&
-            texCoordArrayHasSource &&
-            texCoordArray.type == GL_FLOAT &&
-            texCoordArray.size >= 1 && texCoordArray.size <= 4;
-
-        if (vertexArray.enabled &&
-            (vertexArray.pointer != nullptr || vertexArray.bufferName != 0) &&
-            vertexArray.type == GL_FLOAT &&
+        if (hasSource(vertexArray) &&
             vertexArray.size >= 2 && vertexArray.size <= 4) {
             legacyCaptureAttempted = true;
             const std::uint8_t* indexBase = nullptr;
@@ -12903,64 +12959,49 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                 }
             }
 
-            const std::size_t vertexStride = vertexArray.stride > 0
-                ? static_cast<std::size_t>(vertexArray.stride)
-                : static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat);
-            const std::size_t colorStride = colorArray.stride > 0
-                ? static_cast<std::size_t>(colorArray.stride)
-                : static_cast<std::size_t>(colorArray.size) * sizeof(GLfloat);
-            const std::size_t texCoordStride = texCoordArray.stride > 0
-                ? static_cast<std::size_t>(texCoordArray.stride)
-                : static_cast<std::size_t>(texCoordArray.size) * sizeof(GLfloat);
-
-            auto resolveArraySource = [&](const Impl::LegacyClientArray& array,
-                                          const char* label,
-                                          const std::uint8_t*& base,
-                                          std::size_t& availableBytes) -> bool {
-                if (array.bufferName != 0) {
-                    GLBufferObject* buffer =
-                        impl_->objects->buffers().get(array.bufferName);
-                    if (buffer == nullptr || buffer->shadowBytes.empty()) {
-                        return false;
-                    }
-                    const std::uintptr_t offset =
-                        reinterpret_cast<std::uintptr_t>(array.pointer);
-                    if (offset > buffer->shadowBytes.size()) {
-                        pushError(GL_INVALID_OPERATION, label,
-                                  "legacy client array VBO offset is outside buffer storage");
-                        return false;
-                    }
-                    // The storage of a persistent write mapping, else the
-                    // shadow.
-                    base = impl_->bufferBytesForCpuRead(*buffer) + static_cast<std::size_t>(offset);
-                    availableBytes = buffer->shadowBytes.size() - static_cast<std::size_t>(offset);
-                    return true;
+            const auto& colorArray = impl_->legacyColorArray;
+            const auto& secondaryColorArray = impl_->legacySecondaryColorArray;
+            const auto& normalArray = impl_->legacyNormalArray;
+            const auto& fogCoordArray = impl_->legacyFogCoordArray;
+            const auto& edgeFlagArray = impl_->legacyEdgeFlagArray;
+            const auto& texCoordArrays = impl_->legacyTexCoordArrays;
+            const bool withColor = hasSource(colorArray);
+            const bool withTexCoord0 = hasSource(texCoordArrays[0]);
+            std::uint32_t attributeMask = 0;
+            if (hasSource(normalArray)) {
+                attributeMask |= Command::kDrawNormal;
+            }
+            if (hasSource(secondaryColorArray)) {
+                attributeMask |= Command::kDrawSecondaryColor;
+            }
+            if (hasSource(fogCoordArray)) {
+                attributeMask |= Command::kDrawFogCoord;
+            }
+            for (unsigned int unit = 1; unit < texCoordArrays.size(); ++unit) {
+                if (hasSource(texCoordArrays[unit])) {
+                    attributeMask |= Command::drawTexCoordUnit(unit);
                 }
-                if (array.pointer == nullptr) {
+            }
+            if (hasSource(edgeFlagArray)) {
+                attributeMask |= Command::kDrawEdgeFlag;
+            }
+            // A colour array of the size BGRA holds blue, green, red and
+            // alpha in that order.
+            auto readColor = [&](const Impl::LegacyClientArray& array,
+                                 GLint plainSize, GLuint element,
+                                 float out[4]) -> bool {
+                const bool bgra = array.size == GL_BGRA;
+                if (!impl_->readLegacyArrayElement(array, element,
+                                                   bgra ? 4 : plainSize,
+                                                   true, out)) {
                     return false;
                 }
-                base = static_cast<const std::uint8_t*>(array.pointer);
-                availableBytes = static_cast<std::size_t>(-1);
+                if (bgra) {
+                    std::swap(out[0], out[2]);
+                }
                 return true;
             };
-
-            const std::uint8_t* vertexBase = nullptr;
-            std::size_t vertexAvailableBytes = 0;
-            bool captureOk = indexSourceOk &&
-                resolveArraySource(vertexArray, "glVertexPointer",
-                                   vertexBase, vertexAvailableBytes);
-            const std::uint8_t* colorBase = nullptr;
-            std::size_t colorAvailableBytes = 0;
-            if (captureOk && colorArrayUsable) {
-                captureOk = resolveArraySource(colorArray, "glColorPointer",
-                                               colorBase, colorAvailableBytes);
-            }
-            const std::uint8_t* texCoordBase = nullptr;
-            std::size_t texCoordAvailableBytes = 0;
-            if (captureOk && texCoordArrayUsable) {
-                captureOk = resolveArraySource(texCoordArray, "glTexCoordPointer",
-                                               texCoordBase, texCoordAvailableBytes);
-            }
+            bool captureOk = indexSourceOk;
 
             auto indexAt = [&](GLsizei i, GLuint& out) -> bool {
                 if (indexType == 0) {
@@ -13004,7 +13045,10 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                                                     restartValue);
             if (captureOk) {
                 command.drawVertices.reserve(static_cast<std::size_t>(count));
-                for (GLsizei i = 0; i < count; ++i) {
+                command.drawAttributes.reserve(
+                    static_cast<std::size_t>(count) *
+                    Command::drawAttributeStride(attributeMask));
+                for (GLsizei i = 0; i < count && captureOk; ++i) {
                     GLuint srcIndex = 0;
                     if (!indexAt(i, srcIndex)) {
                         captureOk = false;
@@ -13014,77 +13058,67 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                         captureSegmentEnds.push_back(command.drawVertices.size());
                         continue;
                     }
-                    const std::size_t vertexOffset =
-                        static_cast<std::size_t>(srcIndex) * vertexStride;
-                    const std::size_t vertexNeed =
-                        static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat);
-                    if (vertexOffset > vertexAvailableBytes ||
-                        vertexNeed > vertexAvailableBytes - vertexOffset) {
-                        captureOk = false;
-                        break;
-                    }
-                    const auto* vp =
-                        reinterpret_cast<const GLfloat*>(vertexBase + vertexOffset);
-
-                    const GLfloat* cp = nullptr;
-                    if (colorArrayUsable) {
-                        const std::size_t colorOffset =
-                            static_cast<std::size_t>(srcIndex) * colorStride;
-                        const std::size_t colorNeed =
-                            static_cast<std::size_t>(colorArray.size) * sizeof(GLfloat);
-                        if (colorOffset > colorAvailableBytes ||
-                            colorNeed > colorAvailableBytes - colorOffset) {
-                            captureOk = false;
-                            break;
-                        }
-                        cp = reinterpret_cast<const GLfloat*>(colorBase + colorOffset);
-                    }
-
-                    const GLfloat* tp = nullptr;
-                    if (texCoordArrayUsable) {
-                        const std::size_t texCoordOffset =
-                            static_cast<std::size_t>(srcIndex) * texCoordStride;
-                        const std::size_t texCoordNeed =
-                            static_cast<std::size_t>(texCoordArray.size) * sizeof(GLfloat);
-                        if (texCoordOffset > texCoordAvailableBytes ||
-                            texCoordNeed > texCoordAvailableBytes - texCoordOffset) {
-                            captureOk = false;
-                            break;
-                        }
-                        tp = reinterpret_cast<const GLfloat*>(texCoordBase + texCoordOffset);
-                    }
-
                     Impl::ImmediateModeVertex v{};
-                    v.position[0] = vp[0];
-                    v.position[1] = vp[1];
-                    v.position[2] = vertexArray.size >= 3 ? vp[2] : 0.0f;
-                    v.position[3] = vertexArray.size >= 4 ? vp[3] : 1.0f;
-                    if (cp != nullptr) {
-                        v.color[0] = cp[0];
-                        v.color[1] = cp[1];
-                        v.color[2] = cp[2];
-                        v.color[3] = colorArray.size >= 4 ? cp[3] : 1.0f;
+                    captureOk = impl_->readLegacyArrayElement(
+                        vertexArray, srcIndex, vertexArray.size, false, v.position);
+                    if (captureOk && withColor) {
+                        captureOk = readColor(colorArray, colorArray.size, srcIndex, v.color);
                     }
-                    if (tp != nullptr) {
-                        v.texcoord[0] = tp[0];
-                        v.texcoord[1] = texCoordArray.size >= 2 ? tp[1] : 0.0f;
-                        v.texcoord[2] = texCoordArray.size >= 3 ? tp[2] : 0.0f;
-                        v.texcoord[3] = texCoordArray.size >= 4 ? tp[3] : 1.0f;
+                    if (captureOk && withTexCoord0) {
+                        captureOk = impl_->readLegacyArrayElement(
+                            texCoordArrays[0], srcIndex, texCoordArrays[0].size,
+                            false, v.texcoord);
                     }
-                    command.drawVertices.push_back(v);
+                    float value[4] = {};
+                    auto keep = [&](std::size_t components) {
+                        command.drawAttributes.insert(command.drawAttributes.end(),
+                                                      value, value + components);
+                    };
+                    if (captureOk && (attributeMask & Command::kDrawNormal) != 0) {
+                        captureOk = impl_->readLegacyArrayElement(
+                            normalArray, srcIndex, 3, true, value);
+                        keep(3);
+                    }
+                    if (captureOk && (attributeMask & Command::kDrawSecondaryColor) != 0) {
+                        captureOk = readColor(secondaryColorArray, 3, srcIndex, value);
+                        keep(3);
+                    }
+                    if (captureOk && (attributeMask & Command::kDrawFogCoord) != 0) {
+                        captureOk = impl_->readLegacyArrayElement(
+                            fogCoordArray, srcIndex, 1, false, value);
+                        keep(1);
+                    }
+                    for (unsigned int unit = 1; captureOk && unit < texCoordArrays.size(); ++unit) {
+                        if ((attributeMask & Command::drawTexCoordUnit(unit)) != 0) {
+                            captureOk = impl_->readLegacyArrayElement(
+                                texCoordArrays[unit], srcIndex,
+                                texCoordArrays[unit].size, false, value);
+                            keep(4);
+                        }
+                    }
+                    if (captureOk && (attributeMask & Command::kDrawEdgeFlag) != 0) {
+                        captureOk = impl_->readLegacyArrayElement(
+                            edgeFlagArray, srcIndex, 1, false, value);
+                        value[0] = value[0] != 0.0f ? 1.0f : 0.0f;
+                        keep(1);
+                    }
+                    if (captureOk) {
+                        command.drawVertices.push_back(v);
+                    }
                 }
             }
 
             if (captureOk) {
                 command.drawClientArrayValid = true;
-                command.drawClientArrayHasColor = colorArrayUsable;
-                command.drawClientArrayHasTexCoord = texCoordArrayUsable;
+                command.drawClientArrayHasColor = withColor;
+                command.drawClientArrayHasTexCoord = withTexCoord0;
+                command.drawAttributeMask = attributeMask;
             } else {
                 command.drawVertices.clear();
+                command.drawAttributes.clear();
             }
         }
     }
-
     if (!legacyCaptureAttempted) {
         Impl::DisplayListCommand replayCommand;
         replayCommand.kind = (indexType == 0)
@@ -13177,6 +13211,13 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                         static_cast<std::ptrdiff_t>(segmentStart),
                     command.drawVertices.begin() +
                         static_cast<std::ptrdiff_t>(segmentEnd));
+                const std::size_t stride =
+                    Impl::DisplayListCommand::drawAttributeStride(command.drawAttributeMask);
+                segment.drawAttributes.assign(
+                    command.drawAttributes.begin() +
+                        static_cast<std::ptrdiff_t>(segmentStart * stride),
+                    command.drawAttributes.begin() +
+                        static_cast<std::ptrdiff_t>(segmentEnd * stride));
                 impl_->displayLists.compileCommands.push_back(std::move(segment));
             }
             segmentStart = segmentEnd;

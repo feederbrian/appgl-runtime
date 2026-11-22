@@ -44681,6 +44681,15 @@ fragment float4 appgl_scaled_resolve_array_fs(
     // transfer a fixed-function array, a double array, or an element that
     // cannot be read. Client memory is read only where the flags allow it;
     // a buffer object is read as GetBufferSubData reads it.
+    // Element `element` of a fixed-function client array as ArrayElement
+    // reads it (GL 4.6 compatibility section 10.7.4): from the buffer object
+    // bound to the array when there is one, else from client memory, each
+    // component converted as the array's command converts its type, the
+    // integer ones normalized when `normalize` is set (normals and colours).
+    // False when the array is disabled or the element cannot be read.
+    bool readLegacyArrayElement(const LegacyClientArray& array, GLuint element,
+                                GLint componentCount, bool normalize,
+                                float out[4]);
     bool captureDisplayListDraw(GLint first, GLsizei count,
                                 const void* indices, GLenum indexType,
                                 bool readClientArrays, bool readClientIndices,
@@ -44780,6 +44789,34 @@ fragment float4 appgl_scaled_resolve_array_fs(
         std::vector<std::uint64_t> uniformWords64;   // 64-bit integer uniforms, both signednesses
         bool uniformSigned64 = false;
         std::vector<ImmediateModeVertex> drawVertices;
+        // A DrawClientArrays command compiled from the fixed-function arrays:
+        // for each vertex of drawVertices (its position, colour and unit 0
+        // coordinates) the other conventional attributes the command
+        // transferred, read when it was compiled, in the order ArrayElement
+        // issues them (section 10.7.4): the normal (3 values), the secondary
+        // colour (3), the fog coordinate (1), the coordinates of each unit
+        // from 1 up that has an array (4), the edge flag (1, 0 or 1).
+        // drawAttributeMask names the attributes present.
+        static constexpr std::uint32_t kDrawNormal = 1u << 0;
+        static constexpr std::uint32_t kDrawSecondaryColor = 1u << 1;
+        static constexpr std::uint32_t kDrawFogCoord = 1u << 2;
+        static constexpr std::uint32_t kDrawEdgeFlag = 1u << 3;
+        static constexpr std::uint32_t drawTexCoordUnit(unsigned int unit) {
+            return 1u << (8u + unit);
+        }
+        static std::size_t drawAttributeStride(std::uint32_t mask) {
+            std::size_t stride = 0;
+            stride += (mask & kDrawNormal) != 0 ? 3u : 0u;
+            stride += (mask & kDrawSecondaryColor) != 0 ? 3u : 0u;
+            stride += (mask & kDrawFogCoord) != 0 ? 1u : 0u;
+            stride += (mask & kDrawEdgeFlag) != 0 ? 1u : 0u;
+            for (unsigned int unit = 1; unit < MatrixStateMirror::kMaxTextureUnits; ++unit) {
+                stride += (mask & drawTexCoordUnit(unit)) != 0 ? 4u : 0u;
+            }
+            return stride;
+        }
+        std::vector<float> drawAttributes;
+        std::uint32_t drawAttributeMask = 0;
         std::function<void(GLContext&)> callback;
         // A DrawArraysCall or DrawElementsCall: the elements it read from
         // its generic arrays when it was compiled.
