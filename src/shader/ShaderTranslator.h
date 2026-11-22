@@ -349,6 +349,13 @@ struct ShaderReflection {
     bool usesFragmentShadingRateBuiltins = false;
     bool usesFp64 = false;
     bool fp64TranslationActive = false;
+    // The stage writes memory other invocations and later commands can read,
+    // by its instructions: a store or an atomic operation through a storage
+    // buffer (atomic counters among them), an image store or an image atomic,
+    // or a storage image handed to a function call (a use the scan does not
+    // follow). A fragment stage that does is drawn at one invocation per pixel
+    // where GL rasterizes a multisample target without multisampling.
+    bool writesBuffersOrImages = false;
     // F74 vertex pulling: number of pulled inputs, and the vertex-stage buffer
     // slots of the descriptor table and of each pulled input's source buffer.
     std::uint8_t vertexPullCount = 0;

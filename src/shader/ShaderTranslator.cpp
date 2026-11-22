@@ -294,6 +294,9 @@ struct StorageImageAccessVariables {
 
 struct StorageBufferAccessVariables {
     std::unordered_set<std::uint32_t> writes;
+    // Buffers a floating-point atomic operation acts on, kept apart from
+    // the writes above, which name the buffers a draw marks as written.
+    std::unordered_set<std::uint32_t> floatAtomics;
 };
 
 template <typename ResourceList>
@@ -934,6 +937,16 @@ StorageBufferAccessVariables storageBufferAccessVariables(
             case spv::OpAtomicXor:
                 if (length >= 4) {
                     markWrite(inst[3]);
+                }
+                break;
+            case spv::OpAtomicFAddEXT:
+            case spv::OpAtomicFMinEXT:
+            case spv::OpAtomicFMaxEXT:
+                if (length >= 4) {
+                    const std::uint32_t base = baseFor(inst[3]);
+                    if (storageIds.find(base) != storageIds.end()) {
+                        access.floatAtomics.insert(base);
+                    }
                 }
                 break;
             default:
@@ -19472,6 +19485,17 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             rb.byteSize = (rb.byteSize + 15) & ~std::size_t(15);
             result.storageBuffers.push_back(std::move(rb));
         }
+
+        // The stores and atomic operations of the module: the scan of the
+        // storage buffers covers the counter blocks too, and a binary module's
+        // counters in the AtomicCounter storage class count as written.
+        result.writesBuffersOrImages =
+            !ssboAccesses.writes.empty() ||
+            !ssboAccesses.floatAtomics.empty() ||
+            !storageImageAccesses.writes.empty() ||
+            !storageImageAccesses.atomics.empty() ||
+            !storageImageAccesses.passed.empty() ||
+            !resources.atomic_counters.empty();
 
         // ARB_gl_spirv atomic counters: a binary module declares them in the
         // AtomicCounter storage class with Binding and Offset decorations.
