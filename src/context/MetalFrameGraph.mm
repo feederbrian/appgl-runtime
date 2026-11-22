@@ -4801,6 +4801,140 @@ static bool translatedDrawTakesClipControlEpilogue(
         (info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE);
 }
 
+// GL 4.6 core section 14.4.1: a point produces "a fragment for each
+// framebuffer pixel whose center lies inside a square centered at the
+// point's (xw, yw), with side length equal to the current point size". For
+// a point of size 1 the two centres beside a window coordinate that is an
+// integer lie on the square's edges, which the text leaves open; the
+// compatibility profile's section 14.4.1 truncates such a point in its
+// default state, so its one fragment is the pixel (floor(xw), floor(yw)):
+// the pixel above and to the right of the edge in window coordinates.
+// Metal decides those centres by a rule of its own, which can take the
+// pixel on the other side. So a point of size 1 whose window coordinate on an
+// axis lies within half a step of the published subpixel precision
+// (SUBPIXEL_BITS 4: 1/32 of a pixel) of a pixel edge is moved on that axis
+// to the centre of the pixel the truncation names, where any rasterization
+// rule takes that pixel alone; every other point keeps its position, and a
+// point of another size is not moved.
+// The move is written before each `return out;` of the entry function,
+// after every other statement, from the position and the size the function
+// hands to the rasterizer. It needs the width and height of the viewport
+// the draw sets (the move does not depend on the viewport's whole-pixel
+// origin) and whether the target's rows run with GL's window rows or
+// against them, both written into the text. An empty string when the text
+// moves its points already, or when its entry function, its [[position]]
+// or [[point_size]] output or its returns are not found.
+static constexpr const char kPointPixelCentreMarker[] =
+    "// Move a point of size 1 off a pixel edge";
+
+static std::string translatedVertexMslWithPointPixelCentre(
+    const std::string& vertexMSL,
+    GLsizei viewportWidth,
+    GLsizei viewportHeight,
+    bool rowsRunWithWindow)
+{
+    if (viewportWidth <= 0 || viewportHeight <= 0 ||
+        vertexMSL.find(kPointPixelCentreMarker) != std::string::npos) {
+        return std::string();
+    }
+    auto memberBefore = [&vertexMSL](std::size_t attribute) {
+        std::size_t end = attribute;
+        while (end > 0 && vertexMSL[end - 1] == ' ') {
+            --end;
+        }
+        std::size_t begin = end;
+        while (begin > 0 &&
+               (std::isalnum(static_cast<unsigned char>(vertexMSL[begin - 1])) ||
+                vertexMSL[begin - 1] == '_')) {
+            --begin;
+        }
+        return vertexMSL.substr(begin, end - begin);
+    };
+    // The members that carry [[position]] (or [[position, invariant]]) and
+    // [[point_size]] in the output structure.
+    std::string position;
+    for (std::size_t attribute = vertexMSL.find("[[position");
+         attribute != std::string::npos && attribute + 10 < vertexMSL.size();
+         attribute = vertexMSL.find("[[position", attribute + 1)) {
+        if (vertexMSL[attribute + 10] == ']' ||
+            vertexMSL[attribute + 10] == ',') {
+            position = memberBefore(attribute);
+            break;
+        }
+    }
+    const std::size_t sizeAttribute = vertexMSL.find("[[point_size]]");
+    const std::string size = sizeAttribute == std::string::npos
+        ? std::string()
+        : memberBefore(sizeAttribute);
+    std::size_t bodyBegin = std::string::npos;
+    std::size_t bodyEnd = std::string::npos;
+    if (position.empty() || size.empty() ||
+        !translatedVertexMslEntryBody(vertexMSL, bodyBegin, bodyEnd)) {
+        return std::string();
+    }
+    char halfExtent[96];
+    std::snprintf(halfExtent, sizeof(halfExtent), "float2(%.9g, %.9g)",
+                  static_cast<double>(viewportWidth) * 0.5,
+                  static_cast<double>(viewportHeight) * 0.5);
+    const std::string p = "out." + position;
+    std::string rewritten;
+    rewritten.reserve(vertexMSL.size() + 1024);
+    std::size_t copied = 0;
+    bool inserted = false;
+    for (std::size_t at = vertexMSL.find("return out;", bodyBegin);
+         at != std::string::npos && at < bodyEnd;
+         at = vertexMSL.find("return out;", at + 1)) {
+        const std::size_t newline = vertexMSL.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        const std::string indent = vertexMSL.substr(lineBegin, at - lineBegin);
+        // A return that does not begin its line (`if (c) return out;`)
+        // leaves the whole text as it is: the move would not be under the
+        // same condition.
+        if (indent.find_first_not_of(" \t") != std::string::npos) {
+            return std::string();
+        }
+        rewritten.append(vertexMSL, copied, at - copied);
+        rewritten += "{       " + std::string(kPointPixelCentreMarker) + "\n" +
+            indent + "    const float _appglPtW = " + p + ".w;\n" +
+            indent + "    if (out." + size + " == 1.0f && _appglPtW > 0.0f) {\n" +
+            indent + "        const float2 _appglPtHalf = " + halfExtent + ";\n" +
+            indent + "        const float2 _appglPtU = float2(" + p +
+                ".x / _appglPtW + 1.0f, 1.0f - " + p +
+                ".y / _appglPtW) * _appglPtHalf;\n" +
+            indent + "        const float2 _appglPtJ = rint(_appglPtU);\n" +
+            indent + "        if (abs(_appglPtU.x - _appglPtJ.x) <= 0.03125f) {\n" +
+            indent + "            " + p + ".x = ((_appglPtJ.x + 0.5f) / _appglPtHalf.x - 1.0f) * _appglPtW;\n" +
+            indent + "        }\n" +
+            indent + "        if (abs(_appglPtU.y - _appglPtJ.y) <= 0.03125f) {\n" +
+            indent + "            " + p + ".y = (1.0f - (_appglPtJ.y " +
+                (rowsRunWithWindow ? "+" : "-") +
+                " 0.5f) / _appglPtHalf.y) * _appglPtW;\n" +
+            indent + "        }\n" +
+            indent + "    }\n" +
+            indent + "}\n" + indent;
+        copied = at;
+        inserted = true;
+    }
+    if (!inserted) {
+        return std::string();
+    }
+    rewritten.append(vertexMSL, copied, std::string::npos);
+    return rewritten;
+}
+
+// A translated draw of points with one viewport, which the serial encoder
+// draws through translatedVertexMslWithPointPixelCentre's text at a target
+// that stores one sample. The batched encoders draw the program's own text,
+// so such a draw stays on the serial encoder.
+static bool translatedDrawMovesPointsOffPixelEdges(
+    const TranslatedDrawInfo& info)
+{
+    return info.mode == GL_POINTS && !info.rasterizerDiscard &&
+        info.vertexMSL != nullptr && info.viewportArrayCount <= 1 &&
+        info.viewportWidth > 0 && info.viewportHeight > 0;
+}
+
 static bool translatedDrawUsesSimpleMetalPrimitive(GLenum mode) {
     switch (mode) {
         case GL_POINTS:
@@ -5023,6 +5157,12 @@ static bool translatedDrawParallelCaptureEligible(
     if (!info.vertexClipDistancesFollowEnables && info.vertexMSL != nullptr &&
         translatedVertexMslDisabledClipDistances(
             *info.vertexMSL, info.clipDistanceEnableMask) != 0u) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return false;
+    }
+    // The same for a draw of points, whose points of size 1 on a pixel edge
+    // the serial encoder moves (translatedVertexMslWithPointPixelCentre).
+    if (translatedDrawMovesPointsOffPixelEdges(info)) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return false;
     }
@@ -17442,6 +17582,63 @@ struct MetalFrameGraph::Impl {
         ScopedOwnedObjCObject advancedBlendSourceCopyRelease;
         id<MTLTexture> advancedBlendSourceCopyTexture = nil;
 
+        // GL 4.6 core section 14.4.1: at a target that stores one sample
+        // (single-sample rasterization, section 14.3.1) a point of size 1
+        // on a pixel edge is drawn into the pixel the compatibility
+        // profile's truncation names (translatedVertexMslWithPointPixelCentre).
+        // The variant takes the width and height of the viewport set below
+        // (limited to the target under the vertex function's Y mirror, as
+        // there) and whether the target's rows run with GL's window rows:
+        // they do under that mirror and under the UPPER_LEFT origin outside
+        // it, and run against them otherwise. It lives in this frame, as the
+        // clip-space epilogue's does, keys its own pipeline and keeps no plan.
+        std::string pointPixelCentreVertexMSL;
+        bool pointPixelCentreVertexRewritten = false;
+        ClipControlVertexRestore pointPixelCentreVertexRestore{info};
+        if (translatedDrawMovesPointsOffPixelEdges(info) &&
+            attachmentSampleCount <= 1) {
+            const bool rowsFollowWindow =
+                clipControlYSignBufferSlot(info.vertexMSL) >= 0 &&
+                info.clipControlYSignFixupEnabled &&
+                !info.stencilTestEnabled;
+            GLsizei pointViewportWidth = info.viewportWidth;
+            GLsizei pointViewportHeight = info.viewportHeight;
+            if (rowsFollowWindow && !appglCompatProfileEnabled()) {
+                const GLint targetWidth = (isFBODraw && info.fboWidth > 0)
+                    ? static_cast<GLint>(info.fboWidth)
+                    : (colorTexture != nil ? static_cast<GLint>(colorTexture.width) : 0);
+                const GLint targetHeight = (isFBODraw && info.fboHeight > 0)
+                    ? static_cast<GLint>(info.fboHeight)
+                    : (colorTexture != nil ? static_cast<GLint>(colorTexture.height) : 0);
+                pointViewportWidth = std::min<GLsizei>(
+                    pointViewportWidth,
+                    std::max<GLint>(0, targetWidth - std::max<GLint>(0, info.viewportX)));
+                pointViewportHeight = std::min<GLsizei>(
+                    pointViewportHeight,
+                    std::max<GLint>(0, targetHeight - std::max<GLint>(0, info.viewportY)));
+            }
+            const bool rowsAgainstWindow =
+                !rowsFollowWindow &&
+                (info.clipOrigin != GL_UPPER_LEFT || upperLeftInClipSpace);
+            pointPixelCentreVertexMSL = translatedVertexMslWithPointPixelCentre(
+                *info.vertexMSL, pointViewportWidth, pointViewportHeight,
+                !rowsAgainstWindow);
+            if (!pointPixelCentreVertexMSL.empty()) {
+                pointPixelCentreVertexRestore.vertexMSL = info.vertexMSL;
+                pointPixelCentreVertexRestore.programMslVolatile =
+                    info.programMslVolatile;
+                pointPixelCentreVertexRestore.metalVertexFunction =
+                    info.metalVertexFunction;
+                pointPixelCentreVertexRestore.metalVertexFunctionOut =
+                    info.metalVertexFunctionOut;
+                info.vertexMSL = &pointPixelCentreVertexMSL;
+                info.programMslVolatile = true;
+                info.metalVertexFunction = nullptr;
+                info.metalVertexFunctionOut = nullptr;
+                pointPixelCentreVertexRewritten = true;
+            }
+        }
+
         // Step 7-3: argument-buffer mode. When APPGL_ENABLE_ARGUMENT_BUFFERS
         // is set, the fragment/vertex shader was compiled to read resources
         // through `constant spvDescriptorSetBuffer0& spvDescriptorSet0
@@ -17514,6 +17711,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("depth_clamp");
             } else if (depthClampPlaneVertexRewritten) {
                 rejectTranslatedPlan("depth_clamp_plane");
+            } else if (pointPixelCentreVertexRewritten) {
+                rejectTranslatedPlan("point_pixel_centre");
             } else if (depthStencilReadRewritten) {
                 rejectTranslatedPlan("depth_stencil_read");
             } else if (postDepthStencilRewritten) {
@@ -17625,7 +17824,8 @@ struct MetalFrameGraph::Impl {
         // keeps no plan, as the depth clamp and two-sample border variants
         // do: a later draw of the same key without that state would take the
         // variant's pipeline from it. The depth clamp plane's vertex variant
-        // keeps none either.
+        // keeps none either, nor does the variant that moves points off pixel
+        // edges (its text holds the viewport's size).
         const char* const unkeyedFragmentVariant =
             alphaTestFragmentRewritten ? "alpha_test"
             : coordReplaceFragmentRewritten ? "coord_replace"
@@ -17634,6 +17834,7 @@ struct MetalFrameGraph::Impl {
             : postDepthStencilRewritten ? "post_depth_stencil"
             : windowRectanglesFragmentRewritten ? "window_rectangles"
             : depthClampPlaneVertexRewritten ? "depth_clamp_plane"
+            : pointPixelCentreVertexRewritten ? "point_pixel_centre"
             : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
