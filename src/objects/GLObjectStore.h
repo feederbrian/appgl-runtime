@@ -303,6 +303,16 @@ struct GLTextureImageLevel {
     // This is deliberately level-local: uploaded and rendered mips can
     // coexist in the same texture object.
     bool framebufferYFlipped = false;
+    // True while the level holds no texel whose row order matters: from an
+    // allocation without data (TexImage with no pixels, TexStorage) until
+    // a writer stores texels in it, and after a clear that set every texel
+    // of it to one value. Its texels read the same in either row order, so
+    // a lookup of a range of levels that takes one order for them all
+    // needs no order of such a level, and a writer may store the level in
+    // its own order and record it there (framebufferYFlipped above names
+    // the order; its setter clears this). Kept for depth and stencil
+    // levels.
+    bool rowsOrderFree = false;
     // True after the GPU wrote colour texels of this level in the texture's
     // Metal texture (a draw, an image store, a resolve, a blit, a copy or a
     // clear on the GPU) until the level's CPU copies take them, read back

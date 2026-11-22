@@ -952,9 +952,27 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                 tex->wasViewportRenderedTo = true;
             }
             // Under either clip origin the draw changed the contents a
-            // cached sampling copy of the texture was made from.
+            // cached sampling copy was made from, and the level it wrote
+            // records the row order it stored, that of its colour levels.
             impl_->markDepthStencilSamplingCopyStale(
                 *tex, it->second.object, "mesh-draw");
+            const bool writesDepthPlane =
+                tdi.depthTestEnabled && tdi.depthWriteMask;
+            const bool writesStencilPlane =
+                tdi.stencilTestEnabled &&
+                (stencilFaceWritesStencil(tdi.stencilFrontWriteMask,
+                                          tdi.stencilFrontFail,
+                                          tdi.stencilFrontDepthFail,
+                                          tdi.stencilFrontDepthPass) ||
+                 stencilFaceWritesStencil(tdi.stencilBackWriteMask,
+                                          tdi.stencilBackFail,
+                                          tdi.stencilBackDepthFail,
+                                          tdi.stencilBackDepthPass));
+            if ((attachment != GL_STENCIL_ATTACHMENT && writesDepthPlane) ||
+                (attachment != GL_DEPTH_ATTACHMENT && writesStencilPlane)) {
+                impl_->recordDepthStencilAttachmentRows(
+                    it->second, tdi.clipOrigin == GL_LOWER_LEFT, "mesh-draw");
+            }
         }
     }
     return true;

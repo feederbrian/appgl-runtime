@@ -441,6 +441,16 @@ bool GLContext::clearTexSubImage(GLuint texture, GLint level,
     }
     // Zero-dimension sub-image is a validated no-op per GL spec.
     if (width == 0 || height == 0 || depth == 0) return true;
+    // A clear of part of a depth or stencil level leaves texels of more
+    // than one value in it, whose row order then matters
+    // (GLTextureImageLevel::rowsOrderFree).
+    if (!isColorFormat(internalFormat) &&
+        (xoffset != 0 || yoffset != 0 || zoffset != 0 ||
+         width != it->second.desc.width ||
+         height != it->second.desc.height ||
+         depth != it->second.desc.depth)) {
+        it->second.rowsOrderFree = false;
+    }
     if (impl_->frameGraph != nullptr) {
         impl_->frameGraph->flushParallelEncodeBoundary();
         const bool materialized =
@@ -4247,8 +4257,11 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
             // depth/stencil textures need source rows reversed when
             // their writes went through the viewport-flipped path.
             // See `GLTextureObject::wasViewportRenderedTo` for rationale.
-            const bool yFlipReadbackDS =
-                obj->wasViewportRenderedTo || obj->wasFramebufferRenderedTo;
+            // The level records the order its writer stored the rows in
+            // (GLTextureImageLevel::framebufferYFlipped); GetTexImage
+            // returns texel row 0 first (GL 4.6 core section 8.11.4).
+            const bool yFlipReadbackDS = impl_->textureLevelRowsFlipped(
+                *obj, level, static_cast<GLint>(sourceSliceStart));
             for (NSUInteger slice = 0; slice < numSlices; ++slice) {
                 for (NSUInteger row = 0; row < texHeight; ++row) {
                     const NSUInteger srcRow = yFlipReadbackDS
@@ -4413,7 +4426,8 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                 + static_cast<std::size_t>(packStore.packSkipImages) * dstSliceBytes
                 + static_cast<std::size_t>(packStore.packSkipRows) * dstRowBytes
                 + static_cast<std::size_t>(packStore.packSkipPixels) * dstPixelBytes;
-            const bool yFlipReadbackStencil = obj->wasViewportRenderedTo;
+            const bool yFlipReadbackStencil = impl_->textureLevelRowsFlipped(
+                *obj, level, static_cast<GLint>(sourceSliceStart));
             const bool packSwapBytes = (packStore.packSwapBytes == GL_TRUE);
             for (NSUInteger slice = 0; slice < numSlices; ++slice) {
                 for (NSUInteger row = 0; row < texHeight; ++row) {
@@ -4552,7 +4566,8 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
             auto clamp01 = [](float v) {
                 return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
             };
-            const bool yFlipReadbackDS = obj->wasViewportRenderedTo;
+            const bool yFlipReadbackDS = impl_->textureLevelRowsFlipped(
+                *obj, level, static_cast<GLint>(sourceSliceStart));
             // Sprint 16 Day 1 EMERGENCY (CKPT210): branch on type to
             // emit the correct packed layout. Pre-EMERGENCY we only
             // handled GL_UNSIGNED_INT_24_8 (4 bytes per texel); CTS
@@ -6357,10 +6372,10 @@ bool GLContext::getTextureSubImageRows(GLuint texture, GLint level, GLint xoffse
             return false;
         }
     }
+    // The depth paths below read the level's rows in the order its record
+    // names (GLTextureImageLevel::framebufferYFlipped).
     const bool yFlipDepthReadback =
-        (obj->wasFramebufferRenderedTo ||
-         obj->wasViewportRenderedTo) &&
-        impl_->state->clipOrigin() != GL_UPPER_LEFT;
+        impl_->textureLevelRowsFlipped(*obj, level, zoffset);
     if (!impl_->materializeTextureMipShadowFromMetal(
             *obj,
             level,

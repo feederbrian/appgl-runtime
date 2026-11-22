@@ -796,6 +796,11 @@ bool GLContext::texImage(
             : 1);
     image.desc.levels = std::max<GLsizei>(object->desc.levels, level + 1);
     image.defined = true;
+    // A level specified without pixels holds undefined texels (section
+    // 8.5): no order of its rows matters until a writer stores some.
+    image.rowsOrderFree =
+        pixels == nullptr &&
+        impl_->state->boundBuffer(GL_PIXEL_UNPACK_BUFFER) == 0;
     const bool ignoreUnpackSkipImages =
         appglCompatProfileEnabled() &&
         target != GL_TEXTURE_3D &&
@@ -1512,6 +1517,10 @@ bool GLContext::copyTexImage2DImpl(
         NSUInteger srcLevel = 0;
         NSUInteger srcSlice = 0;
         NSUInteger srcZ = 0;
+        // The order the source stores its rows in, as ReadPixels of the
+        // attachment reads them: window row y at Metal row height - 1 - y
+        // when its record names the render order.
+        bool srcRowsReversed = false;
         if (depthAttachment->kind == GLFramebufferAttachment::Kind::Texture) {
             GLTextureObject* srcObject =
                 impl_->objects->textures().get(depthAttachment->object);
@@ -1536,6 +1545,8 @@ bool GLContext::copyTexImage2DImpl(
                 srcSlice = static_cast<NSUInteger>(
                     std::max<GLint>(depthAttachment->layer, 0));
             }
+            srcRowsReversed =
+                impl_->depthStencilAttachmentRowsFlipped(*depthAttachment);
         } else if (depthAttachment->kind ==
                    GLFramebufferAttachment::Kind::Renderbuffer) {
             const GLRenderbufferObject* srcRenderbuffer =
@@ -1546,6 +1557,11 @@ bool GLContext::copyTexImage2DImpl(
                 return false;
             }
             srcTexture = (__bridge id<MTLTexture>)srcRenderbuffer->metalTexture;
+            srcRowsReversed =
+                (srcRenderbuffer->wasMetalDepthRendered ||
+                 srcRenderbuffer->wasMetalStencilRendered) &&
+                srcRenderbuffer->framebufferReadbackYFlip &&
+                impl_->state->clipOrigin() != GL_UPPER_LEFT;
         }
         if (srcTexture == nil) {
             pushError(GL_INVALID_OPERATION);
@@ -1586,13 +1602,35 @@ bool GLContext::copyTexImage2DImpl(
             pushError(GL_INVALID_OPERATION);
             return false;
         }
+        // Window rows y to y + height - 1 of the read framebuffer become
+        // texel rows 0 to height - 1 of the new image (section 8.6, as
+        // ReadPixels takes them, section 18.2). A source that stores its
+        // rows in the render order holds them at Metal rows
+        // H - y - height to H - 1 - y of its level, H its height. The blit
+        // moves stored rows as they are, so a new two-dimensional or
+        // rectangle level then holds its rows in the render order too, and
+        // records it.
+        const NSUInteger srcLevelHeight =
+            std::max<NSUInteger>(srcTexture.height >> srcLevel, 1u);
+        NSUInteger srcOriginY = static_cast<NSUInteger>(std::max<GLint>(y, 0));
+        bool dstRowsReversed = false;
+        if (srcRowsReversed &&
+            (target == GL_TEXTURE_2D || target == GL_TEXTURE_RECTANGLE) &&
+            y >= 0 &&
+            static_cast<NSUInteger>(height) <= srcLevelHeight &&
+            static_cast<NSUInteger>(y) <=
+                srcLevelHeight - static_cast<NSUInteger>(height)) {
+            srcOriginY = srcLevelHeight - static_cast<NSUInteger>(y) -
+                static_cast<NSUInteger>(height);
+            dstRowsReversed = true;
+        }
         if (width > 0 && height > 0) {
             [blit copyFromTexture:srcTexture
                       sourceSlice:srcSlice
                       sourceLevel:srcLevel
                      sourceOrigin:MTLOriginMake(
                          static_cast<NSUInteger>(std::max<GLint>(x, 0)),
-                         static_cast<NSUInteger>(std::max<GLint>(y, 0)),
+                         srcOriginY,
                          srcZ)
                        sourceSize:MTLSizeMake(
                          static_cast<NSUInteger>(width),
@@ -1605,6 +1643,14 @@ bool GLContext::copyTexImage2DImpl(
         }
         [blit endEncoding];
         lease.commitAndWait(AppGLCommandReason::CopyImageBlit);
+        // The level the texImage above allocated without texels now holds
+        // the copied ones, in the order the copy stored their rows in, on
+        // the GPU alone: the texture's CPU copy and a cached sampling copy
+        // of it no longer hold them.
+        setTextureLevelFramebufferYFlipped(*dstObject, level, dstRowsReversed);
+        dstObject->depthStencilShadowAuthoritative = false;
+        impl_->markDepthStencilSamplingCopyStale(
+            *dstObject, impl_->state->boundTexture(target), "copy-tex-image");
         impl_->finishLazyFboCanonicalClearTextureGpuWrite(
             impl_->state->boundTexture(target), "copy-tex-image");
         impl_->markGpuResourceWrites({
@@ -2786,6 +2832,7 @@ bool GLContext::texSubImage(
         image.rawUploadBpp = 0;
     }
     image.framebufferYFlipped = false;
+    image.rowsOrderFree = false;
 
     // Phase 8X Group 4d follow-up¹¹ — §Secondary per-subregion
     // fingerprint. Fires at most once per distinct
@@ -3732,6 +3779,8 @@ bool GLContext::texStorage(
             : object->desc.depth;  // array / cube depth doesn't scale
         image.defined = true;
         image.immutableStorageLevel = true;
+        // Storage allocated without texels (section 8.19).
+        image.rowsOrderFree = true;
         const std::size_t lvlPixels =
             static_cast<std::size_t>(image.desc.width)
             * static_cast<std::size_t>(image.desc.height)
