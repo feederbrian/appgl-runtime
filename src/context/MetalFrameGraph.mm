@@ -9487,6 +9487,11 @@ static bool appglMslIdentifierChar(char c)
 // The rewrite renames the input parameter and opens main0's body with
 // a local of the original name that carries the GL value; the body
 // reads the local unchanged. Every anchor miss returns the original.
+// The input is spelled [[sample_mask, post_depth_coverage]] when the
+// shader asks for the coverage after the early depth and stencil tests
+// (layout(post_depth_coverage) in); section 15.2.2 states the same two
+// shapes for gl_SampleMaskIn whatever samples count as covered, so the
+// rewrite takes either spelling and keeps it on the renamed input.
 static std::string rewriteFragmentMSLForCoverageInput(const std::string& fsMsl,
                                                       bool perSample,
                                                       bool coverageSingle)
@@ -9547,7 +9552,15 @@ static std::string rewriteFragmentMSLForCoverageInput(const std::string& fsMsl,
         text.erase(begin, end - begin);
     };
 
-    const std::string maskName = parameterName("[[sample_mask]]");
+    const char* maskAttribute = "[[sample_mask]]";
+    {
+        const std::size_t postDepth =
+            fsMsl.find("[[sample_mask, post_depth_coverage]]", openParen);
+        if (postDepth != std::string::npos && postDepth < closeParen) {
+            maskAttribute = "[[sample_mask, post_depth_coverage]]";
+        }
+    }
+    const std::string maskName = parameterName(maskAttribute);
     if (maskName.empty()) return fsMsl;
     const std::string sampleIdName = parameterName("[[sample_id]]");
 
@@ -9574,12 +9587,12 @@ static std::string rewriteFragmentMSLForCoverageInput(const std::string& fsMsl,
         // Neither per-sample input stays: the coverage is a constant here
         // and the sample id reads 0, and an input of either kind keeps
         // Metal on per-sample execution.
-        removeParameter(head, "[[sample_mask]]");
+        removeParameter(head, maskAttribute);
         if (!sampleIdName.empty()) {
             removeParameter(head, "[[sample_id]]");
         }
     } else {
-        renameParameter(head, maskName, "[[sample_mask]]", "_ap_coverage_in");
+        renameParameter(head, maskName, maskAttribute, "_ap_coverage_in");
     }
     std::string out;
     out.reserve(fsMsl.size() + prologue.size() + 32);
