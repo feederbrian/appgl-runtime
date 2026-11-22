@@ -1178,7 +1178,7 @@ bool nvPrimitiveRestartAvailable() {
 bool extVertexArrayRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-vertex-array", {},
-        {"APPGL_ADVERTISE_EXT_VERTEX_ARRAY"}, false);
+        {"APPGL_ADVERTISE_EXT_VERTEX_ARRAY"}, true);
     return enabled;
 }
 

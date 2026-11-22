@@ -253,7 +253,7 @@ bool nvPrimitiveRestartAvailable();
 // is undefined, appglGetProcAddress resolves the nine commands to null, each
 // returns at once if called through its exported symbol, and the six count
 // names are unknown to the Get commands.
-// False unless APPGL_ADVERTISE_EXT_VERTEX_ARRAY=1.
+// True unless APPGL_ADVERTISE_EXT_VERTEX_ARRAY=0.
 bool extVertexArrayRequested();
 bool extVertexArrayAvailable();
 
