@@ -561,6 +561,17 @@ bool armShaderFramebufferFetchDepthStencilRequested();
 // True unless APPGL_ADVERTISE_ARB_SAMPLE_LOCATIONS=0.
 bool arbSampleLocationsRequested();
 
+// GL_ARB_post_depth_coverage: layout(post_depth_coverage) in, under which
+// gl_SampleMaskIn holds the samples that pass the early depth and stencil
+// tests (it turns the early fragment tests on), and the SPIR-V extension
+// SPV_KHR_post_depth_coverage of GL_SPIR_V_EXTENSIONS, in either profile.
+// The extension adds no command and no token. While it is false the name
+// is not advertised, its shading-language macro is undefined, its
+// directive unknown and the layout qualifier refused, and the SPIR-V
+// extension is not listed.
+// False unless APPGL_ADVERTISE_ARB_POST_DEPTH_COVERAGE=1.
+bool arbPostDepthCoverageRequested();
+
 // GL_EXT_window_rectangles: WindowRectanglesEXT and the window rectangles
 // it sets, state of the scissor group (the extension's section 17.3.X and
 // New State), with the three state values and the indexed box of the Get

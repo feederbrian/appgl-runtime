@@ -914,6 +914,13 @@ bool arbSampleLocationsRequested() {
     return enabled;
 }
 
+bool arbPostDepthCoverageRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-post-depth-coverage", {},
+        {"APPGL_ADVERTISE_ARB_POST_DEPTH_COVERAGE"}, false);
+    return enabled;
+}
+
 bool extWindowRectanglesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-window-rectangles", {},

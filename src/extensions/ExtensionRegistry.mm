@@ -473,6 +473,12 @@ void seedBaseExtensions(RegistryState& state) {
     if (arbSampleLocationsRequested()) {
         appendExtensionIfMissing(state, "GL_ARB_sample_locations");
     }
+    // The coverage after the early depth and stencil tests in fragment
+    // shaders, in either profile, while the flag is on. The shading-language
+    // macro and directive and the SPIR-V extension follow the name.
+    if (arbPostDepthCoverageRequested()) {
+        appendExtensionIfMissing(state, "GL_ARB_post_depth_coverage");
+    }
     // The window rectangles of the scissor group, in either profile, while
     // the flag is on.
     if (extWindowRectanglesRequested()) {
@@ -733,6 +739,10 @@ struct SpirvExtensionMapping {
 };
 constexpr SpirvExtensionMapping kSpirvExtensionMappings[] = {
     {"GL_AMD_shader_trinary_minmax", "SPV_AMD_shader_trinary_minmax"},
+    // The PostDepthCoverage execution mode of a SPIR-V module reaches the
+    // fragment function's coverage input as the GLSL layout qualifier of
+    // the same extension does.
+    {"GL_ARB_post_depth_coverage", "SPV_KHR_post_depth_coverage"},
     // DrawIndex / BaseVertex / BaseInstance in a SPIR-V module are recognised
     // at link like the GLSL draw-parameter built-ins.
     {"GL_ARB_shader_draw_parameters", "SPV_KHR_shader_draw_parameters"},
