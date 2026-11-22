@@ -1319,6 +1319,18 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     // (extensions::extMemoryObjectRequested, extSemaphoreRequested).
     installExternalObjectsDispatch(dispatch, coverage);
 
+    // GL_AMD_framebuffer_multisample_advanced. appglGetProcAddress resolves
+    // its two commands only while the extension is requested at launch
+    // (extensions::amdFramebufferMultisampleAdvancedRequested).
+    dispatch.glRenderbufferStorageMultisampleAdvancedAMD =
+        &impl::glRenderbufferStorageMultisampleAdvancedAMD;
+    dispatch.glNamedRenderbufferStorageMultisampleAdvancedAMD =
+        &impl::glNamedRenderbufferStorageMultisampleAdvancedAMD;
+    for (auto id : {FunctionId::glRenderbufferStorageMultisampleAdvancedAMD,
+                    FunctionId::glNamedRenderbufferStorageMultisampleAdvancedAMD}) {
+        coverage.markImplemented(id, "GL_AMD_framebuffer_multisample_advanced command.");
+    }
+
     // Phase A Group 8: wire the remaining <=3.3 entry points so the dispatch
     // table has no unimplementedReturn<> fallback for any manifest function in
     // the promotion-gate window. Queries are live; everything else ships as a

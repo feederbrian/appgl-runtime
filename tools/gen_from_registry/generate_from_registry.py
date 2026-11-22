@@ -1604,6 +1604,24 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_ARB_sample_locations",
         ("appgl::extensions", "arbSampleLocationsRequested"),
     ),
+    # GL_AMD_framebuffer_multisample_advanced (its New Procedures and
+    # Functions): renderbuffer storage with a number of samples and a number
+    # of storage samples, behind the extension's own launch flag
+    # (src/extensions/ExtensionAdvertising.h).
+    (
+        "glRenderbufferStorageMultisampleAdvancedAMD",
+        "void",
+        "GLenum target, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height",
+        "GL_AMD_framebuffer_multisample_advanced",
+        ("appgl::extensions", "amdFramebufferMultisampleAdvancedRequested"),
+    ),
+    (
+        "glNamedRenderbufferStorageMultisampleAdvancedAMD",
+        "void",
+        "GLuint renderbuffer, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height",
+        "GL_AMD_framebuffer_multisample_advanced",
+        ("appgl::extensions", "amdFramebufferMultisampleAdvancedRequested"),
+    ),
     # GL_EXT_memory_object and GL_EXT_semaphore (their New Procedures and
     # Functions): the two unsigned byte queries of the device and driver
     # identifiers, resolved while either name is requested
@@ -2080,6 +2098,14 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_PROGRAMMABLE_SAMPLE_LOCATION_ARB", "0x9341"),
     ("GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB", "0x9342"),
     ("GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB", "0x9343"),
+    # GL_AMD_framebuffer_multisample_advanced: the storage samples of a
+    # renderbuffer and the implementation-dependent values.
+    ("GL_RENDERBUFFER_STORAGE_SAMPLES_AMD", "0x91B2"),
+    ("GL_MAX_COLOR_FRAMEBUFFER_SAMPLES_AMD", "0x91B3"),
+    ("GL_MAX_COLOR_FRAMEBUFFER_STORAGE_SAMPLES_AMD", "0x91B4"),
+    ("GL_MAX_DEPTH_STENCIL_FRAMEBUFFER_SAMPLES_AMD", "0x91B5"),
+    ("GL_NUM_SUPPORTED_MULTISAMPLE_MODES_AMD", "0x91B6"),
+    ("GL_SUPPORTED_MULTISAMPLE_MODES_AMD", "0x91B7"),
     # GL_EXT_memory_object and GL_EXT_semaphore: the tiling parameter and
     # queries, the memory object parameters, the device and driver
     # identifiers and the texture layouts of the semaphore commands.

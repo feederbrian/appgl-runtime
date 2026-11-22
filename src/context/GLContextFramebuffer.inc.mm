@@ -298,6 +298,15 @@ bool GLContext::getRenderbufferParameterInteger(GLenum target, GLenum pname, GLi
         case GL_RENDERBUFFER_SAMPLES:
             params[0] = object->samples;
             return true;
+        // GL_AMD_framebuffer_multisample_advanced: a renderbuffer has as
+        // many storage samples as samples (the standard modes only).
+        case GL_RENDERBUFFER_STORAGE_SAMPLES_AMD:
+            if (extensions::amdFramebufferMultisampleAdvancedRequested()) {
+                params[0] = object->samples;
+                return true;
+            }
+            pushError(GL_INVALID_ENUM);
+            return false;
         default:
             pushError(GL_INVALID_ENUM);
             return false;
@@ -2776,6 +2785,13 @@ bool GLContext::getNamedRenderbufferParameteriv(GLuint renderbuffer, GLenum pnam
             case GL_RENDERBUFFER_DEPTH_SIZE:
             case GL_RENDERBUFFER_STENCIL_SIZE:
             case GL_RENDERBUFFER_SAMPLES:
+                params[0] = 0;
+                return true;
+            case GL_RENDERBUFFER_STORAGE_SAMPLES_AMD:
+                if (!extensions::amdFramebufferMultisampleAdvancedRequested()) {
+                    pushError(GL_INVALID_ENUM);
+                    return false;
+                }
                 params[0] = 0;
                 return true;
             case GL_RENDERBUFFER_INTERNAL_FORMAT:

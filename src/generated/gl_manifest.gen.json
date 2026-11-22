@@ -7127,6 +7127,24 @@
       "notes": ""
     },
     {
+      "name": "glRenderbufferStorageMultisampleAdvancedAMD",
+      "subsystem": "framebuffers and renderbuffers",
+      "introducedVersion": "GL_AMD_framebuffer_multisample_advanced",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glNamedRenderbufferStorageMultisampleAdvancedAMD",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_AMD_framebuffer_multisample_advanced",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glGetUnsignedBytevEXT",
       "subsystem": "context and state",
       "introducedVersion": "GL_EXT_memory_object",

@@ -7072,6 +7072,24 @@ extern "C" void APIENTRY glEvaluateDepthValuesARB(void) {
     appgl::unimplementedReturn<void>(appgl::FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB");
 }
 
+extern "C" void APIENTRY glRenderbufferStorageMultisampleAdvancedAMD(GLenum target, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glRenderbufferStorageMultisampleAdvancedAMD, "glRenderbufferStorageMultisampleAdvancedAMD");
+    if (auto fn = appgl::Runtime::shared().dispatch().glRenderbufferStorageMultisampleAdvancedAMD) {
+        fn(target, samples, storageSamples, internalformat, width, height);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glRenderbufferStorageMultisampleAdvancedAMD, "glRenderbufferStorageMultisampleAdvancedAMD");
+}
+
+extern "C" void APIENTRY glNamedRenderbufferStorageMultisampleAdvancedAMD(GLuint renderbuffer, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorageMultisampleAdvancedAMD, "glNamedRenderbufferStorageMultisampleAdvancedAMD");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNamedRenderbufferStorageMultisampleAdvancedAMD) {
+        fn(renderbuffer, samples, storageSamples, internalformat, width, height);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedRenderbufferStorageMultisampleAdvancedAMD, "glNamedRenderbufferStorageMultisampleAdvancedAMD");
+}
+
 extern "C" void APIENTRY glGetUnsignedBytevEXT(GLenum pname, GLubyte *data) {
     appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUnsignedBytevEXT, "glGetUnsignedBytevEXT");
     if (auto fn = appgl::Runtime::shared().dispatch().glGetUnsignedBytevEXT) {

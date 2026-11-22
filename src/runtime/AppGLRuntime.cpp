@@ -2206,6 +2206,9 @@ bool isValidRenderbufferParameterPname(GLenum pname) {
         case GL_RENDERBUFFER_STENCIL_SIZE:
         case GL_RENDERBUFFER_SAMPLES:
             return true;
+        // GL_AMD_framebuffer_multisample_advanced, while it is requested.
+        case GL_RENDERBUFFER_STORAGE_SAMPLES_AMD:
+            return extensions::amdFramebufferMultisampleAdvancedRequested();
         default:
             return false;
     }
@@ -5874,6 +5877,15 @@ void APIENTRY glGetBooleanv(GLenum pname, GLboolean* data) {
     if (context == nullptr) {
         return;
     }
+    // GL_AMD_framebuffer_multisample_advanced: its limits and its modes,
+    // NUM_SUPPORTED_MULTISAMPLE_MODES_AMD triples.
+    {
+        GLint64 values[kMultisampleAdvancedMaxValues] = {};
+        if (const int n = multisampleAdvancedValues(context, pname, values)) {
+            for (int i = 0; data != nullptr && i < n; ++i) data[i] = values[i] != 0 ? GL_TRUE : GL_FALSE;
+            return;
+        }
+    }
     // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
     GLint64 externalObjectsValue = 0;
     if (queryExternalObjectsState(pname, externalObjectsValue)) {
@@ -5889,6 +5901,15 @@ void APIENTRY glGetIntegerv(GLenum pname, GLint* data) {
     auto* context = requireCurrentContext("glGetIntegerv");
     if (context == nullptr) {
         return;
+    }
+    // GL_AMD_framebuffer_multisample_advanced: its limits and its modes,
+    // NUM_SUPPORTED_MULTISAMPLE_MODES_AMD triples.
+    {
+        GLint64 values[kMultisampleAdvancedMaxValues] = {};
+        if (const int n = multisampleAdvancedValues(context, pname, values)) {
+            for (int i = 0; data != nullptr && i < n; ++i) data[i] = static_cast<GLint>(values[i]);
+            return;
+        }
     }
     // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
     GLint64 externalObjectsValue = 0;
@@ -5911,6 +5932,15 @@ void APIENTRY glGetInteger64v(GLenum pname, GLint64* data) {
     if (context == nullptr) {
         return;
     }
+    // GL_AMD_framebuffer_multisample_advanced: its limits and its modes,
+    // NUM_SUPPORTED_MULTISAMPLE_MODES_AMD triples.
+    {
+        GLint64 values[kMultisampleAdvancedMaxValues] = {};
+        if (const int n = multisampleAdvancedValues(context, pname, values)) {
+            for (int i = 0; data != nullptr && i < n; ++i) data[i] = values[i];
+            return;
+        }
+    }
     // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
     GLint64 externalObjectsValue = 0;
     if (queryExternalObjectsState(pname, externalObjectsValue)) {
@@ -5932,6 +5962,15 @@ void APIENTRY glGetFloatv(GLenum pname, GLfloat* data) {
     if (context == nullptr) {
         return;
     }
+    // GL_AMD_framebuffer_multisample_advanced: its limits and its modes,
+    // NUM_SUPPORTED_MULTISAMPLE_MODES_AMD triples.
+    {
+        GLint64 values[kMultisampleAdvancedMaxValues] = {};
+        if (const int n = multisampleAdvancedValues(context, pname, values)) {
+            for (int i = 0; data != nullptr && i < n; ++i) data[i] = static_cast<GLfloat>(values[i]);
+            return;
+        }
+    }
     // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
     GLint64 externalObjectsValue = 0;
     if (queryExternalObjectsState(pname, externalObjectsValue)) {
@@ -5952,6 +5991,15 @@ void APIENTRY glGetDoublev(GLenum pname, GLdouble* data) {
     auto* context = requireCurrentContext("glGetDoublev");
     if (context == nullptr) {
         return;
+    }
+    // GL_AMD_framebuffer_multisample_advanced: its limits and its modes,
+    // NUM_SUPPORTED_MULTISAMPLE_MODES_AMD triples.
+    {
+        GLint64 values[kMultisampleAdvancedMaxValues] = {};
+        if (const int n = multisampleAdvancedValues(context, pname, values)) {
+            for (int i = 0; data != nullptr && i < n; ++i) data[i] = static_cast<GLdouble>(values[i]);
+            return;
+        }
     }
     // GL_EXT_memory_object / GL_EXT_semaphore: NUM_DEVICE_UUIDS_EXT.
     GLint64 externalObjectsValue = 0;

@@ -1143,6 +1143,13 @@ bool extFramebufferMultisampleBlitScaledRequested() {
     return enabled;
 }
 
+bool amdFramebufferMultisampleAdvancedRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-amd-framebuffer-multisample-advanced", {},
+        {"APPGL_ADVERTISE_AMD_FRAMEBUFFER_MULTISAMPLE_ADVANCED"}, false);
+    return enabled;
+}
+
 bool arbVertexProgramRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-vertex-program", {},

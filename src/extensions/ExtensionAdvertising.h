@@ -270,6 +270,26 @@ bool nvAlphaToCoverageDitherControlRequested();
 // undefined and BlitFramebuffer refuses the two filters with INVALID_ENUM.
 bool extFramebufferMultisampleBlitScaledRequested();
 
+// GL_AMD_framebuffer_multisample_advanced with the standard modes only, in
+// either profile: RenderbufferStorageMultisampleAdvancedAMD and its named
+// form take a number of samples and a number of storage samples, with the
+// extension's errors; a renderbuffer's storage samples equal its samples
+// (RENDERBUFFER_STORAGE_SAMPLES_AMD), and the supported modes
+// (SUPPORTED_MULTISAMPLE_MODES_AMD) are {n, n, n} for every sample count n
+// from 2 to MAX_SAMPLES that the device stores, which are also the three
+// MAX_*_FRAMEBUFFER_*SAMPLES_AMD limits. Framebuffer completeness keeps the
+// rule of GL 4.6 section 9.4.2, which the extension's rule equals for every
+// framebuffer whose attachments have as many storage samples as samples,
+// but one: the extension takes a count of 0 as 1, so that a single-sample
+// image beside a renderbuffer of one sample would be complete; it stays
+// FRAMEBUFFER_INCOMPLETE_MULTISAMPLE here, as in core. While the function is
+// false the name is not advertised, its shading-language macro is
+// undefined, appglGetProcAddress resolves the two commands to null, each
+// returns at once if called through its exported symbol, and the six token
+// names are unknown to the Get commands and to GetRenderbufferParameteriv.
+// False unless APPGL_ADVERTISE_AMD_FRAMEBUFFER_MULTISAMPLE_ADVANCED=1.
+bool amdFramebufferMultisampleAdvancedRequested();
+
 // GL_ARB_vertex_program and GL_ARB_fragment_program: the assembly program
 // objects, their strings, parameters and queries, the two program modes and
 // the draw route that runs the bound programs. In a context of the

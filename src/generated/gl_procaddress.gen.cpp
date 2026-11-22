@@ -1287,6 +1287,10 @@ void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit, GLenum target, GL
 }  // extern "C"
 
 namespace appgl::extensions {
+bool amdFramebufferMultisampleAdvancedRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool arbRobustnessRequested();
 }  // namespace appgl::extensions
 
@@ -3369,6 +3373,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glNamedProgramLocalParameter4fEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4fEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramLocalParameter4fvEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4fvEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramStringEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramStringEXT), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glNamedRenderbufferStorageMultisampleAdvancedAMD", reinterpret_cast<AppGLProc>(&::glNamedRenderbufferStorageMultisampleAdvancedAMD), &appgl::extensions::amdFramebufferMultisampleAdvancedRequested},
     {"glNormalPointerEXT", reinterpret_cast<AppGLProc>(&::glNormalPointerEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glPrimitiveRestartIndexNV", reinterpret_cast<AppGLProc>(&::glPrimitiveRestartIndexNV), &appgl::extensions::nvPrimitiveRestartAvailable},
     {"glPrimitiveRestartNV", reinterpret_cast<AppGLProc>(&::glPrimitiveRestartNV), &appgl::extensions::nvPrimitiveRestartAvailable},
@@ -3383,6 +3388,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glProgramStringARB", reinterpret_cast<AppGLProc>(&::glProgramStringARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glProgramUniformHandleui64ARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glProgramUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glRenderbufferStorageMultisampleAdvancedAMD", reinterpret_cast<AppGLProc>(&::glRenderbufferStorageMultisampleAdvancedAMD), &appgl::extensions::amdFramebufferMultisampleAdvancedRequested},
     {"glSemaphoreParameterui64vEXT", reinterpret_cast<AppGLProc>(&::glSemaphoreParameterui64vEXT), &appgl::extensions::extSemaphoreRequested},
     {"glSignalSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glSignalSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
     {"glTexCoordPointerEXT", reinterpret_cast<AppGLProc>(&::glTexCoordPointerEXT), &appgl::extensions::extVertexArrayAvailable},

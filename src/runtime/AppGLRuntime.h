@@ -119,6 +119,12 @@ GLboolean APIENTRY glIsRenderbuffer(GLuint renderbuffer);
 void APIENTRY glBindRenderbuffer(GLenum target, GLuint renderbuffer);
 void APIENTRY glRenderbufferStorage(GLenum target, GLenum internalformat, GLsizei width, GLsizei height);
 void APIENTRY glRenderbufferStorageMultisample(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height);
+// GL_AMD_framebuffer_multisample_advanced (2 functions and the values of
+// its Get names; AppGLMultisampleAdvanced.mm)
+void APIENTRY glRenderbufferStorageMultisampleAdvancedAMD(GLenum target, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
+void APIENTRY glNamedRenderbufferStorageMultisampleAdvancedAMD(GLuint renderbuffer, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
+inline constexpr int kMultisampleAdvancedMaxValues = 15;
+int multisampleAdvancedValues(GLContext* context, GLenum pname, GLint64 values[kMultisampleAdvancedMaxValues]);
 void APIENTRY glGetRenderbufferParameteriv(GLenum target, GLenum pname, GLint* params);
 void APIENTRY glGenFramebuffers(GLsizei n, GLuint* framebuffers);
 void APIENTRY glDeleteFramebuffers(GLsizei n, const GLuint* framebuffers);

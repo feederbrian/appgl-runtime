@@ -4884,6 +4884,24 @@ typedef void(APIENTRY *GLVULKANPROCNV)(void);
 #ifndef GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB
 #define GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB 0x9343
 #endif
+#ifndef GL_RENDERBUFFER_STORAGE_SAMPLES_AMD
+#define GL_RENDERBUFFER_STORAGE_SAMPLES_AMD 0x91B2
+#endif
+#ifndef GL_MAX_COLOR_FRAMEBUFFER_SAMPLES_AMD
+#define GL_MAX_COLOR_FRAMEBUFFER_SAMPLES_AMD 0x91B3
+#endif
+#ifndef GL_MAX_COLOR_FRAMEBUFFER_STORAGE_SAMPLES_AMD
+#define GL_MAX_COLOR_FRAMEBUFFER_STORAGE_SAMPLES_AMD 0x91B4
+#endif
+#ifndef GL_MAX_DEPTH_STENCIL_FRAMEBUFFER_SAMPLES_AMD
+#define GL_MAX_DEPTH_STENCIL_FRAMEBUFFER_SAMPLES_AMD 0x91B5
+#endif
+#ifndef GL_NUM_SUPPORTED_MULTISAMPLE_MODES_AMD
+#define GL_NUM_SUPPORTED_MULTISAMPLE_MODES_AMD 0x91B6
+#endif
+#ifndef GL_SUPPORTED_MULTISAMPLE_MODES_AMD
+#define GL_SUPPORTED_MULTISAMPLE_MODES_AMD 0x91B7
+#endif
 #ifndef GL_TEXTURE_TILING_EXT
 #define GL_TEXTURE_TILING_EXT 0x9580
 #endif
@@ -5814,6 +5832,8 @@ typedef void (APIENTRYP PFNGLALPHATOCOVERAGEDITHERCONTROLNVPROC)(GLenum mode);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
 typedef void (APIENTRYP PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
 typedef void (APIENTRYP PFNGLEVALUATEDEPTHVALUESARBPROC)(void);
+typedef void (APIENTRYP PFNGLRENDERBUFFERSTORAGEMULTISAMPLEADVANCEDAMDPROC)(GLenum target, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
+typedef void (APIENTRYP PFNGLNAMEDRENDERBUFFERSTORAGEMULTISAMPLEADVANCEDAMDPROC)(GLuint renderbuffer, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
 typedef void (APIENTRYP PFNGLGETUNSIGNEDBYTEVEXTPROC)(GLenum pname, GLubyte *data);
 typedef void (APIENTRYP PFNGLGETUNSIGNEDBYTEI_VEXTPROC)(GLenum target, GLuint index, GLubyte *data);
 typedef void (APIENTRYP PFNGLCREATEMEMORYOBJECTSEXTPROC)(GLsizei n, GLuint *memoryObjects);
@@ -6636,6 +6656,8 @@ GLAPI void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode);
 GLAPI void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
 GLAPI void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
 GLAPI void APIENTRY glEvaluateDepthValuesARB(void);
+GLAPI void APIENTRY glRenderbufferStorageMultisampleAdvancedAMD(GLenum target, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
+GLAPI void APIENTRY glNamedRenderbufferStorageMultisampleAdvancedAMD(GLuint renderbuffer, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
 GLAPI void APIENTRY glGetUnsignedBytevEXT(GLenum pname, GLubyte *data);
 GLAPI void APIENTRY glGetUnsignedBytei_vEXT(GLenum target, GLuint index, GLubyte *data);
 GLAPI void APIENTRY glCreateMemoryObjectsEXT(GLsizei n, GLuint *memoryObjects);

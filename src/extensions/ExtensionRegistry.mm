@@ -380,6 +380,12 @@ void seedBaseExtensions(RegistryState& state) {
     if (extFramebufferMultisampleBlitScaledRequested()) {
         appendExtensionIfMissing(state, "GL_EXT_framebuffer_multisample_blit_scaled");
     }
+    // GL_AMD_framebuffer_multisample_advanced, in either profile, while its
+    // flag is on: renderbuffer storage with storage samples, in the
+    // standard modes only.
+    if (amdFramebufferMultisampleAdvancedRequested()) {
+        appendExtensionIfMissing(state, "GL_AMD_framebuffer_multisample_advanced");
+    }
     // GL_ARB_depth_clamp, in either profile, while its flag is on: depth
     // clamping is core from GL 3.2.
     if (arbDepthClampRequested()) {
