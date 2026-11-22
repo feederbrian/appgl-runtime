@@ -366,6 +366,7 @@ struct TranslatedDrawPlanShaderSlots {
     std::int32_t fragmentImplicitLodBiasCorrectionSlot = -1;
     std::int32_t fragmentDepthCompareControlSlot = -1;
     std::int32_t fragmentSampleMaskSlot = 21;
+    std::int32_t vertexDepthCompareControlSlot = -1;
 };
 
 struct TranslatedDrawPlan {

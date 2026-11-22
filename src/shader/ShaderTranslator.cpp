@@ -2769,10 +2769,20 @@ bool injectTextureBufferSizeSidecar(
 // texture type and its comparisons called on spvDepthCast(<name>): an
 // entry-point texture named in depthResourceNames or cast by main0, or a
 // helper function's parameter that receives one.
+// A function of another stage than the fragment stage (fragmentStage false)
+// takes the same control but for what needs the fragment stage: Metal has
+// derivatives and the bias option in fragment functions only, and GL takes
+// the level of detail of a lookup there from the lookup's own level or
+// gradients, or as zero (GL 4.6 core section 11.1.3.5). So a comparison
+// without a level-of-detail option keeps its form (no bias option is added
+// and a cube map's is not replaced by the face-clamp lookup), and a
+// one-dimensional comparison takes the two-dimensional control instead of
+// the one-dimensional helpers and their level texture.
 bool injectDepthCompareControl(
     std::string& msl,
     const std::unordered_set<std::string>& rectangleDepthNames,
-    const std::unordered_set<std::string>& depthResourceNames) {
+    const std::unordered_set<std::string>& depthResourceNames,
+    bool fragmentStage) {
     static constexpr const char* kControlName = "_appgl_CmpControls";
     static constexpr const char* kOneDMipName = "_appgl_Cmp1DMips";
     static constexpr const char* kHelperOneDMipName =
@@ -3762,7 +3772,7 @@ bool injectDepthCompareControl(
                     (normalizedCoord.find(", 0.5)") != std::string::npos ||
                      normalizedCoord.find(", 0.5f)") != std::string::npos);
                 std::string replacement;
-                if (!receiver.cube && promotedOneDCoord &&
+                if (fragmentStage && !receiver.cube && promotedOneDCoord &&
                     args.size() >= 3u) {
                     const std::string& mipArgsExpr =
                         receiver.helperControlExpr.empty()
@@ -3868,15 +3878,19 @@ bool injectDepthCompareControl(
                                   receiver.name + ".get_height()))"
                             : "_appgl_cmpFlip2DCoord(" + coordExpr + ", " +
                                   controlExpr + ".flags)";
+                        // Outside the fragment stage an implicit compare
+                        // keeps no option: the bias option is a fragment
+                        // stage's.
+                        const std::string lodOption = !explicitOption.empty()
+                            ? ", " + withTextureLodBias(
+                                         explicitOption,
+                                         controlExpr + ".lodBias")
+                            : (fragmentStage
+                                   ? ", bias(" + controlExpr + ".lodBias)"
+                                   : std::string());
                         replacement = receiver.call + ".sample_compare(" +
                             samplerExpr + ", " + flippedCoord + ", " +
-                            compareExpr + ", " +
-                            (explicitOption.empty()
-                                 ? "bias(" + controlExpr + ".lodBias)"
-                                 : withTextureLodBias(
-                                       explicitOption,
-                                       controlExpr + ".lodBias")) +
-                            ")";
+                            compareExpr + lodOption + ")";
                         // If this compare is immediately wrapped in float4(...)
                         // -- which is exactly what every legacy shadow shim emits
                         // -- absorb the wrapper so the widening honours
@@ -3947,7 +3961,11 @@ bool injectDepthCompareControl(
                                     }
                                 }
                             }
-                            if (!absorbed) {
+                            // A bare float4(<call>) is also a core
+                            // vec4(texture(...)) of a shadow sampler, whose
+                            // value is (r, r, r, r): outside the fragment
+                            // stage only the LUMINANCE shape is absorbed.
+                            if (!absorbed && fragmentStage) {
                                 const std::string kWrap = "float4(";
                                 if (startsWithBack(before, kWrap) &&
                                     after < working.size() &&
@@ -4095,6 +4113,16 @@ bool injectDepthCompareControl(
                         } else {
                             option.clear();
                         }
+                    }
+                    // Outside the fragment stage only a compare with a level
+                    // or gradients takes the face clamp: the helpers of the
+                    // other forms estimate the level from derivatives.
+                    if (!fragmentStage &&
+                        (!sampleCompare ||
+                         (option.rfind("level(", 0) != 0 &&
+                          option.rfind("gradientcube(", 0) != 0))) {
+                        pos = cursor;
+                        continue;
                     }
                     // An implicit or biased compare is replaced whole: its
                     // level of detail comes from the unclamped direction
@@ -4604,6 +4632,11 @@ bool injectDepthCompareControl(
                 ++next;
             }
             if (next != args.size() || (!arrayCompare && offset.empty())) {
+                continue;
+            }
+            // An implicit compare outside the fragment stage takes no bias
+            // option (see above) and keeps its form.
+            if (option.empty() && !fragmentStage) {
                 continue;
             }
             std::vector<std::string> rewrittenArgs(
@@ -5344,7 +5377,8 @@ static inline float4 _appgl_cmpGatherRectOffsets(
     if (usingPos != std::string::npos) {
         working.insert(usingPos + std::strlen(kUsingAnchor), helperSource);
     } else {
-        const std::size_t entryPos = working.find("fragment ");
+        const std::size_t entryPos =
+            working.find(fragmentStage ? "fragment " : "vertex ");
         if (entryPos == std::string::npos) {
             return abandonRewrite("no-entry-anchor");
         }
@@ -16972,11 +17006,23 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // clamping, so it must be present for UPPER_LEFT shaders even
             // though their 2D Y-flip flag stays clear.
             (void)injectDepthCompareControl(msl, rectangleDepthNames,
-                                            depthResourceNames);
+                                            depthResourceNames, true);
             (void)rewriteFragmentSamplePositionYForGL(msl);
             (void)rewriteFragmentInterpolateAtOffsetYForGL(msl);
             // Y-flip rider: the derivative of a flipped coordinate.
             (void)rewriteFragmentDerivativeYForGL(msl);
+        }
+        // A vertex function's comparisons take the same control (GL 4.6
+        // core section 8.23.1 is the same in every stage): a depth texture
+        // drawn with the lower-left origin, the reference against a
+        // fixed-point format, the texture's level-of-detail bias, the
+        // depth texture mode and the gathers. A vertex stage written as a
+        // kernel that writes its outputs to a buffer (the Metal tessellation
+        // route's) is left as it is: that route binds no record of the
+        // stage's textures.
+        if (isVertex && !mslOpts.vertex_for_tessellation) {
+            (void)injectDepthCompareControl(msl, rectangleDepthNames,
+                                            depthResourceNames, false);
         }
 
         // SSBO block arrays are lowered through argument buffers when

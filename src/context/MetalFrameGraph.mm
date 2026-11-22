@@ -4972,6 +4972,14 @@ static bool translatedDrawParallelStructuralReject(
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
+    // The serial encoder binds the depth comparison control of a vertex
+    // function (the translator's _appgl_CmpControls buffer); the batched
+    // encoders do not.
+    if (info.vertexMSL != nullptr &&
+        info.vertexMSL->find("_appgl_CmpControls [[buffer(") != std::string::npos) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
     // F74: vertex pulls bind their buffers on the serial path only.
     if (info.vertexReflection != nullptr &&
         info.vertexReflection->vertexPullCount > 0) {
@@ -5360,7 +5368,7 @@ static std::size_t capturedTranslatedDrawRecordApproxBytes(
 
 // Shadow-compare coordinate-control slot: the translator injects
 // `constant _appgl_CmpControl* _appgl_CmpControls [[buffer(N)]]` into
-// fragment shaders that compare-sample depth receivers.
+// fragment and vertex functions that compare-sample depth receivers.
 // N is chosen collision-free per shader, so read it back from the MSL —
 // same pattern as clipControlYSignBufferSlot below.
 static NSInteger depthCompareControlBufferSlot(const std::string* msl) {
@@ -5420,6 +5428,27 @@ struct DepthCompareControlPayload {
 
 static_assert(sizeof(DepthCompareControlPayload) == 32,
               "MSL compare-control payload layout changed");
+
+// The control record of each texture slot of a stage, from its bindings, as
+// the fragment stage's is filled where it is bound.
+static void fillDepthCompareControls(
+    const std::vector<TranslatedDrawInfo::TextureBinding>& textures,
+    DepthCompareControlPayload (&controls)[32]) {
+    for (const auto& binding : textures) {
+        if (binding.depthCompare1DMipSidecar || binding.metalSlot >= 32u) {
+            continue;
+        }
+        auto& control = controls[binding.metalSlot];
+        control.flags = binding.compareFlags | ((binding.compareFunc & 7u) << 8u);
+        control.mipFilter = binding.compareMipFilter;
+        control.lodBias = binding.compareLodBias;
+        control.minLod = binding.compareMinLod;
+        control.maxLod = binding.compareMaxLod;
+        control.oneDSampleState = binding.compare1DSampleState;
+        control.oneDMipCount = binding.compare1DMipCount;
+        control.borderDepth = binding.compareBorderDepth;
+    }
+}
 
 static NSInteger clipControlYSignBufferSlot(const std::string* msl) {
     if (msl == nullptr) {
@@ -5792,6 +5821,7 @@ struct TranslatedDrawMSLSlots {
     NSInteger fragmentBorderClampModesSlot = -1;
     NSInteger fragmentBorderClampColorsSlot = -1;
     NSInteger fragmentImplicitLodBiasCorrectionSlot = -1;
+    NSInteger vertexDepthCompareControlSlot = -1;
 };
 
 static std::int32_t phase2PlanSlotFromNSInteger(NSInteger slot) {
@@ -5844,6 +5874,8 @@ static TranslatedDrawPlanShaderSlots phase2PlanShaderSlotsFromMSLSlots(
         phase2PlanSlotFromNSInteger(slots.fragmentBorderClampColorsSlot);
     planSlots.fragmentImplicitLodBiasCorrectionSlot =
         phase2PlanSlotFromNSInteger(slots.fragmentImplicitLodBiasCorrectionSlot);
+    planSlots.vertexDepthCompareControlSlot =
+        phase2PlanSlotFromNSInteger(slots.vertexDepthCompareControlSlot);
     return planSlots;
 }
 
@@ -5893,6 +5925,8 @@ static TranslatedDrawMSLSlots phase2PlanMSLSlotsFromShaderSlots(
     slots.fragmentImplicitLodBiasCorrectionSlot =
         phase2PlanSlotToNSInteger(
             planSlots.fragmentImplicitLodBiasCorrectionSlot);
+    slots.vertexDepthCompareControlSlot =
+        phase2PlanSlotToNSInteger(planSlots.vertexDepthCompareControlSlot);
     return slots;
 }
 
@@ -5950,6 +5984,8 @@ static TranslatedDrawMSLSlots buildTranslatedDrawMSLSlots(
         textureBorderClampColorsBufferSlot(info.fragmentMSL);
     slots.fragmentImplicitLodBiasCorrectionSlot =
         implicitLodBiasCorrectionBufferSlot(info.fragmentMSL);
+    slots.vertexDepthCompareControlSlot =
+        depthCompareControlBufferSlot(info.vertexMSL);
     return slots;
 }
 
@@ -19324,6 +19360,21 @@ struct MetalFrameGraph::Impl {
                     &correction,
                     sizeof(correction),
                     static_cast<NSUInteger>(vertexImplicitLodBiasCorrectionSlot),
+                    EncodeMarshalClass::SetBytes);
+            }
+            // The depth comparison control of a vertex function
+            // (injectDepthCompareControl), per texture slot, as the
+            // fragment function's below.
+            const NSInteger vertexDepthCompareControlSlot =
+                shaderSlots.vertexDepthCompareControlSlot;
+            if (vertexDepthCompareControlSlot >= 0) {
+                DepthCompareControlPayload compareControls[32] = {};
+                fillDepthCompareControls(info.vertexTextures, compareControls);
+                bindVertexBytesIfNeeded(
+                    encodeSubtimeSamplePtr,
+                    compareControls,
+                    sizeof(compareControls),
+                    static_cast<NSUInteger>(vertexDepthCompareControlSlot),
                     EncodeMarshalClass::SetBytes);
             }
             const NSInteger fragmentReductionModesSlot =
@@ -45631,7 +45682,9 @@ private:
                    sb.fragmentImplicitLodBiasCorrectionSlot &&
                sa.fragmentDepthCompareControlSlot ==
                    sb.fragmentDepthCompareControlSlot &&
-               sa.fragmentSampleMaskSlot == sb.fragmentSampleMaskSlot;
+               sa.fragmentSampleMaskSlot == sb.fragmentSampleMaskSlot &&
+               sa.vertexDepthCompareControlSlot ==
+                   sb.vertexDepthCompareControlSlot;
     }
 
     static std::uint64_t recordPlanIdentityKey(
