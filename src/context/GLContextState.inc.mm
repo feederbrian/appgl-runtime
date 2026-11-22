@@ -180,6 +180,31 @@ void GLContext::clear(GLbitfield mask) {
             pendingBits &= ~GL_STENCIL_BUFFER_BIT;
         }
     }
+    // A depth or stencil clear under the scissor test, or a stencil clear
+    // whose front write mask keeps bits, writes part of the render target:
+    // it is encoded now, in order, and leaves the pending clear.
+    {
+        const bool scissorActive = impl_->state->isEnabled(GL_SCISSOR_TEST);
+        const GLuint stencilWriteMask =
+            impl_->state->stencilState().front.writeMask & 0xFFu;
+        const bool depthRegion =
+            (pendingBits & GL_DEPTH_BUFFER_BIT) != 0 && scissorActive;
+        const bool stencilRegion =
+            (mask & GL_STENCIL_BUFFER_BIT) != 0 && stencilWriteMask != 0u &&
+            (scissorActive || stencilWriteMask != 0xFFu);
+        if ((depthRegion || stencilRegion) &&
+            impl_->encodeDefaultFramebufferDepthStencilClearRegion(
+                depthRegion,
+                static_cast<GLfloat>(std::clamp(clearState.depth, 0.0, 1.0)),
+                stencilRegion, clearState.stencil)) {
+            if (depthRegion) {
+                pendingBits &= ~static_cast<GLbitfield>(GL_DEPTH_BUFFER_BIT);
+            }
+            if (stencilRegion) {
+                pendingBits &= ~static_cast<GLbitfield>(GL_STENCIL_BUFFER_BIT);
+            }
+        }
+    }
     // Accumulate mask bits so consecutive glClear calls (e.g. color then
     // depth) don't overwrite each other before the pending clear is flushed.
     // Values are captured per bit at glClear time so a later stencil-only

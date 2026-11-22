@@ -1907,6 +1907,25 @@ public:
         bool writeBlue,
         bool writeAlpha
     );
+    // A scissored clear of the default framebuffer's depth or stencil
+    // buffer, or a stencil clear under a write mask that keeps bits, encoded
+    // in order, after any pending clear, as a draw into the depth and
+    // stencil render target under the scissor box: the depth when
+    // writeDepth, the stencil index through stencilWriteMask when
+    // writeStencil. The box is in GL window coordinates. False when it
+    // could not be encoded.
+    bool encodeDefaultFramebufferDepthStencilClearRegion(
+        bool scissorEnabled,
+        GLint x,
+        GLint y,
+        GLsizei width,
+        GLsizei height,
+        bool writeDepth,
+        GLfloat clearDepth,
+        bool writeStencil,
+        GLuint clearStencil,
+        GLuint stencilWriteMask
+    );
     void beginRenderPassForCurrentFramebuffer(GLStateTracker& state, GLObjectStore& objects);
     void* currentRenderEncoder() const;
     bool currentRenderEncoderTargetsTexture(void* tex) const;

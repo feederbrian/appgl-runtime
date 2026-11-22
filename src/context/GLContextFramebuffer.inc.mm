@@ -2649,6 +2649,23 @@ bool GLContext::clearNamedFramebufferfi(GLuint framebuffer, GLenum buffer, GLint
                 impl_->pendingClearStencil = stencil;
                 pendingBits |= GL_STENCIL_BUFFER_BIT;
             }
+            // Under the scissor test, or with a stencil write mask that
+            // keeps bits, the clear writes part of the render target: it is
+            // encoded now, in order, and leaves the pending clear.
+            const bool depthRegion =
+                (pendingBits & GL_DEPTH_BUFFER_BIT) != 0 && scissorActive;
+            const bool stencilRegion =
+                writeMask != 0 && (scissorActive || writeMask != 0xFFu);
+            if ((depthRegion || stencilRegion) &&
+                impl_->encodeDefaultFramebufferDepthStencilClearRegion(
+                    depthRegion, depthValue, stencilRegion, stencil)) {
+                if (depthRegion) {
+                    pendingBits &= ~static_cast<GLbitfield>(GL_DEPTH_BUFFER_BIT);
+                }
+                if (stencilRegion) {
+                    pendingBits &= ~static_cast<GLbitfield>(GL_STENCIL_BUFFER_BIT);
+                }
+            }
 
             impl_->pendingMask |= pendingBits;
             impl_->pendingClear =

@@ -43633,6 +43633,33 @@ fragment float4 appgl_scaled_resolve_array_fs(
         pendingClear = true;
     }
 
+    // A clear of the default framebuffer's depth or stencil buffer that does
+    // not write the whole buffer and every bit of it: one made under the
+    // scissor test, or a stencil clear under a front write mask that keeps
+    // bits. The pending clear is a load action of the next pass, which
+    // writes the whole buffer and every stencil bit, so such a clear is
+    // encoded now, in order, as a region of the depth and stencil render
+    // target (GL 4.6 compatibility section 17.4.3: the scissor test and the
+    // write masks of section 17.4.2 apply to Clear). The caller writes the
+    // CPU copies and keeps the bits this returns true for out of the pending
+    // clear. False when the region could not be encoded.
+    bool encodeDefaultFramebufferDepthStencilClearRegion(bool writeDepth,
+                                                         GLfloat depth,
+                                                         bool writeStencil,
+                                                         GLint stencil) {
+        if (frameGraph == nullptr || (!writeDepth && !writeStencil)) {
+            return false;
+        }
+        ensureDefaultDrawableForViewportExtent();
+        encodePendingWork();
+        const GLScissorState& s = state->scissor();
+        return frameGraph->encodeDefaultFramebufferDepthStencilClearRegion(
+            state->isEnabled(GL_SCISSOR_TEST), s.x, s.y, s.width, s.height,
+            writeDepth, depth, writeStencil,
+            static_cast<GLuint>(stencil) & 0xFFu,
+            state->stencilState().front.writeMask & 0xFFu);
+    }
+
     bool copyDefaultFramebufferShadowPixels(
         GLint x,
         GLint y,

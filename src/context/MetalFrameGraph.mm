@@ -15119,6 +15119,188 @@ struct MetalFrameGraph::Impl {
         return true;
     }
 
+    // A scissored clear of the default framebuffer's depth or stencil
+    // buffer, or a stencil clear under a write mask that keeps bits, drawn
+    // now as a full-target triangle into the depth and stencil render target
+    // under the scissor box, after any earlier pending clear. A load-action
+    // clear writes the whole attachment and every stencil bit, so only a
+    // clear of the whole buffer through a full mask can wait for the next
+    // pass (GL 4.6 compatibility section 17.4.3: the scissor box and the
+    // write masks of section 17.4.2 apply to clears). The fragment writes
+    // the clear depth where writeDepth is set; the stencil index is the
+    // reference value, written through stencilWriteMask where writeStencil
+    // is set. The box is in GL window coordinates, lower-left origin; an
+    // empty box clears nothing. False when the clear could not be encoded.
+    bool encodeDefaultFramebufferDepthStencilClearRegion(bool scissorEnabled,
+                                                         GLint x,
+                                                         GLint y,
+                                                         GLsizei width,
+                                                         GLsizei height,
+                                                         bool writeDepth,
+                                                         GLfloat clearDepth,
+                                                         bool writeStencil,
+                                                         GLuint clearStencil,
+                                                         GLuint stencilWriteMask) {
+        if (device == nil || commandQueue == nil) {
+            return false;
+        }
+        acquireRingSlot();
+        endRenderPass();
+        ensureDrawableResources();
+        if (hasPendingClear) {
+            flushPendingClear();
+        }
+        if (currentCommandBuffer == nil) {
+            ensureCurrentCommandBuffer(AppGLCommandReason::FlushClear);
+            if (currentCommandBuffer == nil) {
+                return false;
+            }
+        }
+        id<MTLTexture> target = defaultDepthStencilRenderTargetTexture();
+        if (target == nil) {
+            return false;
+        }
+        const MTLPixelFormat format = target.pixelFormat;
+        const bool hasDepth = depthStencilRegionFormatHasDepth(format);
+        const bool hasStencil = depthStencilRegionFormatHasStencil(format);
+        const std::uint32_t stencilMask = stencilWriteMask & 0xFFu;
+        writeDepth = writeDepth && hasDepth;
+        writeStencil = writeStencil && hasStencil && stencilMask != 0u;
+        if (!writeDepth && !writeStencil) {
+            return true;
+        }
+        const std::int64_t targetWidth =
+            static_cast<std::int64_t>(target.width);
+        const std::int64_t targetHeight =
+            static_cast<std::int64_t>(target.height);
+        std::int64_t minX = 0;
+        std::int64_t minY = 0;
+        std::int64_t maxX = targetWidth;
+        std::int64_t maxY = targetHeight;
+        if (scissorEnabled) {
+            minX = std::max<std::int64_t>(x, 0);
+            minY = std::max<std::int64_t>(y, 0);
+            maxX = std::min<std::int64_t>(
+                static_cast<std::int64_t>(x) + width, targetWidth);
+            maxY = std::min<std::int64_t>(
+                static_cast<std::int64_t>(y) + height, targetHeight);
+        }
+        if (minX >= maxX || minY >= maxY) {
+            return true;
+        }
+        // Kind 0 writes the fragment's depth and takes the stencil index
+        // from the reference value; kind 2 serves a format without depth.
+        id<MTLRenderPipelineState> pso = depthStencilRegionPipelineState(
+            format, std::max<NSUInteger>(target.sampleCount, 1u),
+            hasDepth ? 0 : 2);
+        if (pso == nil) {
+            return false;
+        }
+        MetalDrawInfo clearInfo;
+        clearInfo.depthTestEnabled = writeDepth;
+        clearInfo.depthFunc = GL_ALWAYS;
+        clearInfo.depthWriteMask = writeDepth;
+        clearInfo.stencilTestEnabled = writeStencil;
+        clearInfo.stencilFrontFunc = GL_ALWAYS;
+        clearInfo.stencilFrontRef = static_cast<GLint>(clearStencil & 0xFFu);
+        clearInfo.stencilFrontValueMask = 0xFFu;
+        clearInfo.stencilFrontFail = GL_REPLACE;
+        clearInfo.stencilFrontDepthFail = GL_REPLACE;
+        clearInfo.stencilFrontDepthPass = GL_REPLACE;
+        clearInfo.stencilFrontWriteMask = stencilMask;
+        clearInfo.stencilBackFunc = GL_ALWAYS;
+        clearInfo.stencilBackRef = clearInfo.stencilFrontRef;
+        clearInfo.stencilBackValueMask = 0xFFu;
+        clearInfo.stencilBackFail = GL_REPLACE;
+        clearInfo.stencilBackDepthFail = GL_REPLACE;
+        clearInfo.stencilBackDepthPass = GL_REPLACE;
+        clearInfo.stencilBackWriteMask = stencilMask;
+        id<MTLDepthStencilState> dsState = depthStencilStateForDraw(clearInfo);
+        if (dsState == nil) {
+            return false;
+        }
+        id<MTLBuffer> unusedValues =
+            [device newBufferWithLength:16
+                                options:MTLResourceStorageModeShared];
+        if (unusedValues == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject unusedValuesRelease(unusedValues);
+        struct RegionParams {
+            std::uint32_t originX;
+            std::uint32_t originY;
+            std::uint32_t width;
+            std::uint32_t height;
+            std::uint32_t depthMode;
+            float constantDepth;
+            std::uint32_t flipRows;
+            std::uint32_t stencilMode;
+            std::uint32_t constantStencil;
+        };
+        // Metal's rows run from the top: the box's top row is window row
+        // maxY - 1. Every value is a constant (depth mode 2, stencil mode 0).
+        const RegionParams params = {
+            static_cast<std::uint32_t>(minX),
+            static_cast<std::uint32_t>(targetHeight - maxY),
+            static_cast<std::uint32_t>(maxX - minX),
+            static_cast<std::uint32_t>(maxY - minY),
+            2u,
+            clearDepth,
+            0u,
+            0u,
+            clearStencil & 0xFFu
+        };
+
+        // A descriptor of this pass's own: the depth and stencil attachments
+        // alone give the render target its size, and nothing set here
+        // reaches the passes that follow.
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor new];
+        ScopedOwnedObjCObject passRelease(pass);
+        if (hasDepth) {
+            pass.depthAttachment.texture = target;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+        }
+        if (hasStencil) {
+            pass.stencilAttachment.texture = target;
+            pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+            pass.stencilAttachment.storeAction = MTLStoreActionStore;
+        }
+        id<MTLRenderCommandEncoder> encoder =
+            [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
+        if (encoder == nil) {
+            return false;
+        }
+        [encoder setRenderPipelineState:pso];
+        [encoder setDepthStencilState:dsState];
+        [encoder setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(targetWidth),
+            static_cast<double>(targetHeight),
+            0.0, 1.0
+        }];
+        // Metal's scissor origin is the top-left corner.
+        [encoder setScissorRect:(MTLScissorRect){
+            static_cast<NSUInteger>(minX),
+            static_cast<NSUInteger>(targetHeight - maxY),
+            static_cast<NSUInteger>(maxX - minX),
+            static_cast<NSUInteger>(maxY - minY)
+        }];
+        if (writeStencil) {
+            [encoder setStencilReferenceValue:(clearStencil & 0xFFu)];
+        }
+        [encoder setFragmentBuffer:unusedValues offset:0 atIndex:0];
+        [encoder setFragmentBuffer:unusedValues offset:0 atIndex:1];
+        [encoder setFragmentBytes:&params length:sizeof(params) atIndex:2];
+        [encoder setCullMode:MTLCullModeNone];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0
+                    vertexCount:3];
+        [encoder endEncoding];
+        resetCachedEncoderState();
+        return true;
+    }
+
     // Solid-color fallback draw path.
     //
     // Hand-written "solid color" MSL pipeline consuming one float3 position
@@ -50282,6 +50464,23 @@ bool MetalFrameGraph::encodeDefaultFramebufferColorClearRegion(
     const float rgba[4] = {clearRed, clearGreen, clearBlue, clearAlpha};
     return impl_->encodeDefaultFramebufferColorClearRegion(
         scissorEnabled, x, y, width, height, rgba, writeMask);
+}
+
+bool MetalFrameGraph::encodeDefaultFramebufferDepthStencilClearRegion(
+    bool scissorEnabled,
+    GLint x,
+    GLint y,
+    GLsizei width,
+    GLsizei height,
+    bool writeDepth,
+    GLfloat clearDepth,
+    bool writeStencil,
+    GLuint clearStencil,
+    GLuint stencilWriteMask
+) {
+    return impl_->encodeDefaultFramebufferDepthStencilClearRegion(
+        scissorEnabled, x, y, width, height, writeDepth, clearDepth,
+        writeStencil, clearStencil, stencilWriteMask);
 }
 
 void MetalFrameGraph::beginRenderPassForCurrentFramebuffer(GLStateTracker& state, GLObjectStore& objects) {
