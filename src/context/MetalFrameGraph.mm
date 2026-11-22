@@ -44689,6 +44689,18 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 return false;
             }
         }
+        // GLSL 4.60 section 4.10: a kernel whose image variables alias at
+        // this dispatch (the groups the binder found) runs its text with each
+        // group through one argument, and a border text below is made from
+        // that text; the pipeline of a text is kept for the process.
+        std::string aliasKernelMSL;
+        if (info.computeMSL != nullptr && !forceArgumentBuffersEnabled()) {
+            aliasKernelMSL = storageImageAliasVariant(
+                info.computeMSL, info.storageImageAliasSlots, "compute", 0u);
+        }
+        const std::string* kernelMSL =
+            aliasKernelMSL.empty() ? info.computeMSL : &aliasKernelMSL;
+        bool kernelVariantBound = false;
         // GL 4.6 core section 8.14.2: a kernel whose bindings hold a border
         // colour that a Metal sampler cannot hold runs its two-sample text
         // (appglRewriteMslForTwoSampleBorder); the pipeline of a text is
@@ -44700,7 +44712,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             appglTwoSampleBorderSlots(info.textures, emulated, twinned);
             if (!emulated.empty()) {
                 twoSampleBorderCompute = appglRewriteMslForTwoSampleBorder(
-                    *info.computeMSL, emulated, twinned,
+                    *kernelMSL, emulated, twinned,
                     AppGLTwoSampleBorderStage::Compute);
                 if (twoSampleBorderCompute.declined == nullptr) {
                     static std::unordered_map<std::string, void*> twoSampleBorderPipelines;
@@ -44723,6 +44735,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                     }
                     if (kept != nullptr) {
                         pso = (__bridge id<MTLComputePipelineState>)kept;
+                        kernelVariantBound = true;
                     } else {
                         twoSampleBorderCompute.declined =
                             "the kernel's two-sample text did not build";
@@ -44730,6 +44743,34 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 }
                 appglTraceTwoSampleBorderRewrite("compute", "kernel", 0u, emulated,
                                                  twoSampleBorderCompute);
+            }
+        }
+        if (!aliasKernelMSL.empty() && !kernelVariantBound) {
+            static std::unordered_map<std::string, void*> aliasKernelPipelines;
+            void*& kept = aliasKernelPipelines[aliasKernelMSL];
+            if (kept == nullptr) {
+                std::string buildError;
+                kept = buildComputePipelineState(aliasKernelMSL, &buildError);
+                if (const char* dumpPath = std::getenv("APPGL_DUMP_FINAL_MSL")) {
+                    static std::atomic<int> aliasDumpCounter{0};
+                    char path[512];
+                    std::snprintf(path, sizeof(path), "%s/alias_compute_%04d.metal",
+                                  dumpPath, aliasDumpCounter.fetch_add(1));
+                    if (FILE* file = std::fopen(path, "w")) {
+                        std::fwrite(aliasKernelMSL.data(), 1,
+                                    aliasKernelMSL.size(), file);
+                        std::fclose(file);
+                    }
+                }
+                if (kept == nullptr &&
+                    std::getenv("APPGL_TRACE_IMG_BIND") != nullptr) {
+                    std::fprintf(stderr,
+                        "[IMG-ALIAS] compute kept its text: the merged text did not build: %s\n",
+                        buildError.c_str());
+                }
+            }
+            if (kept != nullptr) {
+                pso = (__bridge id<MTLComputePipelineState>)kept;
             }
         }
         // End any open render encoder to avoid nesting encoders on one

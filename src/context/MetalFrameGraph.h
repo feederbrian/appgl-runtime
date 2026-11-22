@@ -1566,6 +1566,10 @@ struct ComputeDispatchInfo {
         bool hasTwoSampleBorderColor = false;
     };
     std::vector<TextureBinding> textures;
+    // The kernel's image variables that alias at this dispatch, as
+    // TranslatedDrawInfo's fragmentStorageImageAliasSlots: the dispatch runs
+    // the kernel's text with each group through one argument.
+    std::vector<std::vector<std::uint32_t>> storageImageAliasSlots;
 
     // Default-uniform push-constant bytes for the compute stage.
     // Bound at Metal buffer index 16 (same slot as graphics stages).

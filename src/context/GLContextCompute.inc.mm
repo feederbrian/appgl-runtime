@@ -897,6 +897,9 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
     // shading_language_420pack.binding_images_* relies on this — only
     // one of the three images has an explicit layout binding, and the
     // others rely on glUniform1i to set the unit.
+    // The kernel's images that another of its images may alias
+    // (Impl::groupStorageImageAliases).
+    std::vector<Impl::StorageImageAliasCandidate> aliasCandidates;
     for (const auto& img : programObject->computeReflection.storageImages) {
         // CKPT145 (Sprint 13 Day 9): storage image array iteration. SPIRV-
         // Cross emits an image array (`uniform image2D goku[7]`) as N
@@ -1012,6 +1015,7 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                 }
             }
             ComputeDispatchInfo::TextureBinding tb;
+            bool aliasCandidate = false;
             if (img.multisampleStorageImage) {
                 extensions::sparse_texture::MultisampleStorageImageSidecarInfo sidecarInfo;
                 if (!extensions::sparse_texture::ensureMultisampleStorageImageSidecar(
@@ -1115,6 +1119,9 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                     // CKPT119: level-restricted view when ib.level > 0.
                     tb.metalTexture = impl_->resolveImageMetalTexture(
                         ib, texObj, img.storageImageTarget);
+                    aliasCandidate = imageArraySize == 1 &&
+                        !img.storageImageRestrict && !textureBufferImage &&
+                        tb.metalTexture != nullptr;
                 }
             }
             tb.metalSamplerState = nullptr;  // no sampler for storage images
@@ -1168,9 +1175,23 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                     }
                 }
             }
+            if (aliasCandidate) {
+                Impl::StorageImageAliasCandidate candidate;
+                candidate.slot = tb.metalSlot;
+                candidate.texture = ib.texture;
+                candidate.level = ib.level;
+                candidate.layered = ib.layered;
+                candidate.layer = ib.layered ? 0 : ib.layer;
+                candidate.format = ib.format;
+                candidate.metalTexture = tb.metalTexture;
+                aliasCandidates.push_back(candidate);
+            }
             info.textures.push_back(tb);
         }
     }
+    Impl::groupStorageImageAliases(
+        aliasCandidates, info.storageImageAliasSlots, "compute",
+        std::getenv("APPGL_TRACE_IMG_BIND") != nullptr);
     if (hasMSImageSampleCounts) {
         info.multisampleStorageImageSampleCounts = msImageSampleCounts.data();
         info.multisampleStorageImageSampleCountBytes =
@@ -1791,6 +1812,9 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
         }
     }
     // Storage images for the indirect path — mirror the direct path.
+    // The kernel's images that another of its images may alias
+    // (Impl::groupStorageImageAliases).
+    std::vector<Impl::StorageImageAliasCandidate> aliasCandidates;
     for (const auto& img : programObject->computeReflection.storageImages) {
         GLint imageArraySize = 1;
         const GLProgramUniformValue* imageValue = nullptr;
@@ -1891,6 +1915,7 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 }
             }
             ComputeDispatchInfo::TextureBinding tb;
+            bool aliasCandidate = false;
             if (img.multisampleStorageImage) {
                 extensions::sparse_texture::MultisampleStorageImageSidecarInfo sidecarInfo;
                 if (!extensions::sparse_texture::ensureMultisampleStorageImageSidecar(
@@ -1995,6 +2020,9 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                     // CKPT119: level-restricted view when ib.level > 0.
                     tb.metalTexture = impl_->resolveImageMetalTexture(
                         ib, texObj, img.storageImageTarget);
+                    aliasCandidate = imageArraySize == 1 &&
+                        !img.storageImageRestrict && !textureBufferImage &&
+                        tb.metalTexture != nullptr;
                 }
             }
             tb.metalSamplerState = nullptr;
@@ -2033,9 +2061,23 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                     }
                 }
             }
+            if (aliasCandidate) {
+                Impl::StorageImageAliasCandidate candidate;
+                candidate.slot = tb.metalSlot;
+                candidate.texture = ib.texture;
+                candidate.level = ib.level;
+                candidate.layered = ib.layered;
+                candidate.layer = ib.layered ? 0 : ib.layer;
+                candidate.format = ib.format;
+                candidate.metalTexture = tb.metalTexture;
+                aliasCandidates.push_back(candidate);
+            }
             info.textures.push_back(tb);
         }
     }
+    Impl::groupStorageImageAliases(
+        aliasCandidates, info.storageImageAliasSlots, "compute",
+        std::getenv("APPGL_TRACE_IMG_BIND") != nullptr);
     if (hasMSImageSampleCountsIndirect) {
         info.multisampleStorageImageSampleCounts = msImageSampleCountsIndirect.data();
         info.multisampleStorageImageSampleCountBytes =
