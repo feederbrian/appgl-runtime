@@ -2624,7 +2624,9 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
             static_cast<GLfloat>(target[offset + 0]) / 255.0f,
             static_cast<GLfloat>(target[offset + 1]) / 255.0f,
             static_cast<GLfloat>(target[offset + 2]) / 255.0f,
-            static_cast<GLfloat>(target[offset + 3]) / 255.0f,
+            &target == &impl_->defaultFramebufferRGBA8
+                ? impl_->defaultFramebufferDestinationAlpha(&target[offset])
+                : static_cast<GLfloat>(target[offset + 3]) / 255.0f,
         };
         GLfloat out[4] = {};
         for (int c = 0; c < 3; ++c) {
@@ -4497,7 +4499,8 @@ bool GLContext::drawPixelsCompat(GLsizei width,
             static_cast<GLfloat>(impl_->defaultFramebufferRGBA8[offset + 0]) / 255.0f,
             static_cast<GLfloat>(impl_->defaultFramebufferRGBA8[offset + 1]) / 255.0f,
             static_cast<GLfloat>(impl_->defaultFramebufferRGBA8[offset + 2]) / 255.0f,
-            static_cast<GLfloat>(impl_->defaultFramebufferRGBA8[offset + 3]) / 255.0f,
+            impl_->defaultFramebufferDestinationAlpha(
+                &impl_->defaultFramebufferRGBA8[offset]),
         };
         GLfloat out[4] = {};
         for (int c = 0; c < 3; ++c) {
@@ -9787,6 +9790,8 @@ void GLContext::endImmediate() {
                 dst[c] = static_cast<float>(impl_->defaultFramebufferRGBA8[
                     offset + static_cast<std::size_t>(c)]) / 255.0f;
             }
+            dst[3] = impl_->defaultFramebufferDestinationAlpha(
+                &impl_->defaultFramebufferRGBA8[offset]);
             src[3] *= std::clamp(coverage, 0.0f, 1.0f);
             float out[4];
             for (int c = 0; c < 4; ++c) {
@@ -10487,7 +10492,8 @@ void GLContext::endImmediate() {
             }
         };
         auto applyFramebufferBlend = [&](std::uint8_t rgba[4],
-                                         const std::uint8_t* dstBytes) {
+                                         const std::uint8_t* dstBytes,
+                                         bool windowCopy) {
             if (!blendEnabled) {
                 return;
             }
@@ -10501,7 +10507,9 @@ void GLContext::endImmediate() {
                 static_cast<GLfloat>(dstBytes[0]) / 255.0f,
                 static_cast<GLfloat>(dstBytes[1]) / 255.0f,
                 static_cast<GLfloat>(dstBytes[2]) / 255.0f,
-                static_cast<GLfloat>(dstBytes[3]) / 255.0f,
+                windowCopy
+                    ? impl_->defaultFramebufferDestinationAlpha(dstBytes)
+                    : static_cast<GLfloat>(dstBytes[3]) / 255.0f,
             };
             auto blendComponent = [&](GLenum equation,
                                       GLenum srcFactor,
@@ -10735,7 +10743,9 @@ void GLContext::endImmediate() {
         auto writeBlendedPixel = [&](std::uint8_t* target,
                                      std::size_t offset,
                                      std::uint8_t rgba[4]) {
-            applyFramebufferBlend(rgba, target + offset);
+            applyFramebufferBlend(
+                rgba, target + offset,
+                target == impl_->defaultFramebufferRGBA8.data());
             for (int c = 0; c < 4; ++c) {
                 if (blend.colorMask[c] != GL_FALSE) {
                     target[offset + static_cast<std::size_t>(c)] = rgba[c];

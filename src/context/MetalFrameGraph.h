@@ -937,10 +937,14 @@ struct TranslatedDrawInfo {
     bool drawBufferBlendDiffers = false;
     std::array<BlendState, 8> drawBufferBlend{};
 
+    // Held: a colour buffer without alpha bitplanes whose stored alpha is
+    // held at one (a window created without alpha): DST_ALPHA blends as
+    // One's do and the attachment's alpha is never written.
     enum class FboColorAlphaMode : std::uint8_t {
         Stored = 0,
         One = 1,
-        Intensity = 2
+        Intensity = 2,
+        Held = 3
     };
 
     // Phase-2 plan key Rung-1: compact digest of the fixed-function fields
@@ -1829,6 +1833,10 @@ public:
     void resizeDrawable(GLsizei width, GLsizei height);
     void ensureDrawableSizeAtLeast(GLsizei width, GLsizei height);
     void enableOffscreenDrawable(GLsizei width, GLsizei height);
+    // The default framebuffer has no alpha bitplanes (set once, at the
+    // context's creation): its writers hold the stored alpha at one and its
+    // readbacks obtain one.
+    void holdDefaultFramebufferAlpha();
     void encodeDefaultFramebufferClear(
         GLbitfield mask,
         GLfloat clearRed,

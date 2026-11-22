@@ -1235,7 +1235,9 @@ bool GLContext::getFramebufferAttachmentParameterInteger(GLenum target, GLenum a
                 params[0] = isColorAttachment ? 8 : 0;
                 return true;
             case GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE:
-                params[0] = isColorAttachment ? 8 : 0;
+                params[0] = isColorAttachment
+                    ? impl_->defaultFramebufferAlphaBits
+                    : 0;
                 return true;
             case GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE:
                 params[0] = isDepthSlot ? 24 : 0;

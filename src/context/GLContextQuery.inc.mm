@@ -1778,7 +1778,9 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         pname == GL_BLUE_BITS || pname == GL_ALPHA_BITS) {
         const GLuint fbName = impl_->state->boundReadFramebuffer();
         if (fbName == 0) {
-            *data = 8;
+            *data = pname == GL_ALPHA_BITS
+                ? impl_->defaultFramebufferAlphaBits
+                : 8;
             return true;
         }
 

@@ -67,8 +67,12 @@ public:
 
     // contextFlags is the GL_CONTEXT_FLAGS mask the context is created with
     // (GL 4.6 section 22.2). The creation entries validate it.
-    explicit GLContext(void* layer, GLbitfield contextFlags = 0);
-    GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight, GLbitfield contextFlags = 0);
+    // defaultFramebufferAlphaBits: 0 makes the default framebuffer's colour
+    // buffers alpha-less (the GL_ALPHA_BITS creation attribute); 8 otherwise.
+    explicit GLContext(void* layer, GLbitfield contextFlags = 0,
+                       GLint defaultFramebufferAlphaBits = 8);
+    GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight, GLbitfield contextFlags = 0,
+              GLint defaultFramebufferAlphaBits = 8);
     ~GLContext();
 
     GLContext(const GLContext&) = delete;

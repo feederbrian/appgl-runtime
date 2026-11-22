@@ -7287,6 +7287,13 @@ static GLenum blendFactorWithEffectiveDestinationAlpha(
             if (factor == GL_DST_ALPHA) return GL_ONE;
             if (factor == GL_ONE_MINUS_DST_ALPHA) return GL_ZERO;
             break;
+        case AlphaMode::Held:
+            // Ad is one (GL 4.6 core 17.3.6.6), so SRC_ALPHA_SATURATE's
+            // min(As, 1 - Ad) is zero as well.
+            if (factor == GL_DST_ALPHA) return GL_ONE;
+            if (factor == GL_ONE_MINUS_DST_ALPHA) return GL_ZERO;
+            if (factor == GL_SRC_ALPHA_SATURATE) return GL_ZERO;
+            break;
         case AlphaMode::Intensity:
             if (factor == GL_DST_ALPHA) return GL_DST_COLOR;
             if (factor == GL_ONE_MINUS_DST_ALPHA) return GL_ONE_MINUS_DST_COLOR;
@@ -7306,6 +7313,10 @@ static TranslatedDrawInfo::BlendState effectiveBlendStateForFboAlphaMode(
         blendFactorWithEffectiveDestinationAlpha(effective.srcRGB, alphaMode);
     effective.dstRGB =
         blendFactorWithEffectiveDestinationAlpha(effective.dstRGB, alphaMode);
+    if (alphaMode == TranslatedDrawInfo::FboColorAlphaMode::Held) {
+        // The stored alpha stays one: no draw writes it.
+        effective.colorMaskA = false;
+    }
     return effective;
 }
 
@@ -13713,6 +13724,10 @@ struct MetalFrameGraph::Impl {
         resize(width, height);
     }
 
+    void holdDefaultFramebufferAlpha() {
+        defaultFramebufferAlphaHeld = true;
+    }
+
     void encodeClear(
         GLbitfield mask,
         GLfloat clearRed,
@@ -13722,6 +13737,11 @@ struct MetalFrameGraph::Impl {
         GLdouble clearDepth,
         GLint clearStencil
     ) {
+        if (defaultFramebufferAlphaHeld) {
+            // A load-action clear writes every channel: a window without
+            // alpha bitplanes keeps alpha one whatever the clear colour.
+            clearAlpha = 1.0f;
+        }
         if (device == nil || commandQueue == nil) {
             storeHeadlessClear(mask, clearRed, clearGreen, clearBlue, clearAlpha);
             return;
@@ -14639,6 +14659,12 @@ struct MetalFrameGraph::Impl {
         if (minX >= maxX || minY >= maxY ||
             writeMask == MTLColorWriteMaskNone) {
             return true;
+        }
+        // A window without alpha bitplanes: where the write mask lets the
+        // clear write alpha, it writes one.
+        const float heldRgba[4] = {rgba[0], rgba[1], rgba[2], 1.0f};
+        if (defaultFramebufferAlphaHeld) {
+            rgba = heldRgba;
         }
         id<MTLRenderPipelineState> pso =
             multisampleColorRegionClearPipelineState(
@@ -27045,11 +27071,18 @@ fragment float4 appgl_solid_fs(constant float4& color [[buffer(0)]]) {
             stencilFormat = MTLPixelFormatDepth32Float_Stencil8;
         }
 
+        // A window without alpha bitplanes keeps its stored alpha at one.
+        const MTLColorWriteMask colorWriteMask =
+            (!isFBODraw && defaultFramebufferAlphaHeld)
+                ? (MTLColorWriteMaskRed | MTLColorWriteMaskGreen |
+                   MTLColorWriteMaskBlue)
+                : MTLColorWriteMaskAll;
         if (solidColorPipelineState != nil
             && solidColorPipelineColorFormat == colorFormat
             && solidColorPipelineDepthFormat == depthFormat
             && solidColorPipelineStencilFormat == stencilFormat
-            && solidColorPipelineSampleCount == sampleCount) {
+            && solidColorPipelineSampleCount == sampleCount
+            && solidColorPipelineWriteMask == colorWriteMask) {
             return true;
         }
 
@@ -27071,6 +27104,7 @@ fragment float4 appgl_solid_fs(constant float4& color [[buffer(0)]]) {
         desc.vertexDescriptor = vertexDescriptor;
         desc.rasterSampleCount = sampleCount;
         desc.colorAttachments[0].pixelFormat = colorFormat;
+        desc.colorAttachments[0].writeMask = colorWriteMask;
         desc.depthAttachmentPixelFormat = depthFormat;
         desc.stencilAttachmentPixelFormat = stencilFormat;
 
@@ -27086,6 +27120,7 @@ fragment float4 appgl_solid_fs(constant float4& color [[buffer(0)]]) {
         solidColorPipelineDepthFormat = depthFormat;
         solidColorPipelineStencilFormat = stencilFormat;
         solidColorPipelineSampleCount = sampleCount;
+        solidColorPipelineWriteMask = colorWriteMask;
         return true;
     }
 
@@ -27360,12 +27395,69 @@ fragment float4 appgl_msaa_color_resolve_copy_fs(
         hasHeadlessReadback = false;
         pendingPresent = true;
         resetCachedEncoderState();
+        // A resolve writes every channel of the image a framebuffer object
+        // holds. A window without alpha bitplanes keeps alpha one: an
+        // alpha-only fill follows (the window's own multisample image already
+        // holds one).
+        if (defaultFramebufferAlphaHeld && src != defaultMsaaColorTexture &&
+            !encodeHeldAlphaFill(dst)) {
+            return fail();
+        }
         ++msaaDefaultColorResolveSuccesses;
         if (canDirectResolve) {
             ++msaaDefaultColorResolveDirectResolves;
         } else {
             ++msaaDefaultColorResolveCopyResolves;
         }
+        return true;
+    }
+
+    // Stores alpha one in every pixel of `target`, a colour texture of the
+    // default framebuffer, leaving red, green and blue as they are: a
+    // full-target triangle with an alpha-only write mask, encoded on the
+    // current command buffer after the work already there.
+    bool encodeHeldAlphaFill(id<MTLTexture> target) {
+        if (target == nil || currentCommandBuffer == nil) {
+            return false;
+        }
+        id<MTLRenderPipelineState> pso =
+            multisampleColorRegionClearPipelineState(
+                target.pixelFormat,
+                std::max<NSUInteger>(target.sampleCount, 1u),
+                MTLColorWriteMaskAlpha);
+        if (pso == nil) {
+            return false;
+        }
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+        pass.colorAttachments[0].texture = target;
+        pass.colorAttachments[0].level = 0;
+        pass.colorAttachments[0].slice = 0;
+        pass.colorAttachments[0].depthPlane = 0;
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> encoder =
+            [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
+        if (encoder == nil) {
+            return false;
+        }
+        const float one[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        [encoder setRenderPipelineState:pso];
+        [encoder setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(target.width),
+            static_cast<double>(target.height),
+            0.0, 1.0
+        }];
+        [encoder setScissorRect:(MTLScissorRect){
+            0, 0, target.width, target.height
+        }];
+        [encoder setFragmentBytes:one length:sizeof(one) atIndex:0];
+        [encoder setCullMode:MTLCullModeNone];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0
+                    vertexCount:3];
+        [encoder endEncoding];
+        resetCachedEncoderState();
         return true;
     }
 
@@ -33274,14 +33366,20 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             if (targetIsRGBA) {
                 std::memcpy(dst, src,
                             static_cast<std::size_t>(uploadWidth) * 4u);
-                continue;
+            } else {
+                for (GLsizei col = 0; col < uploadWidth; ++col) {
+                    const std::size_t off = static_cast<std::size_t>(col) * 4u;
+                    dst[off + 0] = src[off + 2];
+                    dst[off + 1] = src[off + 1];
+                    dst[off + 2] = src[off + 0];
+                    dst[off + 3] = src[off + 3];
+                }
             }
-            for (GLsizei col = 0; col < uploadWidth; ++col) {
-                const std::size_t off = static_cast<std::size_t>(col) * 4u;
-                dst[off + 0] = src[off + 2];
-                dst[off + 1] = src[off + 1];
-                dst[off + 2] = src[off + 0];
-                dst[off + 3] = src[off + 3];
+            if (defaultFramebufferAlphaHeld) {
+                // A window without alpha bitplanes stores alpha one.
+                for (GLsizei col = 0; col < uploadWidth; ++col) {
+                    dst[static_cast<std::size_t>(col) * 4u + 3u] = 255;
+                }
             }
         }
 
@@ -33654,7 +33752,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 glBlend,
                 (isFBODraw && slots[i] != depthOnlyColor)
                     ? state.fboColorAlphaModes[i]
-                    : TranslatedDrawInfo::FboColorAlphaMode::Stored);
+                    : (!isFBODraw && i == 0
+                           ? defaultFramebufferColorAlphaMode()
+                           : TranslatedDrawInfo::FboColorAlphaMode::Stored));
             if (stencilKind || slots[i] == depthOnlyColor) {
                 // Stencil indices write no colour (section 18.1.4).
                 blends[i].enabled = false;
@@ -34464,7 +34564,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             effectiveBlendStateForFboAlphaMode(
                 info.blend,
                 isFBODraw ? info.fboColorAlphaMode
-                          : TranslatedDrawInfo::FboColorAlphaMode::Stored);
+                          : defaultFramebufferColorAlphaMode());
         const TranslatedDrawInfo::BlendState immediateBlend1 =
             effectiveBlendStateForFboAlphaMode(
                 info.drawBufferBlendDiffers ? info.drawBufferBlend[1]
@@ -36873,6 +36973,21 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         return finished;
     }
 
+    // A window without alpha bitplanes reads alpha one (GL 2.1 section
+    // 4.3.2), whatever its texture stores: `pixels` holds width x height
+    // RGBA8 pixels, tightly packed.
+    void holdReadbackAlpha(void* pixels, GLsizei width, GLsizei height) const {
+        if (!defaultFramebufferAlphaHeld || pixels == nullptr) {
+            return;
+        }
+        auto* bytes = static_cast<std::uint8_t*>(pixels);
+        const std::size_t pixelCount =
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        for (std::size_t i = 0; i < pixelCount; ++i) {
+            bytes[i * 4u + 3u] = 255;
+        }
+    }
+
     bool copyPixels(GLint x, GLint y, GLsizei width, GLsizei height, void* outPixels) {
         FG_TRACE(@"copyPixels: enter  encoder=%p cmdBuf=%p", currentRenderEncoder, currentCommandBuffer);
         if (outPixels == nullptr || width < 0 || height < 0) {
@@ -36882,7 +36997,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             return true;
         }
         if (device == nil || commandQueue == nil) {
-            return copyHeadlessPixels(x, y, width, height, outPixels);
+            const bool copied = copyHeadlessPixels(x, y, width, height, outPixels);
+            if (copied) {
+                holdReadbackAlpha(outPixels, width, height);
+            }
+            return copied;
         }
         // C48: deferred FBO clears must land before any readback.
         materializeAllPendingFboClears();
@@ -37034,6 +37153,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 }
             }
         }
+        holdReadbackAlpha(outPixels, width, height);
         return true;
     }
 
@@ -39274,6 +39394,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         pipeDesc.vertexFunction = tesFn;
         pipeDesc.fragmentFunction = fsFn;
         pipeDesc.colorAttachments[0].pixelFormat = colorFormat;
+        if (info.fboColorTexture == nullptr && defaultFramebufferAlphaHeld) {
+            // A window without alpha bitplanes: its stored alpha stays one.
+            pipeDesc.colorAttachments[0].writeMask =
+                MTLColorWriteMaskRed | MTLColorWriteMaskGreen |
+                MTLColorWriteMaskBlue;
+        }
         // Classify the depth/stencil format: Metal's validator rejects
         // setting `depthAttachmentPixelFormat` to a stencil-only format
         // (e.g. MTLPixelFormatStencil8) and rejects setting
@@ -41816,7 +41942,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 (i == 0 || !state.drawBufferBlendDiffers)
                     ? state.blend
                     : state.drawBufferBlend[i],
-                state.fboColorAlphaModes[i]);
+                (!isFBODraw && i == 0)
+                    ? defaultFramebufferColorAlphaMode()
+                    : state.fboColorAlphaModes[i]);
             if (standInFragment) {
                 desc.colorAttachments[i].writeMask = MTLColorWriteMaskNone;
             }
@@ -44038,6 +44166,7 @@ private:
     MTLPixelFormat solidColorPipelineDepthFormat = MTLPixelFormatInvalid;
     MTLPixelFormat solidColorPipelineStencilFormat = MTLPixelFormatInvalid;
     NSUInteger solidColorPipelineSampleCount = 1;
+    MTLColorWriteMask solidColorPipelineWriteMask = MTLColorWriteMaskAll;
     id<MTLLibrary> msaaColorResolveCopyLibrary = nil;
     id<MTLFunction> msaaColorResolveCopyVertexFn = nil;
     id<MTLFunction> msaaColorResolveCopyFragmentFn = nil;
@@ -44204,6 +44333,17 @@ private:
     GLsizei drawableWidth = 1;
     GLsizei drawableHeight = 1;
     bool usesOffscreenTarget = false;
+    // The default framebuffer has no alpha bitplanes (holdDefaultFramebufferAlpha):
+    // its pipelines take the Held form of their colour attachment (no alpha
+    // write, destination alpha one), its clears and uploads store alpha one,
+    // a resolve into it is followed by an alpha-only fill of one, and its
+    // readbacks obtain one. Fixed at the context's creation.
+    bool defaultFramebufferAlphaHeld = false;
+    TranslatedDrawInfo::FboColorAlphaMode defaultFramebufferColorAlphaMode() const {
+        return defaultFramebufferAlphaHeld
+            ? TranslatedDrawInfo::FboColorAlphaMode::Held
+            : TranslatedDrawInfo::FboColorAlphaMode::Stored;
+    }
     bool pendingPresent = false;
     bool readbackSourceIsBGRA = false;
     bool hasHeadlessReadback = false;
@@ -48362,6 +48502,10 @@ void MetalFrameGraph::ensureDrawableSizeAtLeast(GLsizei width, GLsizei height) {
 
 void MetalFrameGraph::enableOffscreenDrawable(GLsizei width, GLsizei height) {
     impl_->enableOffscreen(width, height);
+}
+
+void MetalFrameGraph::holdDefaultFramebufferAlpha() {
+    impl_->holdDefaultFramebufferAlpha();
 }
 
 void MetalFrameGraph::encodeDefaultFramebufferClear(

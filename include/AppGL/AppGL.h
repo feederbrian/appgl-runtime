@@ -31,6 +31,13 @@ AppGLContext* appglCreateOffscreenContext(int width, int height);
  *         enabled.
  *     GL_CONTEXT_FLAG_NO_ERROR_BIT  glGetError reports only GL_NO_ERROR
  *         and GL_OUT_OF_MEMORY. Not accepted together with the debug bit.
+ *   GL_ALPHA_BITS  the number of alpha bitplanes the colour buffers of the
+ *                  default framebuffer have: 0 or 8. With 0 the window has
+ *                  no alpha: GL_ALPHA_BITS and the alpha size of its colour
+ *                  buffers read 0, the alpha read from them is 1, and
+ *                  blending takes the destination alpha as 1 (GL 4.6 core
+ *                  section 17.3.6.6). Framebuffer objects are not affected.
+ *                  Default 8, as is any value above 0.
  *
  * Returns NULL, creating nothing, when the list holds a name or a flag bit
  * not listed here, or a request the runtime cannot provide: robust access,

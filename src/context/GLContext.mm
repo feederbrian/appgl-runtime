@@ -10748,6 +10748,26 @@ struct GLContext::Impl {
     // its initial value; the forward-compatible bit removes the deprecated
     // features of appendix E.2.1; the no-error bit filters glGetError.
     GLbitfield contextFlags = 0;
+    // The alpha bitplanes of the default framebuffer's colour buffers, fixed
+    // at creation (the GL_ALPHA_BITS creation attribute): 8, or 0 for a
+    // window without alpha. Without alpha the stored alpha is held at one by
+    // the frame graph's writers, every read of the window's colour obtains
+    // one, and blending takes the destination alpha as one (GL 4.6 core
+    // section 17.3.6.6; GL 2.1 section 4.3.2, ReadPixels). Its readers: the
+    // GL_ALPHA_BITS and attachment alpha size queries, the window's CPU copy
+    // where it is read (copyDefaultFramebufferShadowPixels, the CPU blends),
+    // its clears, and the draw records (encodeTranslatedDrawAndMarkFbo).
+    GLint defaultFramebufferAlphaBits = 8;
+    bool defaultFramebufferHasAlpha() const {
+        return defaultFramebufferAlphaBits != 0;
+    }
+    // The destination alpha a CPU blend into the window's CPU copy reads at
+    // `pixel` (four bytes, RGBA): one without alpha bitplanes, else the byte.
+    GLfloat defaultFramebufferDestinationAlpha(const std::uint8_t* pixel) const {
+        return defaultFramebufferHasAlpha()
+            ? static_cast<GLfloat>(pixel[3]) / 255.0f
+            : 1.0f;
+    }
     bool hotpathInvariantEnvCacheEnabled =
         appglHotpathInvariantHoistSubflagEnabled(
             "APPGL_HOTPATH_INVARIANT_HOIST_ENV_CACHE");
@@ -10989,9 +11009,11 @@ struct GLContext::Impl {
          GLsizei initialWidth,
          GLsizei initialHeight,
          bool offscreen,
-         GLbitfield creationFlags)
+         GLbitfield creationFlags,
+         GLint creationAlphaBits = 8)
         : owner(ownerContext) {
         contextFlags = creationFlags;
+        defaultFramebufferAlphaBits = creationAlphaBits == 0 ? 0 : 8;
         registerProfileContext(this);
         defaultFramebufferMsaaSamples = defaultFramebufferMsaaSamplesFromEnv();
         layer = (__bridge CAMetalLayer*)rawLayer;
@@ -11024,6 +11046,9 @@ struct GLContext::Impl {
                                                        commandSubmission.get(),
                                                        static_cast<std::uint32_t>(
                                                            defaultFramebufferMsaaSamples));
+        if (!defaultFramebufferHasAlpha()) {
+            frameGraph->holdDefaultFramebufferAlpha();
+        }
         capabilities = std::make_unique<GLCapabilities>((__bridge void*)device);
         capabilities->setContextFlags(contextFlags);
         // Must match GL_MAX_VERTEX_ATTRIBS reported via GLCapabilities (32).
@@ -43598,6 +43623,15 @@ fragment float4 appgl_scaled_resolve_array_fs(
                             source->data() + srcOffset, 4);
             }
         }
+        // A colour buffer without alpha bitplanes reads alpha one, whatever
+        // byte its CPU copy holds (GL 2.1 section 4.3.2).
+        if (!defaultFramebufferHasAlpha()) {
+            const std::size_t pixelCount =
+                static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+            for (std::size_t i = 0; i < pixelCount; ++i) {
+                bytes[i * 4u + 3u] = 255;
+            }
+        }
         return true;
     }
 
@@ -46310,14 +46344,16 @@ fragment float4 appgl_scaled_resolve_array_fs(
     bool assemblyTextureNoteGiven = false;
 };
 
-GLContext::GLContext(void* layer, GLbitfield contextFlags)
+GLContext::GLContext(void* layer, GLbitfield contextFlags,
+                     GLint defaultFramebufferAlphaBits)
     : impl_(std::make_unique<Impl>(
           this,
           layer,
           0,
           0,
           false,
-          contextFlags)) {
+          contextFlags,
+          defaultFramebufferAlphaBits)) {
     Runtime::shared().registerContext(this);
     // The program matrix modes exist while an assembly program extension does.
     impl_->matrixState.setProgramMatrixModesEnabled(assemblyProgramMatricesSupported());
@@ -46325,8 +46361,10 @@ GLContext::GLContext(void* layer, GLbitfield contextFlags)
     extensions::ExtensionRegistry::initializeAll(extensionContext);
 }
 
-GLContext::GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight, GLbitfield contextFlags)
-    : impl_(std::make_unique<Impl>(this, nullptr, offscreenWidth, offscreenHeight, true, contextFlags)) {
+GLContext::GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight, GLbitfield contextFlags,
+                     GLint defaultFramebufferAlphaBits)
+    : impl_(std::make_unique<Impl>(this, nullptr, offscreenWidth, offscreenHeight, true, contextFlags,
+                                   defaultFramebufferAlphaBits)) {
     Runtime::shared().registerContext(this);
     impl_->matrixState.setProgramMatrixModesEnabled(
         assemblyProgramMatricesSupported());
@@ -67226,6 +67264,14 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
             drawFboName = state->boundDrawFramebuffer();
         }
         applyAttachmentlessDrawTarget(tdi, drawFboName);
+        // A window without alpha bitplanes: the draw's blend reads the
+        // destination alpha as one and its colour attachment's alpha is not
+        // written (GL 4.6 core section 17.3.6.6). Before the plan key, which
+        // carries the attachment's form.
+        if (drawFboName == 0 && !defaultFramebufferHasAlpha()) {
+            tdi.fboColorAlphaModes[0] =
+                TranslatedDrawInfo::FboColorAlphaMode::Held;
+        }
     }
     {
         GLDrawDetailScope detail(

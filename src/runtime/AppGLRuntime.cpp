@@ -14452,8 +14452,13 @@ namespace {
 // cannot honour, in which case no context is created: the window-system
 // creation calls this follows either create a context compatible with the
 // request or fail (GL 4.6 appendix E), they never drop part of it.
-bool appglReadContextAttributes(const int* attributes, GLbitfield& contextFlags) {
+#ifndef GL_ALPHA_BITS
+#define GL_ALPHA_BITS 0x0D55
+#endif
+bool appglReadContextAttributes(const int* attributes, GLbitfield& contextFlags,
+                                GLint& defaultFramebufferAlphaBits) {
     contextFlags = 0;
+    defaultFramebufferAlphaBits = 8;
     if (attributes == nullptr) {
         return true;
     }
@@ -14461,6 +14466,15 @@ bool appglReadContextAttributes(const int* attributes, GLbitfield& contextFlags)
         switch (attribute[0]) {
             case GL_CONTEXT_FLAGS:
                 contextFlags = static_cast<GLbitfield>(attribute[1]);
+                break;
+            case GL_ALPHA_BITS:
+                // The window-system calls this follows ask for a minimum: a
+                // request of 0 is met by a window without alpha, any other
+                // by the 8 bits a colour buffer has today.
+                if (attribute[1] < 0) {
+                    return false;
+                }
+                defaultFramebufferAlphaBits = attribute[1] == 0 ? 0 : 8;
                 break;
             default:
                 return false;
@@ -14500,18 +14514,20 @@ AppGLContext* appglAdoptCreatedContext(appgl::GLContext* context) {
 
 extern "C" AppGLContext* appglCreateContextForLayerWithAttributes(void* layer, const int* attributes) {
     GLbitfield contextFlags = 0;
-    if (!appglReadContextAttributes(attributes, contextFlags)) {
+    GLint alphaBits = 8;
+    if (!appglReadContextAttributes(attributes, contextFlags, alphaBits)) {
         return nullptr;
     }
-    return appglAdoptCreatedContext(new appgl::GLContext(layer, contextFlags));
+    return appglAdoptCreatedContext(new appgl::GLContext(layer, contextFlags, alphaBits));
 }
 
 extern "C" AppGLContext* appglCreateOffscreenContextWithAttributes(int width, int height, const int* attributes) {
     GLbitfield contextFlags = 0;
-    if (!appglReadContextAttributes(attributes, contextFlags)) {
+    GLint alphaBits = 8;
+    if (!appglReadContextAttributes(attributes, contextFlags, alphaBits)) {
         return nullptr;
     }
-    return appglAdoptCreatedContext(new appgl::GLContext(width, height, contextFlags));
+    return appglAdoptCreatedContext(new appgl::GLContext(width, height, contextFlags, alphaBits));
 }
 
 extern "C" AppGLContext* appglCreateContextForLayer(void* layer) {
