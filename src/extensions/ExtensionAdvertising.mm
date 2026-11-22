@@ -924,7 +924,7 @@ bool arbSampleLocationsRequested() {
 bool arbPostDepthCoverageRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-post-depth-coverage", {},
-        {"APPGL_ADVERTISE_ARB_POST_DEPTH_COVERAGE"}, false);
+        {"APPGL_ADVERTISE_ARB_POST_DEPTH_COVERAGE"}, true);
     return enabled;
 }
 

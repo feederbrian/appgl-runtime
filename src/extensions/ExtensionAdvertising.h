@@ -638,7 +638,7 @@ bool arbSampleLocationsRequested();
 // is not advertised, its shading-language macro is undefined, its
 // directive unknown and the layout qualifier refused, and the SPIR-V
 // extension is not listed.
-// False unless APPGL_ADVERTISE_ARB_POST_DEPTH_COVERAGE=1.
+// True unless APPGL_ADVERTISE_ARB_POST_DEPTH_COVERAGE=0.
 bool arbPostDepthCoverageRequested();
 
 // GL_EXT_window_rectangles: WindowRectanglesEXT and the window rectangles
