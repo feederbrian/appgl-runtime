@@ -1444,6 +1444,46 @@ static void appglTracePointDraw(const char* route,
     std::fflush(stderr);
 }
 
+// GL 4.6 compatibility section 14.4.1: in the default state, with neither
+// point sprites nor point antialiasing enabled, a point is "rasterized by
+// truncating its xw and yw coordinates" to integers, so a point of size 1
+// produces the one fragment (floor(xw), floor(yw)); with one sample a pixel
+// (section 14.4.3 rasterizes points on samples otherwise). The Begin / End
+// and client-array encoders draw a point as a square of two triangles
+// centred on it, and a point whose window coordinate is an integer puts the
+// square's edges through pixel centres. So the centre (x, y) of such a
+// square of size 1, in normalized device coordinates, is moved on each axis
+// whose window coordinate lies within 1/32 of a pixel (half a step of the
+// published SUBPIXEL_BITS, 4) of a pixel edge to the centre of the pixel the
+// truncation names; the square's edges then lie on pixel edges. Window y
+// follows yd = f * y, f -1 under the UPPER_LEFT clip origin (section 13.8;
+// the encoders' vertex function negates y there). Any other centre is kept.
+static void appglMoveUnitPointOffPixelEdges(float& x,
+                                            float& y,
+                                            GLint viewportX,
+                                            GLint viewportY,
+                                            GLsizei viewportWidth,
+                                            GLsizei viewportHeight,
+                                            bool upperLeft) {
+    auto move = [](float& ndc, GLint origin, GLsizei extent) {
+        if (extent <= 0) {
+            return;
+        }
+        const double half = static_cast<double>(extent) * 0.5;
+        const double window = static_cast<double>(origin) +
+            (static_cast<double>(ndc) + 1.0) * half;
+        const double edge = std::nearbyint(window);
+        if (std::fabs(window - edge) <= 1.0 / 32.0) {
+            ndc = static_cast<float>(
+                (edge + 0.5 - static_cast<double>(origin)) / half - 1.0);
+        }
+    };
+    move(x, viewportX, viewportWidth);
+    float yd = upperLeft ? -y : y;
+    move(yd, viewportY, viewportHeight);
+    y = upperLeft ? -yd : yd;
+}
+
 std::uint8_t GLContext::pointSpriteCoordReplaceMask() const {
     std::uint8_t mask = 0;
     const std::size_t units = std::min<std::size_t>(impl_->texEnvUnits.size(), 8u);
@@ -9415,6 +9455,13 @@ void GLContext::endImmediate() {
         const std::uint8_t spriteUnits = applicationVertexShaderActive
             ? std::uint8_t{0u}
             : impl_->pointSpriteExpansionUnits();
+        // A point of size 1 in the default state, with one sample, takes the
+        // pixel the truncation names (appglMoveUnitPointOffPixelEdges).
+        const bool truncatedUnitPoints =
+            !impl_->state->isEnabled(GL_POINT_SPRITE) &&
+            !impl_->state->isEnabled(GL_POINT_SMOOTH) &&
+            drawFramebufferSampleCount() <= 1;
+        const bool upperLeftPoints = impl_->state->clipOrigin() == GL_UPPER_LEFT;
         float firstSpriteSize = 0.0f;
         auto appendSpritePointQuad = [&](const Impl::ImmediateModeVertex& src) {
             const ClipVertex c = toClip(src);
@@ -9425,12 +9472,18 @@ void GLContext::endImmediate() {
             if (firstSpriteSize == 0.0f) {
                 firstSpriteSize = spriteSize;
             }
+            float cx = c.x;
+            float cy = c.y;
+            if (truncatedUnitPoints && spriteSize == 1.0f) {
+                appglMoveUnitPointOffPixelEdges(cx, cy, vp.x, vp.y, vp.width,
+                                                vp.height, upperLeftPoints);
+            }
             const float hx = spriteSize / viewportWidth;
             const float hy = spriteSize / viewportHeight;
-            auto a = makeClipVertex(c, c.x - hx, c.y - hy);
-            auto b = makeClipVertex(c, c.x + hx, c.y - hy);
-            auto d = makeClipVertex(c, c.x - hx, c.y + hy);
-            auto e = makeClipVertex(c, c.x + hx, c.y + hy);
+            auto a = makeClipVertex(c, cx - hx, cy - hy);
+            auto b = makeClipVertex(c, cx + hx, cy - hy);
+            auto d = makeClipVertex(c, cx - hx, cy + hy);
+            auto e = makeClipVertex(c, cx + hx, cy + hy);
             if (spriteUnits != 0u) {
                 impl_->applyPointSpriteCorner(a, false, false, spriteUnits);
                 impl_->applyPointSpriteCorner(b, true, false, spriteUnits);
@@ -14710,6 +14763,14 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 screenExpanded.push_back(d);
             };
             float firstClientSpriteSize = 0.0f;
+            // A point of size 1 in the default state, with one sample, takes
+            // the pixel the truncation names (appglMoveUnitPointOffPixelEdges).
+            const bool truncatedUnitPoints =
+                !impl_->state->isEnabled(GL_POINT_SPRITE) &&
+                !impl_->state->isEnabled(GL_POINT_SMOOTH) &&
+                drawFramebufferSampleCount() <= 1;
+            const bool upperLeftPoints =
+                impl_->state->clipOrigin() == GL_UPPER_LEFT;
             auto appendSpritePointQuad = [&](const Impl::ImmediateModeVertex& src) {
                 const ClipVertex c = toClip(src);
                 if (!c.ok) {
@@ -14721,12 +14782,19 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 if (firstClientSpriteSize == 0.0f) {
                     firstClientSpriteSize = clientSpriteSize;
                 }
+                float cx = c.x;
+                float cy = c.y;
+                if (truncatedUnitPoints && clientSpriteSize == 1.0f) {
+                    appglMoveUnitPointOffPixelEdges(cx, cy, vp.x, vp.y,
+                                                    vp.width, vp.height,
+                                                    upperLeftPoints);
+                }
                 const float hx = clientSpriteSize / viewportWidth;
                 const float hy = clientSpriteSize / viewportHeight;
-                auto a = makeClipVertex(c, c.x - hx, c.y - hy);
-                auto b = makeClipVertex(c, c.x + hx, c.y - hy);
-                auto d = makeClipVertex(c, c.x - hx, c.y + hy);
-                auto e = makeClipVertex(c, c.x + hx, c.y + hy);
+                auto a = makeClipVertex(c, cx - hx, cy - hy);
+                auto b = makeClipVertex(c, cx + hx, cy - hy);
+                auto d = makeClipVertex(c, cx - hx, cy + hy);
+                auto e = makeClipVertex(c, cx + hx, cy + hy);
                 if (clientArraySpriteUnits != 0u) {
                     impl_->applyPointSpriteCorner(a, false, false, clientArraySpriteUnits);
                     impl_->applyPointSpriteCorner(b, true, false, clientArraySpriteUnits);
