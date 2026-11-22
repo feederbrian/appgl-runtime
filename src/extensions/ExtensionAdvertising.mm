@@ -910,7 +910,7 @@ bool armShaderFramebufferFetchDepthStencilRequested() {
 bool extShaderImageLoadStoreRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-shader-image-load-store", {},
-        {"APPGL_ADVERTISE_EXT_SHADER_IMAGE_LOAD_STORE"}, false);
+        {"APPGL_ADVERTISE_EXT_SHADER_IMAGE_LOAD_STORE"}, true);
     return enabled;
 }
 

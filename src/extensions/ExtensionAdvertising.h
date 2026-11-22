@@ -558,7 +558,7 @@ bool armShaderFramebufferFetchDepthStencilRequested();
 // not advertised, the front end refuses the extension's directive and leaves
 // its macro undefined, appglGetProcAddress resolves the two commands to null
 // and each returns at once if called through its exported symbol.
-// False unless APPGL_ADVERTISE_EXT_SHADER_IMAGE_LOAD_STORE=1.
+// True unless APPGL_ADVERTISE_EXT_SHADER_IMAGE_LOAD_STORE=0.
 bool extShaderImageLoadStoreRequested();
 
 // GL_ARB_sample_locations: the programmable sample locations of every
