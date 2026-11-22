@@ -8,6 +8,7 @@
 #include "../runtime/AppGLEnv.h"
 #include "../runtime/AppGLLog.h"
 #include "../runtime/AppGLProfile.h"
+#include "../shader/StorageImageAliasing.h"
 #include "../shader/TessellationEmulator.h"
 #include "../state/GLStateTracker.h"
 
@@ -9253,6 +9254,36 @@ static const std::string* keepEncodedFragmentVariant(TranslatedDrawInfo& info,
     return &info.encodedFragmentVariantMSL;
 }
 
+// GLSL 4.60 section 4.10: the text of a stage whose image variables alias at
+// this draw (the groups resolveImageBindings found), with each group drawn
+// through one argument; empty when there is no group or the rewrite declines,
+// in which case the stage keeps its text and the reason is traced.
+static std::string storageImageAliasVariant(
+    const std::string* msl,
+    const std::vector<std::vector<std::uint32_t>>& groups,
+    const char* stage, GLuint program)
+{
+    if (msl == nullptr || msl->empty() || groups.empty()) {
+        return {};
+    }
+    StorageImageAliasRewrite merged =
+        mslWithAliasedStorageImagesMerged(*msl, groups);
+    static const bool trace = std::getenv("APPGL_TRACE_IMG_BIND") != nullptr;
+    if (trace) {
+        if (merged.declined != nullptr) {
+            std::fprintf(stderr, "[IMG-ALIAS] %s program=%u kept its text: %s\n",
+                         stage, program, merged.declined);
+        } else {
+            std::fprintf(stderr, "[IMG-ALIAS] %s program=%u one argument for %u merged image(s)\n",
+                         stage, program, merged.mergedArguments);
+        }
+    }
+    if (merged.declined != nullptr) {
+        return {};
+    }
+    return std::move(merged.msl);
+}
+
 // The component widths of a colour buffer the colour logical operation
 // acts on (GL 4.6 compatibility section 17.3.9), R, G, B and A eight bits
 // each; 0 for a buffer it has no effect on (floating point, sRGB-encoded)
@@ -16183,6 +16214,24 @@ struct MetalFrameGraph::Impl {
             info.translatedPlan = nullptr;
             info.translatedPlanOut = nullptr;
         }
+        // GLSL 4.60 section 4.10: image variables of one stage that alias at
+        // this draw are drawn through one Metal argument (Metal orders a load
+        // after a store only through the argument that made the store). The
+        // text keys its own pipeline, and no plan is kept for it.
+        bool storageImageAliasRewritten = false;
+        {
+            std::string merged = storageImageAliasVariant(
+                info.vertexMSL, info.vertexStorageImageAliasSlots, "vertex",
+                info.program);
+            if (!merged.empty()) {
+                info.vertexMSL = keepEncodedVertexVariant(info, std::move(merged));
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.metalVertexFunction = nullptr;
+                info.metalVertexFunctionOut = nullptr;
+                storageImageAliasRewritten = true;
+            }
+        }
         // GL 4.6 core section 8.14.2: a stage whose bindings hold a border
         // colour that a Metal sampler cannot hold is drawn through its
         // two-sample text (appglRewriteMslForTwoSampleBorder). The text keys
@@ -16453,6 +16502,19 @@ struct MetalFrameGraph::Impl {
                 info.programMslVolatile = true;
                 info.metalFragmentFunction = nullptr;
                 info.metalFragmentFunctionOut = nullptr;
+            }
+        }
+        if (hasFragmentStage && !info.rasterizerDiscard) {
+            std::string merged = storageImageAliasVariant(
+                info.fragmentMSL, info.fragmentStorageImageAliasSlots, "fragment",
+                info.program);
+            if (!merged.empty()) {
+                info.fragmentMSL = keepEncodedFragmentVariant(info, std::move(merged));
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+                storageImageAliasRewritten = true;
             }
         }
         if (hasFragmentStage && !info.rasterizerDiscard) {
@@ -17268,6 +17330,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("post_depth_stencil");
             } else if (twoSampleBorderRewritten) {
                 rejectTranslatedPlan("border_two_sample");
+            } else if (storageImageAliasRewritten) {
+                rejectTranslatedPlan("storage_image_alias");
             } else if (hasAdditionalColorTargets) {
                 rejectTranslatedPlan("mrt_extra_color");
             } else if (forceArgBufEnv) {
@@ -17385,6 +17449,7 @@ struct MetalFrameGraph::Impl {
             *info.translatedPlanOut = TranslatedDrawPlan{};
             if (!useArgBuf && !forceArgBufEnv && !oncePerFragmentFS &&
                 !depthClampFragmentRewritten && !twoSampleBorderRewritten &&
+                !storageImageAliasRewritten &&
                 unkeyedFragmentVariant == nullptr) {
                 info.translatedPlanOut->valid = true;
                 info.translatedPlanOut->pipelineCacheKey = pipelineCacheKey;

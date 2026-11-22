@@ -124,6 +124,7 @@ set(APPGL_SOURCES
   src/shader/PipelineCache.cpp
   src/shader/ShaderInterpreter.cpp
   src/shader/ShaderTranslator.cpp
+  src/shader/StorageImageAliasing.cpp
   src/shader/TessellationEmulator.cpp
   src/state/GLStateTracker.cpp
   src/state/IndexExpansion.cpp

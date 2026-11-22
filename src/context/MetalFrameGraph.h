@@ -1014,6 +1014,14 @@ struct TranslatedDrawInfo {
     std::vector<GLuint> sampledTextureNames;
     std::vector<GLuint> readImageTextureNames;
     std::vector<GLuint> writtenImageTextureNames;
+    // Image variables of one stage, not qualified restrict, whose units hold
+    // the same level of one texture at this draw (GLSL 4.60 section 4.10:
+    // a store through one is seen by a later load through another): each
+    // group lists their [[texture(N)]] slots, the lowest first. The serial
+    // encoder draws the stage through one argument per group
+    // (mslWithAliasedStorageImagesMerged).
+    std::vector<std::vector<std::uint32_t>> vertexStorageImageAliasSlots;
+    std::vector<std::vector<std::uint32_t>> fragmentStorageImageAliasSlots;
 
     // GL_ARB_bindless_texture: the descriptor tables the draw's vertex and
     // fragment functions index (a buffer of resource ids at its slot), and

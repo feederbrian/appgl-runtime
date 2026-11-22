@@ -304,6 +304,11 @@ struct ShaderReflection {
         GLenum storageImageTarget = 0;
         bool storageImageNonWritable = false;
         bool storageImageNonReadable = false;
+        // The image variable is qualified restrict (GLSL 4.60 section
+        // 4.10): the shader may be compiled as if no other variable
+        // reached its memory, so a draw need not order its accesses with
+        // those of another image variable bound to the same texture.
+        bool storageImageRestrict = false;
         bool storageBufferWritten = false;
         std::uint32_t metalAtomicBufferBinding = 0xFFFFFFFFu;
         GLint atomicCounterOffset = -1;

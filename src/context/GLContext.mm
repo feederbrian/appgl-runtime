@@ -26349,6 +26349,63 @@ struct GLContext::Impl {
                                         GLenum& cachedTarget,
                                         void* overrideMetalTexture = nullptr);
 
+    // GLSL 4.60 section 4.10: image variables not qualified restrict may
+    // reach the same memory, and a store through one is seen by a later load
+    // through another in the same invocation. An image of a stage that a
+    // binder bound to its texture itself (one image, not an array, not a
+    // buffer texture; no companion texture), as the unit holds it:
+    struct StorageImageAliasCandidate {
+        std::uint32_t slot = 0;
+        GLuint texture = 0;
+        GLint level = 0;
+        GLboolean layered = GL_FALSE;
+        GLint layer = 0;
+        GLenum format = 0;
+        void* metalTexture = nullptr;
+    };
+    // The groups of such images whose units hold the same level, layers and
+    // format of one texture, bound as the same Metal texture: the [[texture]]
+    // slots of each group, the lowest first. The encoders draw each group
+    // through one argument. Units that hold other levels, layers or formats
+    // of one texture are not grouped.
+    static void groupStorageImageAliases(
+        const std::vector<StorageImageAliasCandidate>& candidates,
+        std::vector<std::vector<std::uint32_t>>& out,
+        const char* stage, bool trace)
+    {
+        std::vector<bool> grouped(candidates.size(), false);
+        for (std::size_t first = 0; first < candidates.size(); ++first) {
+            if (grouped[first]) {
+                continue;
+            }
+            const StorageImageAliasCandidate& a = candidates[first];
+            std::vector<std::uint32_t> slots{a.slot};
+            for (std::size_t other = first + 1; other < candidates.size(); ++other) {
+                const StorageImageAliasCandidate& b = candidates[other];
+                if (!grouped[other] && b.texture == a.texture &&
+                    b.level == a.level && b.layered == a.layered &&
+                    b.layer == a.layer && b.format == a.format &&
+                    b.metalTexture == a.metalTexture) {
+                    slots.push_back(b.slot);
+                    grouped[other] = true;
+                }
+            }
+            if (slots.size() < 2) {
+                continue;
+            }
+            std::sort(slots.begin(), slots.end());
+            if (trace) {
+                std::fprintf(stderr, "[IMG-ALIAS] %s tex=%u level=%d slots=",
+                             stage, a.texture, a.level);
+                for (std::size_t k = 0; k < slots.size(); ++k) {
+                    std::fprintf(stderr, "%s%u", k == 0 ? "" : ",", slots[k]);
+                }
+                std::fprintf(stderr, "\n");
+            }
+            out.push_back(std::move(slots));
+        }
+    }
+
     // Graphics-stage storage-image binding (imageLoad/imageStore in VS/FS).
     // Mirrors the compute-dispatch storage-image path but appends to the
     // TranslatedDrawInfo texture lists so the render encoder picks up the
@@ -26374,6 +26431,8 @@ struct GLContext::Impl {
         const std::size_t fragmentImageCount = info.fragmentReflection != nullptr
             ? info.fragmentReflection->storageImages.size()
             : 0;
+        info.vertexStorageImageAliasSlots.clear();
+        info.fragmentStorageImageAliasSlots.clear();
         if (vertexImageCount == 0 && fragmentImageCount == 0) {
             return;
         }
@@ -26436,7 +26495,8 @@ struct GLContext::Impl {
         auto resolveStage = [&](const char* stageName, int stageIndex,
                                 const ShaderReflection* reflection,
                                 const std::string& stageMSL,
-                                std::vector<TranslatedDrawInfo::TextureBinding>& outList) {
+                                std::vector<TranslatedDrawInfo::TextureBinding>& outList,
+                                std::vector<std::vector<std::uint32_t>>& aliasOut) {
             if (reflection == nullptr) return;
             const bool hasStageUniformSnapshot =
                 stageIndex >= 0 && stageIndex < 6 &&
@@ -26450,6 +26510,9 @@ struct GLContext::Impl {
                 ? program.pipelineEmulationStageUniformValues[
                     static_cast<std::size_t>(stageIndex)]
                 : program.uniformValues;
+            // The images of the stage bound below that another image of the
+            // stage may alias (groupStorageImageAliases).
+            std::vector<StorageImageAliasCandidate> aliasCandidates;
             for (const auto& img : reflection->storageImages) {
                 // GL 4.6 §7.6: the effective image unit is the value the
                 // app has set via glUniform1i(loc, K) — the layout
@@ -26776,6 +26839,20 @@ struct GLContext::Impl {
                             }
                         }
                     }
+                    if (imageArraySize == 1 && !img.storageImageRestrict &&
+                        !useMultisampleStorageSidecar &&
+                        !hasOptionalMSReadSidecarBinding &&
+                        texObj->target != GL_TEXTURE_BUFFER) {
+                        StorageImageAliasCandidate candidate;
+                        candidate.slot = imageMetalSlot;
+                        candidate.texture = ib.texture;
+                        candidate.level = ib.level;
+                        candidate.layered = ib.layered;
+                        candidate.layer = ib.layered ? 0 : ib.layer;
+                        candidate.format = ib.format;
+                        candidate.metalTexture = tb.metalTexture;
+                        aliasCandidates.push_back(candidate);
+                    }
                     outList.push_back(tb);
                     if (hasOptionalMSReadSidecarBinding) {
                         outList.push_back(optionalMSReadSidecarBinding);
@@ -26783,13 +26860,14 @@ struct GLContext::Impl {
                     if (trace) std::fprintf(stderr, " BOUND tex=%u\n", ib.texture);
                 }
             }
+            groupStorageImageAliases(aliasCandidates, aliasOut, stageName, trace);
         };
         resolveStage("VS", 0, info.vertexReflection,
                      vertexStageMSL != nullptr ? *vertexStageMSL : program.vertexMSL,
-                     info.vertexTextures);
+                     info.vertexTextures, info.vertexStorageImageAliasSlots);
         resolveStage("FS", 4, info.fragmentReflection,
                      fragmentStageMSL != nullptr ? *fragmentStageMSL : program.fragmentMSL,
-                     info.fragmentTextures);
+                     info.fragmentTextures, info.fragmentStorageImageAliasSlots);
     }
 
     bool bufferUsesSparseStorage(GLuint name) const {

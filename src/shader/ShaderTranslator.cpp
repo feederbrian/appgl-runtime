@@ -19193,6 +19193,8 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                 rb.storageImageTarget = entry.storageTarget;
                 rb.storageImageNonWritable = entry.nonWritable;
                 rb.storageImageNonReadable = entry.nonReadable;
+                rb.storageImageRestrict =
+                    compiler.has_decoration(entry.id, spv::DecorationRestrict);
                 rb.sparseStorageImageRead = entry.sparseRead;
                 rb.sparseStorageImageWrite = entry.sparseWrite;
                 rb.containsFp64 = entry.containsFp64;
