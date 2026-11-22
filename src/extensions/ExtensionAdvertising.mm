@@ -909,6 +909,19 @@ bool nvFogDistanceRequested() {
     return enabled;
 }
 
+// GL_NV_copy_depth_to_color requires GL_NV_packed_depth_stencil (below).
+bool nvCopyDepthToColorRequested() {
+    static const bool enabled = nvPackedDepthStencilRequested() &&
+        feature_flags::isBooleanFlagEnabled(
+            "advertise-nv-copy-depth-to-color", {},
+            {"APPGL_ADVERTISE_NV_COPY_DEPTH_TO_COLOR"}, false);
+    return enabled;
+}
+
+bool nvCopyDepthToColorAvailable() {
+    return nvCopyDepthToColorRequested() && appglCompatProfileEnabled();
+}
+
 bool nvPackedDepthStencilRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-packed-depth-stencil", {},

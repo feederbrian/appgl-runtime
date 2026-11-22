@@ -5556,6 +5556,15 @@ void GLContext::loadNameCompat(GLuint name) {
     sel.nameStack.back() = name;
 }
 
+// The CopyPixels types of GL_NV_copy_depth_to_color, which the generated enum
+// header does not hold.
+#ifndef GL_DEPTH_STENCIL_TO_RGBA_NV
+#define GL_DEPTH_STENCIL_TO_RGBA_NV 0x886E
+#endif
+#ifndef GL_DEPTH_STENCIL_TO_BGRA_NV
+#define GL_DEPTH_STENCIL_TO_BGRA_NV 0x886F
+#endif
+
 bool GLContext::copyPixelsCompat(GLint x,
                                  GLint y,
                                  GLsizei width,
@@ -5566,11 +5575,40 @@ bool GLContext::copyPixelsCompat(GLint x,
                   "width and height must be non-negative");
         return false;
     }
+    // GL_NV_copy_depth_to_color: DEPTH_STENCIL_TO_RGBA_NV and
+    // DEPTH_STENCIL_TO_BGRA_NV are types of CopyPixels exactly while the
+    // extension is advertised.
+    const bool depthStencilToColor =
+        (type == GL_DEPTH_STENCIL_TO_RGBA_NV ||
+         type == GL_DEPTH_STENCIL_TO_BGRA_NV) &&
+        extensions::nvCopyDepthToColorAvailable();
     if (type != GL_COLOR && type != GL_DEPTH &&
-        type != GL_STENCIL && type != GL_DEPTH_STENCIL) {
+        type != GL_STENCIL && type != GL_DEPTH_STENCIL &&
+        !depthStencilToColor) {
         pushError(GL_INVALID_ENUM, "glCopyPixels",
                   "type is not GL_COLOR, GL_DEPTH, GL_STENCIL, or GL_DEPTH_STENCIL");
         return false;
+    }
+    // GL 4.6 compatibility section 18.3.1: an incomplete read or draw
+    // framebuffer is an INVALID_FRAMEBUFFER_OPERATION error (checked here for
+    // the two types of GL_NV_copy_depth_to_color).
+    if (depthStencilToColor) {
+        auto incomplete = [&](GLuint name) -> bool {
+            if (name == 0) {
+                return false;
+            }
+            const GLFramebufferObject* framebuffer =
+                impl_->objects->framebuffers().get(name);
+            return framebuffer == nullptr ||
+                   impl_->framebufferStatus(*framebuffer) !=
+                       GL_FRAMEBUFFER_COMPLETE;
+        };
+        if (incomplete(impl_->state->boundReadFramebuffer()) ||
+            incomplete(impl_->state->boundDrawFramebuffer())) {
+            pushError(GL_INVALID_FRAMEBUFFER_OPERATION, "glCopyPixels",
+                      "the read or the draw framebuffer is not complete");
+            return false;
+        }
     }
     // MSAA-TAIL-1: GL 4.6 §18.3 — CopyPixels generates INVALID_OPERATION
     // when the read framebuffer is multisampled.
@@ -5578,6 +5616,31 @@ bool GLContext::copyPixelsCompat(GLint x,
         pushError(GL_INVALID_OPERATION, "glCopyPixels",
                   "read framebuffer is multisampled");
         return false;
+    }
+    // GL_NV_copy_depth_to_color: the read framebuffer must have both a depth
+    // and a stencil buffer, as for a ReadPixels of DEPTH_STENCIL groups (the
+    // same attachment test as there). The default framebuffer has both.
+    if (depthStencilToColor && impl_->state->boundReadFramebuffer() != 0) {
+        const GLFramebufferObject* readFb = impl_->objects->framebuffers().get(
+            impl_->state->boundReadFramebuffer());
+        auto attachmentLive = [&](GLenum point) -> bool {
+            if (readFb == nullptr) {
+                return false;
+            }
+            auto it = readFb->attachments.find(point);
+            return it != readFb->attachments.end() &&
+                   it->second.kind != GLFramebufferAttachment::Kind::None &&
+                   it->second.object != 0;
+        };
+        const bool hasDepth = attachmentLive(GL_DEPTH_ATTACHMENT) ||
+                              attachmentLive(GL_DEPTH_STENCIL_ATTACHMENT);
+        const bool hasStencil = attachmentLive(GL_STENCIL_ATTACHMENT) ||
+                                attachmentLive(GL_DEPTH_STENCIL_ATTACHMENT);
+        if (!hasDepth || !hasStencil) {
+            pushError(GL_INVALID_OPERATION, "glCopyPixels",
+                      "the read framebuffer does not have both a depth and a stencil buffer");
+            return false;
+        }
     }
     if (width == 0 || height == 0 ||
         !impl_->fixedFunctionRasterPositionValid ||
@@ -5615,13 +5678,111 @@ bool GLContext::copyPixelsCompat(GLint x,
          impl_->state->isEnabled(GL_BLEND) ||
          impl_->state->isEnabled(GL_DEPTH_TEST) ||
          impl_->state->isEnabled(GL_STENCIL_TEST));
-    if (!copyColorOnGpu) {
+    if (!copyColorOnGpu && !depthStencilToColor) {
         impl_->noteDrawInQueryScope();
     }
     const GLfloat zoomX = impl_->fixedFunctionPixelZoomX;
     const GLfloat zoomY = impl_->fixedFunctionPixelZoomY;
     if (zoomX == 0.0f || zoomY == 0.0f) {
         return true;
+    }
+
+    // GL_NV_copy_depth_to_color (its change to section 4.3.3 of OpenGL 1.2.1,
+    // over GL 4.6 compatibility section 18.3.1): the values are taken as a
+    // ReadPixels of DEPTH_STENCIL groups takes them from the read framebuffer,
+    // each depth through the depth scale and bias and clamped to [0, 1], each
+    // index through the stencil index lookup. Each pair is packed as
+    // UNSIGNED_INT_24_8, the depth converted to 24 bits as ReadPixels converts
+    // it (the integer nearest (2^24 - 1) d, exact in double precision for
+    // every float in [0, 1]) and the index masked to 8 bits, then unpacked as
+    // UNSIGNED_INT_8_8_8_8 of format RGBA, or BGRA for
+    // DEPTH_STENCIL_TO_BGRA_NV: the depth's high byte is red (blue), its low
+    // byte blue (red), the index alpha. The colours are written as a colour
+    // CopyPixels writes them from final conversion on: fragments at the raster
+    // position, zoomed, through the per-fragment operations, drawn on the GPU
+    // after the whole rectangle has been read. The GPU pixel path has no
+    // colour logical operation (section 17.3.9): while one is enabled the
+    // colours are written as by COPY.
+    if (depthStencilToColor) {
+        // Rasterization into a selected draw buffer of an integer format is
+        // undefined without a fragment shader (section 18.1): such a
+        // framebuffer takes no colour from this copy.
+        if (impl_->state->boundDrawFramebuffer() != 0) {
+            if (const GLFramebufferObject* drawFb =
+                    impl_->objects->framebuffers().get(
+                        impl_->state->boundDrawFramebuffer())) {
+                for (GLenum drawBuffer : drawFb->drawBuffers) {
+                    if (drawBuffer == GL_NONE) {
+                        continue;
+                    }
+                    const GLFramebufferAttachment* attachment =
+                        impl_->framebufferAttachment(*drawFb, drawBuffer);
+                    if (attachment != nullptr &&
+                        Impl::isIntegerInternalFormat(
+                            impl_->framebufferAttachmentInfo(*attachment)
+                                .internalFormat)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        const std::size_t pixelCount =
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        std::vector<GLfloat> sourceDepth(pixelCount, 0.0f);
+        std::vector<std::uint8_t> sourceStencil(pixelCount, 0);
+        const bool sourceRead = impl_->state->boundReadFramebuffer() == 0
+            ? (impl_->readDefaultFramebufferDepthPixels(
+                   x, y, width, height, sourceDepth.data()) &&
+               impl_->readDefaultFramebufferStencilPixels(
+                   x, y, width, height, sourceStencil.data()))
+            : (impl_->readFramebufferPixels(GL_DEPTH_COMPONENT, x, y, width,
+                                            height, sourceDepth.data()) &&
+               impl_->readFramebufferPixels(GL_STENCIL_INDEX, x, y, width,
+                                            height, sourceStencil.data()));
+        if (!sourceRead) {
+            return true;
+        }
+        const bool bgra = type == GL_DEPTH_STENCIL_TO_BGRA_NV;
+        std::vector<float> groups(pixelCount * 4u);
+        for (std::size_t i = 0; i < pixelCount; ++i) {
+            GLfloat depth = sourceDepth[i] * impl_->pixelTransferDepthScale +
+                            impl_->pixelTransferDepthBias;
+            depth = depth < 0.0f ? 0.0f : (depth > 1.0f ? 1.0f : depth);
+            std::uint32_t index = sourceStencil[i];
+            if (impl_->pixelTransferMapStencil) {
+                const GLfloat mapped = impl_->compatStencilMapValue(
+                    static_cast<std::size_t>(index));
+                index = (!std::isfinite(mapped) || mapped <= 0.0f)
+                    ? 0u
+                    : (mapped >= 255.0f
+                           ? 255u
+                           : static_cast<std::uint32_t>(
+                                 static_cast<std::uint8_t>(mapped + 0.5f)));
+            }
+            const std::uint32_t packed =
+                (Impl::packReadbackBits(static_cast<double>(depth),
+                                        0x00ffffffu, false) << 8) |
+                (index & 0xffu);
+            // UNSIGNED_INT_8_8_8_8 holds the first component in bits 31..24.
+            const float first =
+                static_cast<float>((packed >> 24) & 0xffu) / 255.0f;
+            const float second =
+                static_cast<float>((packed >> 16) & 0xffu) / 255.0f;
+            const float third =
+                static_cast<float>((packed >> 8) & 0xffu) / 255.0f;
+            const float fourth = static_cast<float>(packed & 0xffu) / 255.0f;
+            float* rgba = groups.data() + i * 4u;
+            rgba[0] = bgra ? third : first;
+            rgba[1] = second;
+            rgba[2] = bgra ? first : third;
+            rgba[3] = fourth;
+        }
+        return drawPixelRectangleOnGpu(
+            static_cast<std::uint32_t>(PixelRectangleDrawInfo::Kind::Color),
+            groups.data(), width, height,
+            impl_->fixedFunctionRasterPosition[0],
+            impl_->fixedFunctionRasterPosition[1],
+            zoomX, zoomY);
     }
 
     if (type != GL_COLOR && impl_->state->boundReadFramebuffer() == 0 &&

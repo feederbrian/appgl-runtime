@@ -488,6 +488,11 @@ void seedBaseExtensions(RegistryState& state) {
         if (nvPackedDepthStencilRequested()) {
             state.activeExtensions.push_back("GL_NV_packed_depth_stencil");
         }
+        // CopyPixels of the depth and stencil buffers into the colour
+        // buffers, while its flag is on; it requires the name above.
+        if (nvCopyDepthToColorRequested()) {
+            state.activeExtensions.push_back("GL_NV_copy_depth_to_color");
+        }
         // Compatibility-profile features under their EXT / SGIS names: the
         // texture-environment combiner (the ARB_texture_env_combine tokens)
         // and automatic mipmap generation (the GENERATE_MIPMAP parameter).

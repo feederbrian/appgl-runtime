@@ -341,6 +341,22 @@ bool nvFogDistanceRequested();
 // the format and type are core and are accepted either way.
 bool nvPackedDepthStencilRequested();
 
+// GL_NV_copy_depth_to_color: the CopyPixels types DEPTH_STENCIL_TO_RGBA_NV and
+// DEPTH_STENCIL_TO_BGRA_NV, with which CopyPixels takes the depth and stencil
+// values of the read framebuffer as a ReadPixels of DEPTH_STENCIL groups takes
+// them, packs each pair as UNSIGNED_INT_24_8, unpacks it as
+// UNSIGNED_INT_8_8_8_8 of format RGBA or BGRA, and writes the colours to the
+// draw framebuffer as a colour CopyPixels writes them (the extension's change
+// to section 4.3.3 of OpenGL 1.2.1), in a context of the compatibility
+// profile. It requires GL_NV_packed_depth_stencil and is false while that is.
+// nvCopyDepthToColorAvailable() is true while it is true in a context of the
+// compatibility profile: while that is false the name is not advertised, its
+// shading-language macro is undefined and CopyPixels refuses the two types
+// with INVALID_ENUM.
+// False unless APPGL_ADVERTISE_NV_COPY_DEPTH_TO_COLOR=1.
+bool nvCopyDepthToColorRequested();
+bool nvCopyDepthToColorAvailable();
+
 // GL_ARB_pipeline_statistics_query: the eleven pipeline statistics query
 // targets (VERTICES_SUBMITTED to CLIPPING_OUTPUT_PRIMITIVES, GL 4.6
 // section 4.2) under the extension's name, in either profile. The targets
