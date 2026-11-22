@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "../../../include/AppGL/glcorearb.h"
 
 namespace appgl {
@@ -43,6 +45,15 @@ void setFramebufferAttachment(ExtensionContext& ctx,
                               GLsizei texelWidth,
                               GLsizei texelHeight);
 void clearFramebufferAttachment(ExtensionContext& ctx, GLuint framebuffer);
+
+// MAX_FRAGMENT_SHADING_RATE_ATTACHMENT_LAYERS_EXT: an attachment layer for
+// each view of a multiview framebuffer (MAX_VIEWS_OVR), at most 8.
+GLsizei maxAttachmentLayers(ExtensionContext& ctx);
+// The attachment rate of the bound draw framebuffer for each view, four bits
+// a view (view v at bits 4v to 4v + 3, eight views), in the encoding of
+// gl_ShadingRateEXT; 0 (one pixel by one) for every view without an
+// attachment.
+std::uint32_t attachmentRatesForDrawFramebuffer(ExtensionContext& ctx);
 
 bool queryBoolean(ExtensionContext& ctx, GLenum pname, GLboolean* data, bool& handled);
 bool queryInteger(ExtensionContext& ctx, GLenum pname, GLint* data, bool& handled);

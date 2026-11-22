@@ -139,14 +139,16 @@ bool framebufferShadingRate(ExtensionContext& ctx,
 
     constexpr GLsizei kAttachmentTexelWidth = 256;
     constexpr GLsizei kAttachmentTexelHeight = 256;
-    constexpr GLsizei kAttachmentLayers = 1;
-    if (baseLayer < 0 || baseLayer >= kAttachmentLayers) {
+    // Section 14.X.3: INVALID_VALUE for a baseLayer not below, or a
+    // numLayers above, MAX_FRAGMENT_SHADING_RATE_ATTACHMENT_LAYERS_EXT.
+    const GLsizei maxLayers = maxAttachmentLayers(ctx);
+    if (baseLayer < 0 || baseLayer >= maxLayers) {
         ctx.pushError(GL_INVALID_VALUE,
                       "glFramebufferShadingRateEXT",
                       "baseLayer exceeds the supported attachment layer count");
         return false;
     }
-    if (numLayers <= 0 || numLayers > kAttachmentLayers || baseLayer + numLayers > kAttachmentLayers) {
+    if (numLayers <= 0 || numLayers > maxLayers) {
         ctx.pushError(GL_INVALID_VALUE,
                       "glFramebufferShadingRateEXT",
                       "numLayers exceeds the supported attachment layer count");

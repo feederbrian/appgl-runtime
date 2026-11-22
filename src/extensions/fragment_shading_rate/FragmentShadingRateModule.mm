@@ -3,6 +3,8 @@
 
 #include "../ExtensionContext.h"
 #include "../ExtensionRegistry.h"
+#include "../../caps/GLCapabilities.h"
+#include "../../objects/GLObjectStore.h"
 #include "../../state/GLStateTracker.h"
 #include "../../runtime/AppGLFeatureFlags.h"
 #include "../../../include/AppGL/extensions/fragment_shading_rate.h"
@@ -14,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #import <Metal/Metal.h>
 
@@ -270,22 +273,98 @@ GLenum combineRates(GLenum first, GLenum second, GLenum op) {
     }
 }
 
-GLenum attachmentRateForFramebufferLocked(ExtensionContext& ctx, GLuint framebuffer) {
+// Views whose attachment rate the draw state carries (four bits each).
+constexpr std::uint32_t kPackedAttachmentViews = 8;
+// The most texels of one attachment layer read for a draw: an attachment for
+// a framebuffer of the largest size, at the texel size of 256, has 64 x 64.
+constexpr std::size_t kMaxReadAttachmentTexels = 64 * 64;
+
+// The rate one layer of the attachment gives every pixel of the framebuffer
+// (section 14.X.3), in the encoding of gl_ShadingRateEXT: the rate of its
+// texels when they all hold the same one, read from the copy of the level the
+// context keeps. 0, one pixel by one, when they differ (a rate of its own for
+// each region of the framebuffer is not read), when the layer has more than
+// kMaxReadAttachmentTexels texels, when the texture has no such layer, or when
+// the copy does not hold the texels (the GPU wrote them since). A texel gives
+// the size 2^((texel / 4) & 3) by 2^(texel & 3); a side above 4 is not
+// allowed and is taken as 4.
+std::uint32_t uniformAttachmentLayerRate(const GLTextureObject& texture, GLint layer) {
+    const auto levelIt = texture.levels.find(0);
+    if (levelIt == texture.levels.end()) {
+        return 0;
+    }
+    const GLTextureImageLevel& image = levelIt->second;
+    if (!image.defined || image.metalColorNewer || image.mipShadowEvicted) {
+        return 0;
+    }
+    const std::size_t width = static_cast<std::size_t>(std::max<GLsizei>(image.desc.width, 1));
+    const std::size_t height = static_cast<std::size_t>(std::max<GLsizei>(image.desc.height, 1));
+    const GLint layers = texture.target == GL_TEXTURE_2D_ARRAY
+        ? std::max<GLint>(std::max<GLint>(image.desc.depth, image.desc.layers), 1)
+        : 1;
+    const std::size_t texels = width * height;
+    if (layer < 0 || layer >= layers || texels > kMaxReadAttachmentTexels) {
+        return 0;
+    }
+    const std::size_t needed = texels * static_cast<std::size_t>(layers);
+    const std::vector<std::uint8_t>* data = nullptr;
+    if (image.nativeBpp == 1 && image.nativeData.size() >= needed) {
+        data = &image.nativeData;
+    } else if (image.rawUploadBpp == 1 && image.rawUploadData.size() >= needed) {
+        data = &image.rawUploadData;
+    }
+    if (data == nullptr) {
+        return 0;
+    }
+    const std::uint8_t* texel = data->data() + static_cast<std::size_t>(layer) * texels;
+    for (std::size_t i = 1; i < texels; ++i) {
+        if (texel[i] != texel[0]) {
+            return 0;
+        }
+    }
+    const std::uint32_t widthLog = std::min<std::uint32_t>((texel[0] >> 2u) & 3u, 2u);
+    const std::uint32_t heightLog = std::min<std::uint32_t>(texel[0] & 3u, 2u);
+    return (widthLog << 2u) | heightLog;
+}
+
+// The attachment rates of a framebuffer for each view, four bits a view.
+// With OVR_multiview the texel comes from the layer gl_ViewID_OVR selects
+// when the attachment has several; otherwise from its first layer.
+std::uint32_t packedAttachmentRatesLocked(ExtensionContext& ctx, GLuint framebuffer) {
     if (framebuffer == 0) {
-        return GL_SHADING_RATE_1X1_PIXELS_EXT;
+        return 0;
     }
     auto contextIt = attachmentStates().find(&ctx.context());
     if (contextIt == attachmentStates().end()) {
-        return GL_SHADING_RATE_1X1_PIXELS_EXT;
+        return 0;
     }
     auto attachmentIt = contextIt->second.find(framebuffer);
     if (attachmentIt == contextIt->second.end() || !attachmentIt->second.enabled) {
-        return GL_SHADING_RATE_1X1_PIXELS_EXT;
+        return 0;
     }
-    // Attachment CTS uses the advertised max texel size, which this module
-    // intentionally exposes as a single screen-sized texel. The attached
-    // texture's texel 0 therefore resolves to GL's packed 1x1 shading rate.
-    return GL_SHADING_RATE_1X1_PIXELS_EXT;
+    const AttachmentState& attachment = attachmentIt->second;
+    const GLTextureObject* texture = ctx.objects().textures().get(attachment.texture);
+    if (texture == nullptr) {
+        return 0;
+    }
+    std::uint32_t packed = 0;
+    std::uint32_t lastRate = 0;
+    for (std::uint32_t view = 0; view < kPackedAttachmentViews; ++view) {
+        if (view == 0 || static_cast<GLsizei>(view) < attachment.numLayers) {
+            lastRate = uniformAttachmentLayerRate(
+                *texture, attachment.baseLayer + static_cast<GLint>(view));
+        }
+        packed |= lastRate << (4u * view);
+    }
+    return packed;
+}
+
+GLenum rateForPacked(std::uint32_t packed) {
+    return rateForExtent({1u << ((packed >> 2u) & 3u), 1u << (packed & 3u)});
+}
+
+GLenum attachmentRateForFramebufferLocked(ExtensionContext& ctx, GLuint framebuffer) {
+    return rateForPacked(packedAttachmentRatesLocked(ctx, framebuffer) & 15u);
 }
 
 }  // namespace
@@ -441,6 +520,20 @@ void clearFramebufferAttachment(ExtensionContext& ctx, GLuint framebuffer) {
     }
 }
 
+GLsizei maxAttachmentLayers(ExtensionContext& ctx) {
+    GLint views = 1;
+    if (!ctx.capabilities().queryInteger(GL_MAX_VIEWS_OVR, &views)) {
+        views = 1;
+    }
+    return std::clamp<GLsizei>(views, 1, static_cast<GLsizei>(kPackedAttachmentViews));
+}
+
+std::uint32_t attachmentRatesForDrawFramebuffer(ExtensionContext& ctx) {
+    const GLuint framebuffer = ctx.state().boundDrawFramebuffer();
+    std::lock_guard<std::mutex> lock(stateMutex());
+    return packedAttachmentRatesLocked(ctx, framebuffer);
+}
+
 namespace {
 
 bool isQueryPname(GLenum pname) {
@@ -473,8 +566,9 @@ GLint64 integerQueryValue(ExtensionContext& ctx, GLenum pname) {
         case GL_MAX_FRAGMENT_SHADING_RATE_ATTACHMENT_TEXEL_HEIGHT_EXT:
             return 256;
         case GL_MAX_FRAGMENT_SHADING_RATE_ATTACHMENT_TEXEL_ASPECT_RATIO_EXT:
-        case GL_MAX_FRAGMENT_SHADING_RATE_ATTACHMENT_LAYERS_EXT:
             return 1;
+        case GL_MAX_FRAGMENT_SHADING_RATE_ATTACHMENT_LAYERS_EXT:
+            return maxAttachmentLayers(ctx);
         case GL_FRAGMENT_SHADING_RATE_NON_TRIVIAL_COMBINERS_SUPPORTED_EXT:
             return 1;
         default:

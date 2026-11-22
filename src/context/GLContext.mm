@@ -46563,7 +46563,7 @@ void populateFragmentShadingRateShaderState(GLContext& context, TranslatedDrawIn
     tdi.fragmentShadingRateShaderState.apiRate =
         packedMetalFragmentShadingRate(state.rate);
     tdi.fragmentShadingRateShaderState.attachmentRate =
-        packedMetalFragmentShadingRate(GL_SHADING_RATE_1X1_PIXELS_EXT);
+        extensions::fragment_shading_rate::attachmentRatesForDrawFramebuffer(extensionContext);
     tdi.fragmentShadingRateShaderState.combinerOp0 =
         compactFragmentShadingRateCombiner(state.combinerOp0);
     tdi.fragmentShadingRateShaderState.combinerOp1 =
