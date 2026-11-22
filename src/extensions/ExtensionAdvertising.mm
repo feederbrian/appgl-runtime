@@ -912,7 +912,7 @@ bool nvFogDistanceRequested() {
 bool nvPackedDepthStencilRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-packed-depth-stencil", {},
-        {"APPGL_ADVERTISE_NV_PACKED_DEPTH_STENCIL"}, false);
+        {"APPGL_ADVERTISE_NV_PACKED_DEPTH_STENCIL"}, true);
     return enabled;
 }
 

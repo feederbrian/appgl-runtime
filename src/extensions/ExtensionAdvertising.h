@@ -336,7 +336,7 @@ bool nvFogDistanceRequested();
 // 8.4.4, 18.1.4, 18.2 and 18.3.1), under the extension's name in a context of
 // the compatibility profile. The extension adds nothing to the shading
 // language.
-// False unless APPGL_ADVERTISE_NV_PACKED_DEPTH_STENCIL=1: while it is false
+// True unless APPGL_ADVERTISE_NV_PACKED_DEPTH_STENCIL=0: while it is false
 // the name is not advertised and its shading-language macro is undefined;
 // the format and type are core and are accepted either way.
 bool nvPackedDepthStencilRequested();
