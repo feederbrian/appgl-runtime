@@ -44,8 +44,18 @@ namespace {
 // point silently no-ops (matches the rest of the runtime: calls without a
 // current context are dropped without crashing, and there is no spec-defined
 // error to report — `glGetError` itself requires a current context).
-appgl::GLContext* matrixContext() {
-    return appgl::Runtime::shared().currentContext();
+//
+// No command of this file is among those GL 4.6 compatibility section
+// 10.7.5 allows between Begin and End: there the lookup records the
+// INVALID_OPERATION of the entry point that calls it and answers as if no
+// context were current, so the command has no effect.
+appgl::GLContext* matrixContext(
+    std::source_location entry = std::source_location::current()) {
+    auto& runtime = appgl::Runtime::shared();
+    if (runtime.commandChecksActive() && !runtime.admitCommand(entry.function_name())) {
+        return nullptr;
+    }
+    return runtime.currentContext();
 }
 
 // GL 4.6 compatibility section 21.4: the matrix commands are placed in the

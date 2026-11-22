@@ -4,8 +4,8 @@
 #include "../runtime/AppGLRuntime.h"
 
 extern "C" void APIENTRY glCullFace(GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCullFace, "glCullFace");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCullFace) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCullFace, "glCullFace");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCullFace) {
         fn(mode);
         return;
     }
@@ -13,8 +13,8 @@ extern "C" void APIENTRY glCullFace(GLenum mode) {
 }
 
 extern "C" void APIENTRY glFrontFace(GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFrontFace, "glFrontFace");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFrontFace) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFrontFace, "glFrontFace");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFrontFace) {
         fn(mode);
         return;
     }
@@ -22,8 +22,8 @@ extern "C" void APIENTRY glFrontFace(GLenum mode) {
 }
 
 extern "C" void APIENTRY glHint(GLenum target, GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glHint, "glHint");
-    if (auto fn = appgl::Runtime::shared().dispatch().glHint) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glHint, "glHint");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glHint) {
         fn(target, mode);
         return;
     }
@@ -31,8 +31,8 @@ extern "C" void APIENTRY glHint(GLenum target, GLenum mode) {
 }
 
 extern "C" void APIENTRY glLineWidth(GLfloat width) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glLineWidth, "glLineWidth");
-    if (auto fn = appgl::Runtime::shared().dispatch().glLineWidth) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glLineWidth, "glLineWidth");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glLineWidth) {
         fn(width);
         return;
     }
@@ -40,8 +40,8 @@ extern "C" void APIENTRY glLineWidth(GLfloat width) {
 }
 
 extern "C" void APIENTRY glPointSize(GLfloat size) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointSize, "glPointSize");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPointSize) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointSize, "glPointSize");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPointSize) {
         fn(size);
         return;
     }
@@ -49,8 +49,8 @@ extern "C" void APIENTRY glPointSize(GLfloat size) {
 }
 
 extern "C" void APIENTRY glPolygonMode(GLenum face, GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPolygonMode, "glPolygonMode");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPolygonMode) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPolygonMode, "glPolygonMode");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPolygonMode) {
         fn(face, mode);
         return;
     }
@@ -58,8 +58,8 @@ extern "C" void APIENTRY glPolygonMode(GLenum face, GLenum mode) {
 }
 
 extern "C" void APIENTRY glScissor(GLint x, GLint y, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glScissor, "glScissor");
-    if (auto fn = appgl::Runtime::shared().dispatch().glScissor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glScissor, "glScissor");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glScissor) {
         fn(x, y, width, height);
         return;
     }
@@ -67,8 +67,8 @@ extern "C" void APIENTRY glScissor(GLint x, GLint y, GLsizei width, GLsizei heig
 }
 
 extern "C" void APIENTRY glTexParameterf(GLenum target, GLenum pname, GLfloat param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameterf, "glTexParameterf");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexParameterf) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameterf, "glTexParameterf");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexParameterf) {
         fn(target, pname, param);
         return;
     }
@@ -76,8 +76,8 @@ extern "C" void APIENTRY glTexParameterf(GLenum target, GLenum pname, GLfloat pa
 }
 
 extern "C" void APIENTRY glTexParameterfv(GLenum target, GLenum pname, const GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameterfv, "glTexParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameterfv, "glTexParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexParameterfv) {
         fn(target, pname, params);
         return;
     }
@@ -85,8 +85,8 @@ extern "C" void APIENTRY glTexParameterfv(GLenum target, GLenum pname, const GLf
 }
 
 extern "C" void APIENTRY glTexParameteri(GLenum target, GLenum pname, GLint param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameteri, "glTexParameteri");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexParameteri) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameteri, "glTexParameteri");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexParameteri) {
         fn(target, pname, param);
         return;
     }
@@ -94,8 +94,8 @@ extern "C" void APIENTRY glTexParameteri(GLenum target, GLenum pname, GLint para
 }
 
 extern "C" void APIENTRY glTexParameteriv(GLenum target, GLenum pname, const GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameteriv, "glTexParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameteriv, "glTexParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexParameteriv) {
         fn(target, pname, params);
         return;
     }
@@ -103,8 +103,8 @@ extern "C" void APIENTRY glTexParameteriv(GLenum target, GLenum pname, const GLi
 }
 
 extern "C" void APIENTRY glTexImage1D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLint border, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage1D, "glTexImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage1D, "glTexImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexImage1D) {
         fn(target, level, internalformat, width, border, format, type, pixels);
         return;
     }
@@ -112,8 +112,8 @@ extern "C" void APIENTRY glTexImage1D(GLenum target, GLint level, GLint internal
 }
 
 extern "C" void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage2D, "glTexImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage2D, "glTexImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexImage2D) {
         fn(target, level, internalformat, width, height, border, format, type, pixels);
         return;
     }
@@ -121,8 +121,8 @@ extern "C" void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internal
 }
 
 extern "C" void APIENTRY glDrawBuffer(GLenum buf) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawBuffer, "glDrawBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawBuffer, "glDrawBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawBuffer) {
         fn(buf);
         return;
     }
@@ -130,8 +130,8 @@ extern "C" void APIENTRY glDrawBuffer(GLenum buf) {
 }
 
 extern "C" void APIENTRY glClear(GLbitfield mask) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClear, "glClear");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClear) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClear, "glClear");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClear) {
         fn(mask);
         return;
     }
@@ -139,8 +139,8 @@ extern "C" void APIENTRY glClear(GLbitfield mask) {
 }
 
 extern "C" void APIENTRY glClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearColor, "glClearColor");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearColor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearColor, "glClearColor");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearColor) {
         fn(red, green, blue, alpha);
         return;
     }
@@ -148,8 +148,8 @@ extern "C" void APIENTRY glClearColor(GLfloat red, GLfloat green, GLfloat blue, 
 }
 
 extern "C" void APIENTRY glClearStencil(GLint s) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearStencil, "glClearStencil");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearStencil) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearStencil, "glClearStencil");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearStencil) {
         fn(s);
         return;
     }
@@ -157,8 +157,8 @@ extern "C" void APIENTRY glClearStencil(GLint s) {
 }
 
 extern "C" void APIENTRY glClearDepth(GLdouble depth) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearDepth, "glClearDepth");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearDepth) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearDepth, "glClearDepth");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearDepth) {
         fn(depth);
         return;
     }
@@ -166,8 +166,8 @@ extern "C" void APIENTRY glClearDepth(GLdouble depth) {
 }
 
 extern "C" void APIENTRY glStencilMask(GLuint mask) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilMask, "glStencilMask");
-    if (auto fn = appgl::Runtime::shared().dispatch().glStencilMask) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilMask, "glStencilMask");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glStencilMask) {
         fn(mask);
         return;
     }
@@ -175,8 +175,8 @@ extern "C" void APIENTRY glStencilMask(GLuint mask) {
 }
 
 extern "C" void APIENTRY glColorMask(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorMask, "glColorMask");
-    if (auto fn = appgl::Runtime::shared().dispatch().glColorMask) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorMask, "glColorMask");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glColorMask) {
         fn(red, green, blue, alpha);
         return;
     }
@@ -184,8 +184,8 @@ extern "C" void APIENTRY glColorMask(GLboolean red, GLboolean green, GLboolean b
 }
 
 extern "C" void APIENTRY glDepthMask(GLboolean flag) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthMask, "glDepthMask");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDepthMask) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthMask, "glDepthMask");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDepthMask) {
         fn(flag);
         return;
     }
@@ -193,8 +193,8 @@ extern "C" void APIENTRY glDepthMask(GLboolean flag) {
 }
 
 extern "C" void APIENTRY glDisable(GLenum cap) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDisable, "glDisable");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDisable) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDisable, "glDisable");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDisable) {
         fn(cap);
         return;
     }
@@ -202,8 +202,8 @@ extern "C" void APIENTRY glDisable(GLenum cap) {
 }
 
 extern "C" void APIENTRY glEnable(GLenum cap) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEnable, "glEnable");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEnable) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEnable, "glEnable");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEnable) {
         fn(cap);
         return;
     }
@@ -211,8 +211,8 @@ extern "C" void APIENTRY glEnable(GLenum cap) {
 }
 
 extern "C" void APIENTRY glFinish(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFinish, "glFinish");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFinish) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFinish, "glFinish");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFinish) {
         fn();
         return;
     }
@@ -220,8 +220,8 @@ extern "C" void APIENTRY glFinish(void) {
 }
 
 extern "C" void APIENTRY glFlush(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFlush, "glFlush");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFlush) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFlush, "glFlush");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFlush) {
         fn();
         return;
     }
@@ -229,8 +229,8 @@ extern "C" void APIENTRY glFlush(void) {
 }
 
 extern "C" void APIENTRY glBlendFunc(GLenum sfactor, GLenum dfactor) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendFunc, "glBlendFunc");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendFunc) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendFunc, "glBlendFunc");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendFunc) {
         fn(sfactor, dfactor);
         return;
     }
@@ -238,8 +238,8 @@ extern "C" void APIENTRY glBlendFunc(GLenum sfactor, GLenum dfactor) {
 }
 
 extern "C" void APIENTRY glLogicOp(GLenum opcode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glLogicOp, "glLogicOp");
-    if (auto fn = appgl::Runtime::shared().dispatch().glLogicOp) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glLogicOp, "glLogicOp");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glLogicOp) {
         fn(opcode);
         return;
     }
@@ -247,8 +247,8 @@ extern "C" void APIENTRY glLogicOp(GLenum opcode) {
 }
 
 extern "C" void APIENTRY glStencilFunc(GLenum func, GLint ref, GLuint mask) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilFunc, "glStencilFunc");
-    if (auto fn = appgl::Runtime::shared().dispatch().glStencilFunc) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilFunc, "glStencilFunc");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glStencilFunc) {
         fn(func, ref, mask);
         return;
     }
@@ -256,8 +256,8 @@ extern "C" void APIENTRY glStencilFunc(GLenum func, GLint ref, GLuint mask) {
 }
 
 extern "C" void APIENTRY glStencilOp(GLenum fail, GLenum zfail, GLenum zpass) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilOp, "glStencilOp");
-    if (auto fn = appgl::Runtime::shared().dispatch().glStencilOp) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilOp, "glStencilOp");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glStencilOp) {
         fn(fail, zfail, zpass);
         return;
     }
@@ -265,8 +265,8 @@ extern "C" void APIENTRY glStencilOp(GLenum fail, GLenum zfail, GLenum zpass) {
 }
 
 extern "C" void APIENTRY glDepthFunc(GLenum func) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthFunc, "glDepthFunc");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDepthFunc) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthFunc, "glDepthFunc");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDepthFunc) {
         fn(func);
         return;
     }
@@ -274,8 +274,8 @@ extern "C" void APIENTRY glDepthFunc(GLenum func) {
 }
 
 extern "C" void APIENTRY glPixelStoref(GLenum pname, GLfloat param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPixelStoref, "glPixelStoref");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPixelStoref) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPixelStoref, "glPixelStoref");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPixelStoref) {
         fn(pname, param);
         return;
     }
@@ -283,8 +283,8 @@ extern "C" void APIENTRY glPixelStoref(GLenum pname, GLfloat param) {
 }
 
 extern "C" void APIENTRY glPixelStorei(GLenum pname, GLint param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPixelStorei, "glPixelStorei");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPixelStorei) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPixelStorei, "glPixelStorei");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPixelStorei) {
         fn(pname, param);
         return;
     }
@@ -292,8 +292,8 @@ extern "C" void APIENTRY glPixelStorei(GLenum pname, GLint param) {
 }
 
 extern "C" void APIENTRY glReadBuffer(GLenum src) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glReadBuffer, "glReadBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glReadBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glReadBuffer, "glReadBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glReadBuffer) {
         fn(src);
         return;
     }
@@ -301,8 +301,8 @@ extern "C" void APIENTRY glReadBuffer(GLenum src) {
 }
 
 extern "C" void APIENTRY glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glReadPixels, "glReadPixels");
-    if (auto fn = appgl::Runtime::shared().dispatch().glReadPixels) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glReadPixels, "glReadPixels");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glReadPixels) {
         fn(x, y, width, height, format, type, pixels);
         return;
     }
@@ -310,8 +310,8 @@ extern "C" void APIENTRY glReadPixels(GLint x, GLint y, GLsizei width, GLsizei h
 }
 
 extern "C" void APIENTRY glGetBooleanv(GLenum pname, GLboolean *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBooleanv, "glGetBooleanv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetBooleanv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBooleanv, "glGetBooleanv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetBooleanv) {
         fn(pname, data);
         return;
     }
@@ -319,8 +319,8 @@ extern "C" void APIENTRY glGetBooleanv(GLenum pname, GLboolean *data) {
 }
 
 extern "C" void APIENTRY glGetDoublev(GLenum pname, GLdouble *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetDoublev, "glGetDoublev");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetDoublev) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetDoublev, "glGetDoublev");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetDoublev) {
         fn(pname, data);
         return;
     }
@@ -328,16 +328,16 @@ extern "C" void APIENTRY glGetDoublev(GLenum pname, GLdouble *data) {
 }
 
 extern "C" GLenum APIENTRY glGetError(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetError, "glGetError");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetError) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetError, "glGetError");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetError) {
         return fn();
     }
     return appgl::unimplementedReturn<GLenum>(appgl::FunctionId::glGetError, "glGetError");
 }
 
 extern "C" void APIENTRY glGetFloatv(GLenum pname, GLfloat *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFloatv, "glGetFloatv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetFloatv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFloatv, "glGetFloatv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetFloatv) {
         fn(pname, data);
         return;
     }
@@ -345,8 +345,8 @@ extern "C" void APIENTRY glGetFloatv(GLenum pname, GLfloat *data) {
 }
 
 extern "C" void APIENTRY glGetIntegerv(GLenum pname, GLint *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetIntegerv, "glGetIntegerv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetIntegerv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetIntegerv, "glGetIntegerv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetIntegerv) {
         fn(pname, data);
         return;
     }
@@ -354,16 +354,16 @@ extern "C" void APIENTRY glGetIntegerv(GLenum pname, GLint *data) {
 }
 
 extern "C" const GLubyte * APIENTRY glGetString(GLenum name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetString, "glGetString");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetString) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetString, "glGetString");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetString) {
         return fn(name);
     }
     return appgl::unimplementedReturn<const GLubyte *>(appgl::FunctionId::glGetString, "glGetString");
 }
 
 extern "C" void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum type, void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexImage, "glGetTexImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTexImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexImage, "glGetTexImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexImage) {
         fn(target, level, format, type, pixels);
         return;
     }
@@ -371,8 +371,8 @@ extern "C" void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format
 }
 
 extern "C" void APIENTRY glGetTexParameterfv(GLenum target, GLenum pname, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexParameterfv, "glGetTexParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTexParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexParameterfv, "glGetTexParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexParameterfv) {
         fn(target, pname, params);
         return;
     }
@@ -380,8 +380,8 @@ extern "C" void APIENTRY glGetTexParameterfv(GLenum target, GLenum pname, GLfloa
 }
 
 extern "C" void APIENTRY glGetTexParameteriv(GLenum target, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexParameteriv, "glGetTexParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTexParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexParameteriv, "glGetTexParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexParameteriv) {
         fn(target, pname, params);
         return;
     }
@@ -389,8 +389,8 @@ extern "C" void APIENTRY glGetTexParameteriv(GLenum target, GLenum pname, GLint 
 }
 
 extern "C" void APIENTRY glGetTexLevelParameterfv(GLenum target, GLint level, GLenum pname, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexLevelParameterfv, "glGetTexLevelParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTexLevelParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexLevelParameterfv, "glGetTexLevelParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexLevelParameterfv) {
         fn(target, level, pname, params);
         return;
     }
@@ -398,8 +398,8 @@ extern "C" void APIENTRY glGetTexLevelParameterfv(GLenum target, GLint level, GL
 }
 
 extern "C" void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexLevelParameteriv, "glGetTexLevelParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTexLevelParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexLevelParameteriv, "glGetTexLevelParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexLevelParameteriv) {
         fn(target, level, pname, params);
         return;
     }
@@ -407,16 +407,16 @@ extern "C" void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GL
 }
 
 extern "C" GLboolean APIENTRY glIsEnabled(GLenum cap) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsEnabled, "glIsEnabled");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsEnabled) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsEnabled, "glIsEnabled");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsEnabled) {
         return fn(cap);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsEnabled, "glIsEnabled");
 }
 
 extern "C" void APIENTRY glDepthRange(GLdouble n, GLdouble f) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthRange, "glDepthRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDepthRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthRange, "glDepthRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDepthRange) {
         fn(n, f);
         return;
     }
@@ -424,8 +424,8 @@ extern "C" void APIENTRY glDepthRange(GLdouble n, GLdouble f) {
 }
 
 extern "C" void APIENTRY glViewport(GLint x, GLint y, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewport, "glViewport");
-    if (auto fn = appgl::Runtime::shared().dispatch().glViewport) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewport, "glViewport");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glViewport) {
         fn(x, y, width, height);
         return;
     }
@@ -433,8 +433,8 @@ extern "C" void APIENTRY glViewport(GLint x, GLint y, GLsizei width, GLsizei hei
 }
 
 extern "C" void APIENTRY glDrawArrays(GLenum mode, GLint first, GLsizei count) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArrays, "glDrawArrays");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawArrays) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArrays, "glDrawArrays");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawArrays) {
         fn(mode, first, count);
         return;
     }
@@ -442,8 +442,8 @@ extern "C" void APIENTRY glDrawArrays(GLenum mode, GLint first, GLsizei count) {
 }
 
 extern "C" void APIENTRY glDrawElements(GLenum mode, GLsizei count, GLenum type, const void *indices) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElements, "glDrawElements");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawElements) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElements, "glDrawElements");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawElements) {
         fn(mode, count, type, indices);
         return;
     }
@@ -451,8 +451,8 @@ extern "C" void APIENTRY glDrawElements(GLenum mode, GLsizei count, GLenum type,
 }
 
 extern "C" void APIENTRY glPolygonOffset(GLfloat factor, GLfloat units) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPolygonOffset, "glPolygonOffset");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPolygonOffset) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPolygonOffset, "glPolygonOffset");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPolygonOffset) {
         fn(factor, units);
         return;
     }
@@ -460,8 +460,8 @@ extern "C" void APIENTRY glPolygonOffset(GLfloat factor, GLfloat units) {
 }
 
 extern "C" void APIENTRY glCopyTexImage1D(GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexImage1D, "glCopyTexImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyTexImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexImage1D, "glCopyTexImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyTexImage1D) {
         fn(target, level, internalformat, x, y, width, border);
         return;
     }
@@ -469,8 +469,8 @@ extern "C" void APIENTRY glCopyTexImage1D(GLenum target, GLint level, GLenum int
 }
 
 extern "C" void APIENTRY glCopyTexImage2D(GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexImage2D, "glCopyTexImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyTexImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexImage2D, "glCopyTexImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyTexImage2D) {
         fn(target, level, internalformat, x, y, width, height, border);
         return;
     }
@@ -478,8 +478,8 @@ extern "C" void APIENTRY glCopyTexImage2D(GLenum target, GLint level, GLenum int
 }
 
 extern "C" void APIENTRY glCopyTexSubImage1D(GLenum target, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexSubImage1D, "glCopyTexSubImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyTexSubImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexSubImage1D, "glCopyTexSubImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyTexSubImage1D) {
         fn(target, level, xoffset, x, y, width);
         return;
     }
@@ -487,8 +487,8 @@ extern "C" void APIENTRY glCopyTexSubImage1D(GLenum target, GLint level, GLint x
 }
 
 extern "C" void APIENTRY glCopyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexSubImage2D, "glCopyTexSubImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyTexSubImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexSubImage2D, "glCopyTexSubImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyTexSubImage2D) {
         fn(target, level, xoffset, yoffset, x, y, width, height);
         return;
     }
@@ -496,8 +496,8 @@ extern "C" void APIENTRY glCopyTexSubImage2D(GLenum target, GLint level, GLint x
 }
 
 extern "C" void APIENTRY glTexSubImage1D(GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexSubImage1D, "glTexSubImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexSubImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexSubImage1D, "glTexSubImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexSubImage1D) {
         fn(target, level, xoffset, width, format, type, pixels);
         return;
     }
@@ -505,8 +505,8 @@ extern "C" void APIENTRY glTexSubImage1D(GLenum target, GLint level, GLint xoffs
 }
 
 extern "C" void APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexSubImage2D, "glTexSubImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexSubImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexSubImage2D, "glTexSubImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexSubImage2D) {
         fn(target, level, xoffset, yoffset, width, height, format, type, pixels);
         return;
     }
@@ -514,8 +514,8 @@ extern "C" void APIENTRY glTexSubImage2D(GLenum target, GLint level, GLint xoffs
 }
 
 extern "C" void APIENTRY glBindTexture(GLenum target, GLuint texture) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindTexture, "glBindTexture");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindTexture) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindTexture, "glBindTexture");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindTexture) {
         fn(target, texture);
         return;
     }
@@ -523,8 +523,8 @@ extern "C" void APIENTRY glBindTexture(GLenum target, GLuint texture) {
 }
 
 extern "C" void APIENTRY glDeleteTextures(GLsizei n, const GLuint *textures) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteTextures, "glDeleteTextures");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteTextures) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteTextures, "glDeleteTextures");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteTextures) {
         fn(n, textures);
         return;
     }
@@ -532,8 +532,8 @@ extern "C" void APIENTRY glDeleteTextures(GLsizei n, const GLuint *textures) {
 }
 
 extern "C" void APIENTRY glGenTextures(GLsizei n, GLuint *textures) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenTextures, "glGenTextures");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenTextures) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenTextures, "glGenTextures");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenTextures) {
         fn(n, textures);
         return;
     }
@@ -541,16 +541,16 @@ extern "C" void APIENTRY glGenTextures(GLsizei n, GLuint *textures) {
 }
 
 extern "C" GLboolean APIENTRY glIsTexture(GLuint texture) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsTexture, "glIsTexture");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsTexture) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsTexture, "glIsTexture");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsTexture) {
         return fn(texture);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsTexture, "glIsTexture");
 }
 
 extern "C" void APIENTRY glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void *indices) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawRangeElements, "glDrawRangeElements");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawRangeElements) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawRangeElements, "glDrawRangeElements");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawRangeElements) {
         fn(mode, start, end, count, type, indices);
         return;
     }
@@ -558,8 +558,8 @@ extern "C" void APIENTRY glDrawRangeElements(GLenum mode, GLuint start, GLuint e
 }
 
 extern "C" void APIENTRY glTexImage3D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage3D, "glTexImage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexImage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage3D, "glTexImage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexImage3D) {
         fn(target, level, internalformat, width, height, depth, border, format, type, pixels);
         return;
     }
@@ -567,8 +567,8 @@ extern "C" void APIENTRY glTexImage3D(GLenum target, GLint level, GLint internal
 }
 
 extern "C" void APIENTRY glTexSubImage3D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexSubImage3D, "glTexSubImage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexSubImage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexSubImage3D, "glTexSubImage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexSubImage3D) {
         fn(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
         return;
     }
@@ -576,8 +576,8 @@ extern "C" void APIENTRY glTexSubImage3D(GLenum target, GLint level, GLint xoffs
 }
 
 extern "C" void APIENTRY glCopyTexSubImage3D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLint x, GLint y, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexSubImage3D, "glCopyTexSubImage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyTexSubImage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTexSubImage3D, "glCopyTexSubImage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyTexSubImage3D) {
         fn(target, level, xoffset, yoffset, zoffset, x, y, width, height);
         return;
     }
@@ -585,8 +585,8 @@ extern "C" void APIENTRY glCopyTexSubImage3D(GLenum target, GLint level, GLint x
 }
 
 extern "C" void APIENTRY glActiveTexture(GLenum texture) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glActiveTexture, "glActiveTexture");
-    if (auto fn = appgl::Runtime::shared().dispatch().glActiveTexture) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glActiveTexture, "glActiveTexture");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glActiveTexture) {
         fn(texture);
         return;
     }
@@ -594,8 +594,8 @@ extern "C" void APIENTRY glActiveTexture(GLenum texture) {
 }
 
 extern "C" void APIENTRY glSampleCoverage(GLfloat value, GLboolean invert) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSampleCoverage, "glSampleCoverage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSampleCoverage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSampleCoverage, "glSampleCoverage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSampleCoverage) {
         fn(value, invert);
         return;
     }
@@ -603,8 +603,8 @@ extern "C" void APIENTRY glSampleCoverage(GLfloat value, GLboolean invert) {
 }
 
 extern "C" void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexImage3D, "glCompressedTexImage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTexImage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexImage3D, "glCompressedTexImage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTexImage3D) {
         fn(target, level, internalformat, width, height, depth, border, imageSize, data);
         return;
     }
@@ -612,8 +612,8 @@ extern "C" void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLen
 }
 
 extern "C" void APIENTRY glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexImage2D, "glCompressedTexImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTexImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexImage2D, "glCompressedTexImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTexImage2D) {
         fn(target, level, internalformat, width, height, border, imageSize, data);
         return;
     }
@@ -621,8 +621,8 @@ extern "C" void APIENTRY glCompressedTexImage2D(GLenum target, GLint level, GLen
 }
 
 extern "C" void APIENTRY glCompressedTexImage1D(GLenum target, GLint level, GLenum internalformat, GLsizei width, GLint border, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexImage1D, "glCompressedTexImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTexImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexImage1D, "glCompressedTexImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTexImage1D) {
         fn(target, level, internalformat, width, border, imageSize, data);
         return;
     }
@@ -630,8 +630,8 @@ extern "C" void APIENTRY glCompressedTexImage1D(GLenum target, GLint level, GLen
 }
 
 extern "C" void APIENTRY glCompressedTexSubImage3D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexSubImage3D, "glCompressedTexSubImage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTexSubImage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexSubImage3D, "glCompressedTexSubImage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTexSubImage3D) {
         fn(target, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, data);
         return;
     }
@@ -639,8 +639,8 @@ extern "C" void APIENTRY glCompressedTexSubImage3D(GLenum target, GLint level, G
 }
 
 extern "C" void APIENTRY glCompressedTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexSubImage2D, "glCompressedTexSubImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTexSubImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexSubImage2D, "glCompressedTexSubImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTexSubImage2D) {
         fn(target, level, xoffset, yoffset, width, height, format, imageSize, data);
         return;
     }
@@ -648,8 +648,8 @@ extern "C" void APIENTRY glCompressedTexSubImage2D(GLenum target, GLint level, G
 }
 
 extern "C" void APIENTRY glCompressedTexSubImage1D(GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexSubImage1D, "glCompressedTexSubImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTexSubImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTexSubImage1D, "glCompressedTexSubImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTexSubImage1D) {
         fn(target, level, xoffset, width, format, imageSize, data);
         return;
     }
@@ -657,8 +657,8 @@ extern "C" void APIENTRY glCompressedTexSubImage1D(GLenum target, GLint level, G
 }
 
 extern "C" void APIENTRY glGetCompressedTexImage(GLenum target, GLint level, void *img) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetCompressedTexImage, "glGetCompressedTexImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetCompressedTexImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetCompressedTexImage, "glGetCompressedTexImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetCompressedTexImage) {
         fn(target, level, img);
         return;
     }
@@ -666,8 +666,8 @@ extern "C" void APIENTRY glGetCompressedTexImage(GLenum target, GLint level, voi
 }
 
 extern "C" void APIENTRY glBlendFuncSeparate(GLenum sfactorRGB, GLenum dfactorRGB, GLenum sfactorAlpha, GLenum dfactorAlpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendFuncSeparate, "glBlendFuncSeparate");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendFuncSeparate) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendFuncSeparate, "glBlendFuncSeparate");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendFuncSeparate) {
         fn(sfactorRGB, dfactorRGB, sfactorAlpha, dfactorAlpha);
         return;
     }
@@ -675,8 +675,8 @@ extern "C" void APIENTRY glBlendFuncSeparate(GLenum sfactorRGB, GLenum dfactorRG
 }
 
 extern "C" void APIENTRY glMultiDrawArrays(GLenum mode, const GLint *first, const GLsizei *count, GLsizei drawcount) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawArrays, "glMultiDrawArrays");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawArrays) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawArrays, "glMultiDrawArrays");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawArrays) {
         fn(mode, first, count, drawcount);
         return;
     }
@@ -684,8 +684,8 @@ extern "C" void APIENTRY glMultiDrawArrays(GLenum mode, const GLint *first, cons
 }
 
 extern "C" void APIENTRY glMultiDrawElements(GLenum mode, const GLsizei *count, GLenum type, const void *const*indices, GLsizei drawcount) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawElements, "glMultiDrawElements");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawElements) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawElements, "glMultiDrawElements");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawElements) {
         fn(mode, count, type, indices, drawcount);
         return;
     }
@@ -693,8 +693,8 @@ extern "C" void APIENTRY glMultiDrawElements(GLenum mode, const GLsizei *count, 
 }
 
 extern "C" void APIENTRY glPointParameterf(GLenum pname, GLfloat param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointParameterf, "glPointParameterf");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPointParameterf) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointParameterf, "glPointParameterf");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPointParameterf) {
         fn(pname, param);
         return;
     }
@@ -702,8 +702,8 @@ extern "C" void APIENTRY glPointParameterf(GLenum pname, GLfloat param) {
 }
 
 extern "C" void APIENTRY glPointParameterfv(GLenum pname, const GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointParameterfv, "glPointParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPointParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointParameterfv, "glPointParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPointParameterfv) {
         fn(pname, params);
         return;
     }
@@ -711,8 +711,8 @@ extern "C" void APIENTRY glPointParameterfv(GLenum pname, const GLfloat *params)
 }
 
 extern "C" void APIENTRY glPointParameteri(GLenum pname, GLint param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointParameteri, "glPointParameteri");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPointParameteri) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointParameteri, "glPointParameteri");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPointParameteri) {
         fn(pname, param);
         return;
     }
@@ -720,8 +720,8 @@ extern "C" void APIENTRY glPointParameteri(GLenum pname, GLint param) {
 }
 
 extern "C" void APIENTRY glPointParameteriv(GLenum pname, const GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointParameteriv, "glPointParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPointParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPointParameteriv, "glPointParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPointParameteriv) {
         fn(pname, params);
         return;
     }
@@ -729,8 +729,8 @@ extern "C" void APIENTRY glPointParameteriv(GLenum pname, const GLint *params) {
 }
 
 extern "C" void APIENTRY glBlendColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendColor, "glBlendColor");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendColor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendColor, "glBlendColor");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendColor) {
         fn(red, green, blue, alpha);
         return;
     }
@@ -738,8 +738,8 @@ extern "C" void APIENTRY glBlendColor(GLfloat red, GLfloat green, GLfloat blue, 
 }
 
 extern "C" void APIENTRY glBlendEquation(GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendEquation, "glBlendEquation");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendEquation) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendEquation, "glBlendEquation");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendEquation) {
         fn(mode);
         return;
     }
@@ -747,8 +747,8 @@ extern "C" void APIENTRY glBlendEquation(GLenum mode) {
 }
 
 extern "C" void APIENTRY glGenQueries(GLsizei n, GLuint *ids) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenQueries, "glGenQueries");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenQueries) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenQueries, "glGenQueries");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenQueries) {
         fn(n, ids);
         return;
     }
@@ -756,8 +756,8 @@ extern "C" void APIENTRY glGenQueries(GLsizei n, GLuint *ids) {
 }
 
 extern "C" void APIENTRY glDeleteQueries(GLsizei n, const GLuint *ids) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteQueries, "glDeleteQueries");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteQueries) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteQueries, "glDeleteQueries");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteQueries) {
         fn(n, ids);
         return;
     }
@@ -765,16 +765,16 @@ extern "C" void APIENTRY glDeleteQueries(GLsizei n, const GLuint *ids) {
 }
 
 extern "C" GLboolean APIENTRY glIsQuery(GLuint id) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsQuery, "glIsQuery");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsQuery) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsQuery, "glIsQuery");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsQuery) {
         return fn(id);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsQuery, "glIsQuery");
 }
 
 extern "C" void APIENTRY glBeginQuery(GLenum target, GLuint id) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginQuery, "glBeginQuery");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBeginQuery) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginQuery, "glBeginQuery");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBeginQuery) {
         fn(target, id);
         return;
     }
@@ -782,8 +782,8 @@ extern "C" void APIENTRY glBeginQuery(GLenum target, GLuint id) {
 }
 
 extern "C" void APIENTRY glEndQuery(GLenum target) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndQuery, "glEndQuery");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEndQuery) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndQuery, "glEndQuery");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEndQuery) {
         fn(target);
         return;
     }
@@ -791,8 +791,8 @@ extern "C" void APIENTRY glEndQuery(GLenum target) {
 }
 
 extern "C" void APIENTRY glGetQueryiv(GLenum target, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryiv, "glGetQueryiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryiv, "glGetQueryiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryiv) {
         fn(target, pname, params);
         return;
     }
@@ -800,8 +800,8 @@ extern "C" void APIENTRY glGetQueryiv(GLenum target, GLenum pname, GLint *params
 }
 
 extern "C" void APIENTRY glGetQueryObjectiv(GLuint id, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryObjectiv, "glGetQueryObjectiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryObjectiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryObjectiv, "glGetQueryObjectiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryObjectiv) {
         fn(id, pname, params);
         return;
     }
@@ -809,8 +809,8 @@ extern "C" void APIENTRY glGetQueryObjectiv(GLuint id, GLenum pname, GLint *para
 }
 
 extern "C" void APIENTRY glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryObjectuiv, "glGetQueryObjectuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryObjectuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryObjectuiv, "glGetQueryObjectuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryObjectuiv) {
         fn(id, pname, params);
         return;
     }
@@ -818,8 +818,8 @@ extern "C" void APIENTRY glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint *pa
 }
 
 extern "C" void APIENTRY glBindBuffer(GLenum target, GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBuffer, "glBindBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBuffer, "glBindBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindBuffer) {
         fn(target, buffer);
         return;
     }
@@ -827,8 +827,8 @@ extern "C" void APIENTRY glBindBuffer(GLenum target, GLuint buffer) {
 }
 
 extern "C" void APIENTRY glDeleteBuffers(GLsizei n, const GLuint *buffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteBuffers, "glDeleteBuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteBuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteBuffers, "glDeleteBuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteBuffers) {
         fn(n, buffers);
         return;
     }
@@ -836,8 +836,8 @@ extern "C" void APIENTRY glDeleteBuffers(GLsizei n, const GLuint *buffers) {
 }
 
 extern "C" void APIENTRY glGenBuffers(GLsizei n, GLuint *buffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenBuffers, "glGenBuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenBuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenBuffers, "glGenBuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenBuffers) {
         fn(n, buffers);
         return;
     }
@@ -845,16 +845,16 @@ extern "C" void APIENTRY glGenBuffers(GLsizei n, GLuint *buffers) {
 }
 
 extern "C" GLboolean APIENTRY glIsBuffer(GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsBuffer, "glIsBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsBuffer, "glIsBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsBuffer) {
         return fn(buffer);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsBuffer, "glIsBuffer");
 }
 
 extern "C" void APIENTRY glBufferData(GLenum target, GLsizeiptr size, const void *data, GLenum usage) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferData, "glBufferData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBufferData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferData, "glBufferData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBufferData) {
         fn(target, size, data, usage);
         return;
     }
@@ -862,8 +862,8 @@ extern "C" void APIENTRY glBufferData(GLenum target, GLsizeiptr size, const void
 }
 
 extern "C" void APIENTRY glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferSubData, "glBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferSubData, "glBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBufferSubData) {
         fn(target, offset, size, data);
         return;
     }
@@ -871,8 +871,8 @@ extern "C" void APIENTRY glBufferSubData(GLenum target, GLintptr offset, GLsizei
 }
 
 extern "C" void APIENTRY glGetBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBufferSubData, "glGetBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBufferSubData, "glGetBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetBufferSubData) {
         fn(target, offset, size, data);
         return;
     }
@@ -880,24 +880,24 @@ extern "C" void APIENTRY glGetBufferSubData(GLenum target, GLintptr offset, GLsi
 }
 
 extern "C" void * APIENTRY glMapBuffer(GLenum target, GLenum access) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMapBuffer, "glMapBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMapBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMapBuffer, "glMapBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMapBuffer) {
         return fn(target, access);
     }
     return appgl::unimplementedReturn<void *>(appgl::FunctionId::glMapBuffer, "glMapBuffer");
 }
 
 extern "C" GLboolean APIENTRY glUnmapBuffer(GLenum target) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUnmapBuffer, "glUnmapBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUnmapBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUnmapBuffer, "glUnmapBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUnmapBuffer) {
         return fn(target);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glUnmapBuffer, "glUnmapBuffer");
 }
 
 extern "C" void APIENTRY glGetBufferParameteriv(GLenum target, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBufferParameteriv, "glGetBufferParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetBufferParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBufferParameteriv, "glGetBufferParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetBufferParameteriv) {
         fn(target, pname, params);
         return;
     }
@@ -905,8 +905,8 @@ extern "C" void APIENTRY glGetBufferParameteriv(GLenum target, GLenum pname, GLi
 }
 
 extern "C" void APIENTRY glGetBufferPointerv(GLenum target, GLenum pname, void **params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBufferPointerv, "glGetBufferPointerv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetBufferPointerv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBufferPointerv, "glGetBufferPointerv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetBufferPointerv) {
         fn(target, pname, params);
         return;
     }
@@ -914,8 +914,8 @@ extern "C" void APIENTRY glGetBufferPointerv(GLenum target, GLenum pname, void *
 }
 
 extern "C" void APIENTRY glBlendEquationSeparate(GLenum modeRGB, GLenum modeAlpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendEquationSeparate, "glBlendEquationSeparate");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendEquationSeparate) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendEquationSeparate, "glBlendEquationSeparate");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendEquationSeparate) {
         fn(modeRGB, modeAlpha);
         return;
     }
@@ -923,8 +923,8 @@ extern "C" void APIENTRY glBlendEquationSeparate(GLenum modeRGB, GLenum modeAlph
 }
 
 extern "C" void APIENTRY glDrawBuffers(GLsizei n, const GLenum *bufs) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawBuffers, "glDrawBuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawBuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawBuffers, "glDrawBuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawBuffers) {
         fn(n, bufs);
         return;
     }
@@ -932,8 +932,8 @@ extern "C" void APIENTRY glDrawBuffers(GLsizei n, const GLenum *bufs) {
 }
 
 extern "C" void APIENTRY glStencilOpSeparate(GLenum face, GLenum sfail, GLenum dpfail, GLenum dppass) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilOpSeparate, "glStencilOpSeparate");
-    if (auto fn = appgl::Runtime::shared().dispatch().glStencilOpSeparate) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilOpSeparate, "glStencilOpSeparate");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glStencilOpSeparate) {
         fn(face, sfail, dpfail, dppass);
         return;
     }
@@ -941,8 +941,8 @@ extern "C" void APIENTRY glStencilOpSeparate(GLenum face, GLenum sfail, GLenum d
 }
 
 extern "C" void APIENTRY glStencilFuncSeparate(GLenum face, GLenum func, GLint ref, GLuint mask) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilFuncSeparate, "glStencilFuncSeparate");
-    if (auto fn = appgl::Runtime::shared().dispatch().glStencilFuncSeparate) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilFuncSeparate, "glStencilFuncSeparate");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glStencilFuncSeparate) {
         fn(face, func, ref, mask);
         return;
     }
@@ -950,8 +950,8 @@ extern "C" void APIENTRY glStencilFuncSeparate(GLenum face, GLenum func, GLint r
 }
 
 extern "C" void APIENTRY glStencilMaskSeparate(GLenum face, GLuint mask) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilMaskSeparate, "glStencilMaskSeparate");
-    if (auto fn = appgl::Runtime::shared().dispatch().glStencilMaskSeparate) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glStencilMaskSeparate, "glStencilMaskSeparate");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glStencilMaskSeparate) {
         fn(face, mask);
         return;
     }
@@ -959,8 +959,8 @@ extern "C" void APIENTRY glStencilMaskSeparate(GLenum face, GLuint mask) {
 }
 
 extern "C" void APIENTRY glAttachShader(GLuint program, GLuint shader) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAttachShader, "glAttachShader");
-    if (auto fn = appgl::Runtime::shared().dispatch().glAttachShader) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAttachShader, "glAttachShader");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glAttachShader) {
         fn(program, shader);
         return;
     }
@@ -968,8 +968,8 @@ extern "C" void APIENTRY glAttachShader(GLuint program, GLuint shader) {
 }
 
 extern "C" void APIENTRY glBindAttribLocation(GLuint program, GLuint index, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindAttribLocation, "glBindAttribLocation");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindAttribLocation) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindAttribLocation, "glBindAttribLocation");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindAttribLocation) {
         fn(program, index, name);
         return;
     }
@@ -977,8 +977,8 @@ extern "C" void APIENTRY glBindAttribLocation(GLuint program, GLuint index, cons
 }
 
 extern "C" void APIENTRY glCompileShader(GLuint shader) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompileShader, "glCompileShader");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompileShader) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompileShader, "glCompileShader");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompileShader) {
         fn(shader);
         return;
     }
@@ -986,24 +986,24 @@ extern "C" void APIENTRY glCompileShader(GLuint shader) {
 }
 
 extern "C" GLuint APIENTRY glCreateProgram(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateProgram, "glCreateProgram");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateProgram) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateProgram, "glCreateProgram");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateProgram) {
         return fn();
     }
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glCreateProgram, "glCreateProgram");
 }
 
 extern "C" GLuint APIENTRY glCreateShader(GLenum type) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateShader, "glCreateShader");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateShader) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateShader, "glCreateShader");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateShader) {
         return fn(type);
     }
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glCreateShader, "glCreateShader");
 }
 
 extern "C" void APIENTRY glDeleteProgram(GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteProgram, "glDeleteProgram");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteProgram) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteProgram, "glDeleteProgram");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteProgram) {
         fn(program);
         return;
     }
@@ -1011,8 +1011,8 @@ extern "C" void APIENTRY glDeleteProgram(GLuint program) {
 }
 
 extern "C" void APIENTRY glDeleteShader(GLuint shader) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteShader, "glDeleteShader");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteShader) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteShader, "glDeleteShader");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteShader) {
         fn(shader);
         return;
     }
@@ -1020,8 +1020,8 @@ extern "C" void APIENTRY glDeleteShader(GLuint shader) {
 }
 
 extern "C" void APIENTRY glDetachShader(GLuint program, GLuint shader) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDetachShader, "glDetachShader");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDetachShader) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDetachShader, "glDetachShader");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDetachShader) {
         fn(program, shader);
         return;
     }
@@ -1029,8 +1029,8 @@ extern "C" void APIENTRY glDetachShader(GLuint program, GLuint shader) {
 }
 
 extern "C" void APIENTRY glDisableVertexAttribArray(GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDisableVertexAttribArray, "glDisableVertexAttribArray");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDisableVertexAttribArray) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDisableVertexAttribArray, "glDisableVertexAttribArray");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDisableVertexAttribArray) {
         fn(index);
         return;
     }
@@ -1038,8 +1038,8 @@ extern "C" void APIENTRY glDisableVertexAttribArray(GLuint index) {
 }
 
 extern "C" void APIENTRY glEnableVertexAttribArray(GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEnableVertexAttribArray, "glEnableVertexAttribArray");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEnableVertexAttribArray) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEnableVertexAttribArray, "glEnableVertexAttribArray");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEnableVertexAttribArray) {
         fn(index);
         return;
     }
@@ -1047,8 +1047,8 @@ extern "C" void APIENTRY glEnableVertexAttribArray(GLuint index) {
 }
 
 extern "C" void APIENTRY glGetActiveAttrib(GLuint program, GLuint index, GLsizei bufSize, GLsizei *length, GLint *size, GLenum *type, GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveAttrib, "glGetActiveAttrib");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveAttrib) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveAttrib, "glGetActiveAttrib");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveAttrib) {
         fn(program, index, bufSize, length, size, type, name);
         return;
     }
@@ -1056,8 +1056,8 @@ extern "C" void APIENTRY glGetActiveAttrib(GLuint program, GLuint index, GLsizei
 }
 
 extern "C" void APIENTRY glGetActiveUniform(GLuint program, GLuint index, GLsizei bufSize, GLsizei *length, GLint *size, GLenum *type, GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniform, "glGetActiveUniform");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveUniform) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniform, "glGetActiveUniform");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveUniform) {
         fn(program, index, bufSize, length, size, type, name);
         return;
     }
@@ -1065,8 +1065,8 @@ extern "C" void APIENTRY glGetActiveUniform(GLuint program, GLuint index, GLsize
 }
 
 extern "C" void APIENTRY glGetAttachedShaders(GLuint program, GLsizei maxCount, GLsizei *count, GLuint *shaders) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetAttachedShaders, "glGetAttachedShaders");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetAttachedShaders) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetAttachedShaders, "glGetAttachedShaders");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetAttachedShaders) {
         fn(program, maxCount, count, shaders);
         return;
     }
@@ -1074,16 +1074,16 @@ extern "C" void APIENTRY glGetAttachedShaders(GLuint program, GLsizei maxCount, 
 }
 
 extern "C" GLint APIENTRY glGetAttribLocation(GLuint program, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetAttribLocation, "glGetAttribLocation");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetAttribLocation) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetAttribLocation, "glGetAttribLocation");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetAttribLocation) {
         return fn(program, name);
     }
     return appgl::unimplementedReturn<GLint>(appgl::FunctionId::glGetAttribLocation, "glGetAttribLocation");
 }
 
 extern "C" void APIENTRY glGetProgramiv(GLuint program, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramiv, "glGetProgramiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramiv, "glGetProgramiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramiv) {
         fn(program, pname, params);
         return;
     }
@@ -1091,8 +1091,8 @@ extern "C" void APIENTRY glGetProgramiv(GLuint program, GLenum pname, GLint *par
 }
 
 extern "C" void APIENTRY glGetProgramInfoLog(GLuint program, GLsizei bufSize, GLsizei *length, GLchar *infoLog) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramInfoLog, "glGetProgramInfoLog");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramInfoLog) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramInfoLog, "glGetProgramInfoLog");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramInfoLog) {
         fn(program, bufSize, length, infoLog);
         return;
     }
@@ -1100,8 +1100,8 @@ extern "C" void APIENTRY glGetProgramInfoLog(GLuint program, GLsizei bufSize, GL
 }
 
 extern "C" void APIENTRY glGetShaderiv(GLuint shader, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetShaderiv, "glGetShaderiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetShaderiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetShaderiv, "glGetShaderiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetShaderiv) {
         fn(shader, pname, params);
         return;
     }
@@ -1109,8 +1109,8 @@ extern "C" void APIENTRY glGetShaderiv(GLuint shader, GLenum pname, GLint *param
 }
 
 extern "C" void APIENTRY glGetShaderInfoLog(GLuint shader, GLsizei bufSize, GLsizei *length, GLchar *infoLog) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetShaderInfoLog, "glGetShaderInfoLog");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetShaderInfoLog) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetShaderInfoLog, "glGetShaderInfoLog");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetShaderInfoLog) {
         fn(shader, bufSize, length, infoLog);
         return;
     }
@@ -1118,8 +1118,8 @@ extern "C" void APIENTRY glGetShaderInfoLog(GLuint shader, GLsizei bufSize, GLsi
 }
 
 extern "C" void APIENTRY glGetShaderSource(GLuint shader, GLsizei bufSize, GLsizei *length, GLchar *source) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetShaderSource, "glGetShaderSource");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetShaderSource) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetShaderSource, "glGetShaderSource");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetShaderSource) {
         fn(shader, bufSize, length, source);
         return;
     }
@@ -1127,16 +1127,16 @@ extern "C" void APIENTRY glGetShaderSource(GLuint shader, GLsizei bufSize, GLsiz
 }
 
 extern "C" GLint APIENTRY glGetUniformLocation(GLuint program, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformLocation, "glGetUniformLocation");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformLocation) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformLocation, "glGetUniformLocation");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformLocation) {
         return fn(program, name);
     }
     return appgl::unimplementedReturn<GLint>(appgl::FunctionId::glGetUniformLocation, "glGetUniformLocation");
 }
 
 extern "C" void APIENTRY glGetUniformfv(GLuint program, GLint location, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformfv, "glGetUniformfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformfv, "glGetUniformfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformfv) {
         fn(program, location, params);
         return;
     }
@@ -1144,8 +1144,8 @@ extern "C" void APIENTRY glGetUniformfv(GLuint program, GLint location, GLfloat 
 }
 
 extern "C" void APIENTRY glGetUniformiv(GLuint program, GLint location, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformiv, "glGetUniformiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformiv, "glGetUniformiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformiv) {
         fn(program, location, params);
         return;
     }
@@ -1153,8 +1153,8 @@ extern "C" void APIENTRY glGetUniformiv(GLuint program, GLint location, GLint *p
 }
 
 extern "C" void APIENTRY glGetVertexAttribdv(GLuint index, GLenum pname, GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribdv, "glGetVertexAttribdv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribdv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribdv, "glGetVertexAttribdv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexAttribdv) {
         fn(index, pname, params);
         return;
     }
@@ -1162,8 +1162,8 @@ extern "C" void APIENTRY glGetVertexAttribdv(GLuint index, GLenum pname, GLdoubl
 }
 
 extern "C" void APIENTRY glGetVertexAttribfv(GLuint index, GLenum pname, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribfv, "glGetVertexAttribfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribfv, "glGetVertexAttribfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexAttribfv) {
         fn(index, pname, params);
         return;
     }
@@ -1171,8 +1171,8 @@ extern "C" void APIENTRY glGetVertexAttribfv(GLuint index, GLenum pname, GLfloat
 }
 
 extern "C" void APIENTRY glGetVertexAttribiv(GLuint index, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribiv, "glGetVertexAttribiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribiv, "glGetVertexAttribiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexAttribiv) {
         fn(index, pname, params);
         return;
     }
@@ -1180,8 +1180,8 @@ extern "C" void APIENTRY glGetVertexAttribiv(GLuint index, GLenum pname, GLint *
 }
 
 extern "C" void APIENTRY glGetVertexAttribPointerv(GLuint index, GLenum pname, void **pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribPointerv, "glGetVertexAttribPointerv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribPointerv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribPointerv, "glGetVertexAttribPointerv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexAttribPointerv) {
         fn(index, pname, pointer);
         return;
     }
@@ -1189,24 +1189,24 @@ extern "C" void APIENTRY glGetVertexAttribPointerv(GLuint index, GLenum pname, v
 }
 
 extern "C" GLboolean APIENTRY glIsProgram(GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsProgram, "glIsProgram");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsProgram) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsProgram, "glIsProgram");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsProgram) {
         return fn(program);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsProgram, "glIsProgram");
 }
 
 extern "C" GLboolean APIENTRY glIsShader(GLuint shader) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsShader, "glIsShader");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsShader) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsShader, "glIsShader");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsShader) {
         return fn(shader);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsShader, "glIsShader");
 }
 
 extern "C" void APIENTRY glLinkProgram(GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glLinkProgram, "glLinkProgram");
-    if (auto fn = appgl::Runtime::shared().dispatch().glLinkProgram) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glLinkProgram, "glLinkProgram");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glLinkProgram) {
         fn(program);
         return;
     }
@@ -1214,8 +1214,8 @@ extern "C" void APIENTRY glLinkProgram(GLuint program) {
 }
 
 extern "C" void APIENTRY glShaderSource(GLuint shader, GLsizei count, const GLchar *const*string, const GLint *length) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShaderSource, "glShaderSource");
-    if (auto fn = appgl::Runtime::shared().dispatch().glShaderSource) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShaderSource, "glShaderSource");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glShaderSource) {
         fn(shader, count, string, length);
         return;
     }
@@ -1223,8 +1223,8 @@ extern "C" void APIENTRY glShaderSource(GLuint shader, GLsizei count, const GLch
 }
 
 extern "C" void APIENTRY glUseProgram(GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUseProgram, "glUseProgram");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUseProgram) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUseProgram, "glUseProgram");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUseProgram) {
         fn(program);
         return;
     }
@@ -1232,8 +1232,8 @@ extern "C" void APIENTRY glUseProgram(GLuint program) {
 }
 
 extern "C" void APIENTRY glUniform1f(GLint location, GLfloat v0) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1f, "glUniform1f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1f, "glUniform1f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1f) {
         fn(location, v0);
         return;
     }
@@ -1241,8 +1241,8 @@ extern "C" void APIENTRY glUniform1f(GLint location, GLfloat v0) {
 }
 
 extern "C" void APIENTRY glUniform2f(GLint location, GLfloat v0, GLfloat v1) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2f, "glUniform2f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2f, "glUniform2f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2f) {
         fn(location, v0, v1);
         return;
     }
@@ -1250,8 +1250,8 @@ extern "C" void APIENTRY glUniform2f(GLint location, GLfloat v0, GLfloat v1) {
 }
 
 extern "C" void APIENTRY glUniform3f(GLint location, GLfloat v0, GLfloat v1, GLfloat v2) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3f, "glUniform3f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3f, "glUniform3f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3f) {
         fn(location, v0, v1, v2);
         return;
     }
@@ -1259,8 +1259,8 @@ extern "C" void APIENTRY glUniform3f(GLint location, GLfloat v0, GLfloat v1, GLf
 }
 
 extern "C" void APIENTRY glUniform4f(GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4f, "glUniform4f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4f, "glUniform4f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4f) {
         fn(location, v0, v1, v2, v3);
         return;
     }
@@ -1268,8 +1268,8 @@ extern "C" void APIENTRY glUniform4f(GLint location, GLfloat v0, GLfloat v1, GLf
 }
 
 extern "C" void APIENTRY glUniform1i(GLint location, GLint v0) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1i, "glUniform1i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1i, "glUniform1i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1i) {
         fn(location, v0);
         return;
     }
@@ -1277,8 +1277,8 @@ extern "C" void APIENTRY glUniform1i(GLint location, GLint v0) {
 }
 
 extern "C" void APIENTRY glUniform2i(GLint location, GLint v0, GLint v1) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2i, "glUniform2i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2i, "glUniform2i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2i) {
         fn(location, v0, v1);
         return;
     }
@@ -1286,8 +1286,8 @@ extern "C" void APIENTRY glUniform2i(GLint location, GLint v0, GLint v1) {
 }
 
 extern "C" void APIENTRY glUniform3i(GLint location, GLint v0, GLint v1, GLint v2) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3i, "glUniform3i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3i, "glUniform3i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3i) {
         fn(location, v0, v1, v2);
         return;
     }
@@ -1295,8 +1295,8 @@ extern "C" void APIENTRY glUniform3i(GLint location, GLint v0, GLint v1, GLint v
 }
 
 extern "C" void APIENTRY glUniform4i(GLint location, GLint v0, GLint v1, GLint v2, GLint v3) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4i, "glUniform4i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4i, "glUniform4i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4i) {
         fn(location, v0, v1, v2, v3);
         return;
     }
@@ -1304,8 +1304,8 @@ extern "C" void APIENTRY glUniform4i(GLint location, GLint v0, GLint v1, GLint v
 }
 
 extern "C" void APIENTRY glUniform1fv(GLint location, GLsizei count, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1fv, "glUniform1fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1fv, "glUniform1fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1fv) {
         fn(location, count, value);
         return;
     }
@@ -1313,8 +1313,8 @@ extern "C" void APIENTRY glUniform1fv(GLint location, GLsizei count, const GLflo
 }
 
 extern "C" void APIENTRY glUniform2fv(GLint location, GLsizei count, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2fv, "glUniform2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2fv, "glUniform2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2fv) {
         fn(location, count, value);
         return;
     }
@@ -1322,8 +1322,8 @@ extern "C" void APIENTRY glUniform2fv(GLint location, GLsizei count, const GLflo
 }
 
 extern "C" void APIENTRY glUniform3fv(GLint location, GLsizei count, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3fv, "glUniform3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3fv, "glUniform3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3fv) {
         fn(location, count, value);
         return;
     }
@@ -1331,8 +1331,8 @@ extern "C" void APIENTRY glUniform3fv(GLint location, GLsizei count, const GLflo
 }
 
 extern "C" void APIENTRY glUniform4fv(GLint location, GLsizei count, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4fv, "glUniform4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4fv, "glUniform4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4fv) {
         fn(location, count, value);
         return;
     }
@@ -1340,8 +1340,8 @@ extern "C" void APIENTRY glUniform4fv(GLint location, GLsizei count, const GLflo
 }
 
 extern "C" void APIENTRY glUniform1iv(GLint location, GLsizei count, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1iv, "glUniform1iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1iv, "glUniform1iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1iv) {
         fn(location, count, value);
         return;
     }
@@ -1349,8 +1349,8 @@ extern "C" void APIENTRY glUniform1iv(GLint location, GLsizei count, const GLint
 }
 
 extern "C" void APIENTRY glUniform2iv(GLint location, GLsizei count, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2iv, "glUniform2iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2iv, "glUniform2iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2iv) {
         fn(location, count, value);
         return;
     }
@@ -1358,8 +1358,8 @@ extern "C" void APIENTRY glUniform2iv(GLint location, GLsizei count, const GLint
 }
 
 extern "C" void APIENTRY glUniform3iv(GLint location, GLsizei count, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3iv, "glUniform3iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3iv, "glUniform3iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3iv) {
         fn(location, count, value);
         return;
     }
@@ -1367,8 +1367,8 @@ extern "C" void APIENTRY glUniform3iv(GLint location, GLsizei count, const GLint
 }
 
 extern "C" void APIENTRY glUniform4iv(GLint location, GLsizei count, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4iv, "glUniform4iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4iv, "glUniform4iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4iv) {
         fn(location, count, value);
         return;
     }
@@ -1376,8 +1376,8 @@ extern "C" void APIENTRY glUniform4iv(GLint location, GLsizei count, const GLint
 }
 
 extern "C" void APIENTRY glUniformMatrix2fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2fv, "glUniformMatrix2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2fv, "glUniformMatrix2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix2fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1385,8 +1385,8 @@ extern "C" void APIENTRY glUniformMatrix2fv(GLint location, GLsizei count, GLboo
 }
 
 extern "C" void APIENTRY glUniformMatrix3fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3fv, "glUniformMatrix3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3fv, "glUniformMatrix3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix3fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1394,8 +1394,8 @@ extern "C" void APIENTRY glUniformMatrix3fv(GLint location, GLsizei count, GLboo
 }
 
 extern "C" void APIENTRY glUniformMatrix4fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4fv, "glUniformMatrix4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4fv, "glUniformMatrix4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix4fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1403,8 +1403,8 @@ extern "C" void APIENTRY glUniformMatrix4fv(GLint location, GLsizei count, GLboo
 }
 
 extern "C" void APIENTRY glValidateProgram(GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glValidateProgram, "glValidateProgram");
-    if (auto fn = appgl::Runtime::shared().dispatch().glValidateProgram) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glValidateProgram, "glValidateProgram");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glValidateProgram) {
         fn(program);
         return;
     }
@@ -1412,8 +1412,8 @@ extern "C" void APIENTRY glValidateProgram(GLuint program) {
 }
 
 extern "C" void APIENTRY glVertexAttrib1d(GLuint index, GLdouble x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1d, "glVertexAttrib1d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib1d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1d, "glVertexAttrib1d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib1d) {
         fn(index, x);
         return;
     }
@@ -1421,8 +1421,8 @@ extern "C" void APIENTRY glVertexAttrib1d(GLuint index, GLdouble x) {
 }
 
 extern "C" void APIENTRY glVertexAttrib1dv(GLuint index, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1dv, "glVertexAttrib1dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib1dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1dv, "glVertexAttrib1dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib1dv) {
         fn(index, v);
         return;
     }
@@ -1430,8 +1430,8 @@ extern "C" void APIENTRY glVertexAttrib1dv(GLuint index, const GLdouble *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib1f(GLuint index, GLfloat x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1f, "glVertexAttrib1f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib1f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1f, "glVertexAttrib1f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib1f) {
         fn(index, x);
         return;
     }
@@ -1439,8 +1439,8 @@ extern "C" void APIENTRY glVertexAttrib1f(GLuint index, GLfloat x) {
 }
 
 extern "C" void APIENTRY glVertexAttrib1fv(GLuint index, const GLfloat *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1fv, "glVertexAttrib1fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib1fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1fv, "glVertexAttrib1fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib1fv) {
         fn(index, v);
         return;
     }
@@ -1448,8 +1448,8 @@ extern "C" void APIENTRY glVertexAttrib1fv(GLuint index, const GLfloat *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib1s(GLuint index, GLshort x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1s, "glVertexAttrib1s");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib1s) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1s, "glVertexAttrib1s");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib1s) {
         fn(index, x);
         return;
     }
@@ -1457,8 +1457,8 @@ extern "C" void APIENTRY glVertexAttrib1s(GLuint index, GLshort x) {
 }
 
 extern "C" void APIENTRY glVertexAttrib1sv(GLuint index, const GLshort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1sv, "glVertexAttrib1sv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib1sv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib1sv, "glVertexAttrib1sv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib1sv) {
         fn(index, v);
         return;
     }
@@ -1466,8 +1466,8 @@ extern "C" void APIENTRY glVertexAttrib1sv(GLuint index, const GLshort *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib2d(GLuint index, GLdouble x, GLdouble y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2d, "glVertexAttrib2d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib2d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2d, "glVertexAttrib2d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib2d) {
         fn(index, x, y);
         return;
     }
@@ -1475,8 +1475,8 @@ extern "C" void APIENTRY glVertexAttrib2d(GLuint index, GLdouble x, GLdouble y) 
 }
 
 extern "C" void APIENTRY glVertexAttrib2dv(GLuint index, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2dv, "glVertexAttrib2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2dv, "glVertexAttrib2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib2dv) {
         fn(index, v);
         return;
     }
@@ -1484,8 +1484,8 @@ extern "C" void APIENTRY glVertexAttrib2dv(GLuint index, const GLdouble *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib2f(GLuint index, GLfloat x, GLfloat y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2f, "glVertexAttrib2f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib2f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2f, "glVertexAttrib2f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib2f) {
         fn(index, x, y);
         return;
     }
@@ -1493,8 +1493,8 @@ extern "C" void APIENTRY glVertexAttrib2f(GLuint index, GLfloat x, GLfloat y) {
 }
 
 extern "C" void APIENTRY glVertexAttrib2fv(GLuint index, const GLfloat *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2fv, "glVertexAttrib2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2fv, "glVertexAttrib2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib2fv) {
         fn(index, v);
         return;
     }
@@ -1502,8 +1502,8 @@ extern "C" void APIENTRY glVertexAttrib2fv(GLuint index, const GLfloat *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib2s(GLuint index, GLshort x, GLshort y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2s, "glVertexAttrib2s");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib2s) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2s, "glVertexAttrib2s");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib2s) {
         fn(index, x, y);
         return;
     }
@@ -1511,8 +1511,8 @@ extern "C" void APIENTRY glVertexAttrib2s(GLuint index, GLshort x, GLshort y) {
 }
 
 extern "C" void APIENTRY glVertexAttrib2sv(GLuint index, const GLshort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2sv, "glVertexAttrib2sv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib2sv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib2sv, "glVertexAttrib2sv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib2sv) {
         fn(index, v);
         return;
     }
@@ -1520,8 +1520,8 @@ extern "C" void APIENTRY glVertexAttrib2sv(GLuint index, const GLshort *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib3d(GLuint index, GLdouble x, GLdouble y, GLdouble z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3d, "glVertexAttrib3d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib3d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3d, "glVertexAttrib3d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib3d) {
         fn(index, x, y, z);
         return;
     }
@@ -1529,8 +1529,8 @@ extern "C" void APIENTRY glVertexAttrib3d(GLuint index, GLdouble x, GLdouble y, 
 }
 
 extern "C" void APIENTRY glVertexAttrib3dv(GLuint index, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3dv, "glVertexAttrib3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3dv, "glVertexAttrib3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib3dv) {
         fn(index, v);
         return;
     }
@@ -1538,8 +1538,8 @@ extern "C" void APIENTRY glVertexAttrib3dv(GLuint index, const GLdouble *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib3f(GLuint index, GLfloat x, GLfloat y, GLfloat z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3f, "glVertexAttrib3f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib3f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3f, "glVertexAttrib3f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib3f) {
         fn(index, x, y, z);
         return;
     }
@@ -1547,8 +1547,8 @@ extern "C" void APIENTRY glVertexAttrib3f(GLuint index, GLfloat x, GLfloat y, GL
 }
 
 extern "C" void APIENTRY glVertexAttrib3fv(GLuint index, const GLfloat *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3fv, "glVertexAttrib3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3fv, "glVertexAttrib3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib3fv) {
         fn(index, v);
         return;
     }
@@ -1556,8 +1556,8 @@ extern "C" void APIENTRY glVertexAttrib3fv(GLuint index, const GLfloat *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib3s(GLuint index, GLshort x, GLshort y, GLshort z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3s, "glVertexAttrib3s");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib3s) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3s, "glVertexAttrib3s");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib3s) {
         fn(index, x, y, z);
         return;
     }
@@ -1565,8 +1565,8 @@ extern "C" void APIENTRY glVertexAttrib3s(GLuint index, GLshort x, GLshort y, GL
 }
 
 extern "C" void APIENTRY glVertexAttrib3sv(GLuint index, const GLshort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3sv, "glVertexAttrib3sv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib3sv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib3sv, "glVertexAttrib3sv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib3sv) {
         fn(index, v);
         return;
     }
@@ -1574,8 +1574,8 @@ extern "C" void APIENTRY glVertexAttrib3sv(GLuint index, const GLshort *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4Nbv(GLuint index, const GLbyte *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nbv, "glVertexAttrib4Nbv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4Nbv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nbv, "glVertexAttrib4Nbv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4Nbv) {
         fn(index, v);
         return;
     }
@@ -1583,8 +1583,8 @@ extern "C" void APIENTRY glVertexAttrib4Nbv(GLuint index, const GLbyte *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4Niv(GLuint index, const GLint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Niv, "glVertexAttrib4Niv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4Niv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Niv, "glVertexAttrib4Niv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4Niv) {
         fn(index, v);
         return;
     }
@@ -1592,8 +1592,8 @@ extern "C" void APIENTRY glVertexAttrib4Niv(GLuint index, const GLint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4Nsv(GLuint index, const GLshort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nsv, "glVertexAttrib4Nsv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4Nsv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nsv, "glVertexAttrib4Nsv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4Nsv) {
         fn(index, v);
         return;
     }
@@ -1601,8 +1601,8 @@ extern "C" void APIENTRY glVertexAttrib4Nsv(GLuint index, const GLshort *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4Nub(GLuint index, GLubyte x, GLubyte y, GLubyte z, GLubyte w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nub, "glVertexAttrib4Nub");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4Nub) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nub, "glVertexAttrib4Nub");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4Nub) {
         fn(index, x, y, z, w);
         return;
     }
@@ -1610,8 +1610,8 @@ extern "C" void APIENTRY glVertexAttrib4Nub(GLuint index, GLubyte x, GLubyte y, 
 }
 
 extern "C" void APIENTRY glVertexAttrib4Nubv(GLuint index, const GLubyte *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nubv, "glVertexAttrib4Nubv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4Nubv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nubv, "glVertexAttrib4Nubv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4Nubv) {
         fn(index, v);
         return;
     }
@@ -1619,8 +1619,8 @@ extern "C" void APIENTRY glVertexAttrib4Nubv(GLuint index, const GLubyte *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4Nuiv(GLuint index, const GLuint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nuiv, "glVertexAttrib4Nuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4Nuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nuiv, "glVertexAttrib4Nuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4Nuiv) {
         fn(index, v);
         return;
     }
@@ -1628,8 +1628,8 @@ extern "C" void APIENTRY glVertexAttrib4Nuiv(GLuint index, const GLuint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4Nusv(GLuint index, const GLushort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nusv, "glVertexAttrib4Nusv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4Nusv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4Nusv, "glVertexAttrib4Nusv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4Nusv) {
         fn(index, v);
         return;
     }
@@ -1637,8 +1637,8 @@ extern "C" void APIENTRY glVertexAttrib4Nusv(GLuint index, const GLushort *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4bv(GLuint index, const GLbyte *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4bv, "glVertexAttrib4bv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4bv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4bv, "glVertexAttrib4bv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4bv) {
         fn(index, v);
         return;
     }
@@ -1646,8 +1646,8 @@ extern "C" void APIENTRY glVertexAttrib4bv(GLuint index, const GLbyte *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4d(GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4d, "glVertexAttrib4d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4d, "glVertexAttrib4d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4d) {
         fn(index, x, y, z, w);
         return;
     }
@@ -1655,8 +1655,8 @@ extern "C" void APIENTRY glVertexAttrib4d(GLuint index, GLdouble x, GLdouble y, 
 }
 
 extern "C" void APIENTRY glVertexAttrib4dv(GLuint index, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4dv, "glVertexAttrib4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4dv, "glVertexAttrib4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4dv) {
         fn(index, v);
         return;
     }
@@ -1664,8 +1664,8 @@ extern "C" void APIENTRY glVertexAttrib4dv(GLuint index, const GLdouble *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4f(GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4f, "glVertexAttrib4f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4f, "glVertexAttrib4f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4f) {
         fn(index, x, y, z, w);
         return;
     }
@@ -1673,8 +1673,8 @@ extern "C" void APIENTRY glVertexAttrib4f(GLuint index, GLfloat x, GLfloat y, GL
 }
 
 extern "C" void APIENTRY glVertexAttrib4fv(GLuint index, const GLfloat *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4fv, "glVertexAttrib4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4fv, "glVertexAttrib4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4fv) {
         fn(index, v);
         return;
     }
@@ -1682,8 +1682,8 @@ extern "C" void APIENTRY glVertexAttrib4fv(GLuint index, const GLfloat *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4iv(GLuint index, const GLint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4iv, "glVertexAttrib4iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4iv, "glVertexAttrib4iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4iv) {
         fn(index, v);
         return;
     }
@@ -1691,8 +1691,8 @@ extern "C" void APIENTRY glVertexAttrib4iv(GLuint index, const GLint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4s(GLuint index, GLshort x, GLshort y, GLshort z, GLshort w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4s, "glVertexAttrib4s");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4s) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4s, "glVertexAttrib4s");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4s) {
         fn(index, x, y, z, w);
         return;
     }
@@ -1700,8 +1700,8 @@ extern "C" void APIENTRY glVertexAttrib4s(GLuint index, GLshort x, GLshort y, GL
 }
 
 extern "C" void APIENTRY glVertexAttrib4sv(GLuint index, const GLshort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4sv, "glVertexAttrib4sv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4sv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4sv, "glVertexAttrib4sv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4sv) {
         fn(index, v);
         return;
     }
@@ -1709,8 +1709,8 @@ extern "C" void APIENTRY glVertexAttrib4sv(GLuint index, const GLshort *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4ubv(GLuint index, const GLubyte *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4ubv, "glVertexAttrib4ubv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4ubv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4ubv, "glVertexAttrib4ubv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4ubv) {
         fn(index, v);
         return;
     }
@@ -1718,8 +1718,8 @@ extern "C" void APIENTRY glVertexAttrib4ubv(GLuint index, const GLubyte *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4uiv(GLuint index, const GLuint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4uiv, "glVertexAttrib4uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4uiv, "glVertexAttrib4uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4uiv) {
         fn(index, v);
         return;
     }
@@ -1727,8 +1727,8 @@ extern "C" void APIENTRY glVertexAttrib4uiv(GLuint index, const GLuint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttrib4usv(GLuint index, const GLushort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4usv, "glVertexAttrib4usv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttrib4usv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttrib4usv, "glVertexAttrib4usv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttrib4usv) {
         fn(index, v);
         return;
     }
@@ -1736,8 +1736,8 @@ extern "C" void APIENTRY glVertexAttrib4usv(GLuint index, const GLushort *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribPointer, "glVertexAttribPointer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribPointer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribPointer, "glVertexAttribPointer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribPointer) {
         fn(index, size, type, normalized, stride, pointer);
         return;
     }
@@ -1745,8 +1745,8 @@ extern "C" void APIENTRY glVertexAttribPointer(GLuint index, GLint size, GLenum 
 }
 
 extern "C" void APIENTRY glUniformMatrix2x3fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2x3fv, "glUniformMatrix2x3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix2x3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2x3fv, "glUniformMatrix2x3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix2x3fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1754,8 +1754,8 @@ extern "C" void APIENTRY glUniformMatrix2x3fv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix3x2fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3x2fv, "glUniformMatrix3x2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix3x2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3x2fv, "glUniformMatrix3x2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix3x2fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1763,8 +1763,8 @@ extern "C" void APIENTRY glUniformMatrix3x2fv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix2x4fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2x4fv, "glUniformMatrix2x4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix2x4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2x4fv, "glUniformMatrix2x4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix2x4fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1772,8 +1772,8 @@ extern "C" void APIENTRY glUniformMatrix2x4fv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix4x2fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4x2fv, "glUniformMatrix4x2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix4x2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4x2fv, "glUniformMatrix4x2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix4x2fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1781,8 +1781,8 @@ extern "C" void APIENTRY glUniformMatrix4x2fv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix3x4fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3x4fv, "glUniformMatrix3x4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix3x4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3x4fv, "glUniformMatrix3x4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix3x4fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1790,8 +1790,8 @@ extern "C" void APIENTRY glUniformMatrix3x4fv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix4x3fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4x3fv, "glUniformMatrix4x3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix4x3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4x3fv, "glUniformMatrix4x3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix4x3fv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -1799,8 +1799,8 @@ extern "C" void APIENTRY glUniformMatrix4x3fv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glColorMaski(GLuint index, GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorMaski, "glColorMaski");
-    if (auto fn = appgl::Runtime::shared().dispatch().glColorMaski) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorMaski, "glColorMaski");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glColorMaski) {
         fn(index, r, g, b, a);
         return;
     }
@@ -1808,8 +1808,8 @@ extern "C" void APIENTRY glColorMaski(GLuint index, GLboolean r, GLboolean g, GL
 }
 
 extern "C" void APIENTRY glGetBooleani_v(GLenum target, GLuint index, GLboolean *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBooleani_v, "glGetBooleani_v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetBooleani_v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBooleani_v, "glGetBooleani_v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetBooleani_v) {
         fn(target, index, data);
         return;
     }
@@ -1817,8 +1817,8 @@ extern "C" void APIENTRY glGetBooleani_v(GLenum target, GLuint index, GLboolean 
 }
 
 extern "C" void APIENTRY glEnablei(GLenum target, GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEnablei, "glEnablei");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEnablei) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEnablei, "glEnablei");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEnablei) {
         fn(target, index);
         return;
     }
@@ -1826,8 +1826,8 @@ extern "C" void APIENTRY glEnablei(GLenum target, GLuint index) {
 }
 
 extern "C" void APIENTRY glDisablei(GLenum target, GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDisablei, "glDisablei");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDisablei) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDisablei, "glDisablei");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDisablei) {
         fn(target, index);
         return;
     }
@@ -1835,16 +1835,16 @@ extern "C" void APIENTRY glDisablei(GLenum target, GLuint index) {
 }
 
 extern "C" GLboolean APIENTRY glIsEnabledi(GLenum target, GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsEnabledi, "glIsEnabledi");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsEnabledi) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsEnabledi, "glIsEnabledi");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsEnabledi) {
         return fn(target, index);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsEnabledi, "glIsEnabledi");
 }
 
 extern "C" void APIENTRY glBeginTransformFeedback(GLenum primitiveMode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginTransformFeedback, "glBeginTransformFeedback");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBeginTransformFeedback) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginTransformFeedback, "glBeginTransformFeedback");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBeginTransformFeedback) {
         fn(primitiveMode);
         return;
     }
@@ -1852,8 +1852,8 @@ extern "C" void APIENTRY glBeginTransformFeedback(GLenum primitiveMode) {
 }
 
 extern "C" void APIENTRY glEndTransformFeedback(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndTransformFeedback, "glEndTransformFeedback");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEndTransformFeedback) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndTransformFeedback, "glEndTransformFeedback");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEndTransformFeedback) {
         fn();
         return;
     }
@@ -1861,8 +1861,8 @@ extern "C" void APIENTRY glEndTransformFeedback(void) {
 }
 
 extern "C" void APIENTRY glTransformFeedbackVaryings(GLuint program, GLsizei count, const GLchar *const*varyings, GLenum bufferMode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTransformFeedbackVaryings, "glTransformFeedbackVaryings");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTransformFeedbackVaryings) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTransformFeedbackVaryings, "glTransformFeedbackVaryings");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTransformFeedbackVaryings) {
         fn(program, count, varyings, bufferMode);
         return;
     }
@@ -1870,8 +1870,8 @@ extern "C" void APIENTRY glTransformFeedbackVaryings(GLuint program, GLsizei cou
 }
 
 extern "C" void APIENTRY glGetTransformFeedbackVarying(GLuint program, GLuint index, GLsizei bufSize, GLsizei *length, GLsizei *size, GLenum *type, GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTransformFeedbackVarying, "glGetTransformFeedbackVarying");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTransformFeedbackVarying) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTransformFeedbackVarying, "glGetTransformFeedbackVarying");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTransformFeedbackVarying) {
         fn(program, index, bufSize, length, size, type, name);
         return;
     }
@@ -1879,8 +1879,8 @@ extern "C" void APIENTRY glGetTransformFeedbackVarying(GLuint program, GLuint in
 }
 
 extern "C" void APIENTRY glClampColor(GLenum target, GLenum clamp) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClampColor, "glClampColor");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClampColor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClampColor, "glClampColor");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClampColor) {
         fn(target, clamp);
         return;
     }
@@ -1888,8 +1888,8 @@ extern "C" void APIENTRY glClampColor(GLenum target, GLenum clamp) {
 }
 
 extern "C" void APIENTRY glBeginConditionalRender(GLuint id, GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginConditionalRender, "glBeginConditionalRender");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBeginConditionalRender) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginConditionalRender, "glBeginConditionalRender");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBeginConditionalRender) {
         fn(id, mode);
         return;
     }
@@ -1897,8 +1897,8 @@ extern "C" void APIENTRY glBeginConditionalRender(GLuint id, GLenum mode) {
 }
 
 extern "C" void APIENTRY glEndConditionalRender(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndConditionalRender, "glEndConditionalRender");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEndConditionalRender) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndConditionalRender, "glEndConditionalRender");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEndConditionalRender) {
         fn();
         return;
     }
@@ -1906,8 +1906,8 @@ extern "C" void APIENTRY glEndConditionalRender(void) {
 }
 
 extern "C" void APIENTRY glVertexAttribIPointer(GLuint index, GLint size, GLenum type, GLsizei stride, const void *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribIPointer, "glVertexAttribIPointer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribIPointer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribIPointer, "glVertexAttribIPointer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribIPointer) {
         fn(index, size, type, stride, pointer);
         return;
     }
@@ -1915,8 +1915,8 @@ extern "C" void APIENTRY glVertexAttribIPointer(GLuint index, GLint size, GLenum
 }
 
 extern "C" void APIENTRY glGetVertexAttribIiv(GLuint index, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribIiv, "glGetVertexAttribIiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribIiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribIiv, "glGetVertexAttribIiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexAttribIiv) {
         fn(index, pname, params);
         return;
     }
@@ -1924,8 +1924,8 @@ extern "C" void APIENTRY glGetVertexAttribIiv(GLuint index, GLenum pname, GLint 
 }
 
 extern "C" void APIENTRY glGetVertexAttribIuiv(GLuint index, GLenum pname, GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribIuiv, "glGetVertexAttribIuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribIuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribIuiv, "glGetVertexAttribIuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexAttribIuiv) {
         fn(index, pname, params);
         return;
     }
@@ -1933,8 +1933,8 @@ extern "C" void APIENTRY glGetVertexAttribIuiv(GLuint index, GLenum pname, GLuin
 }
 
 extern "C" void APIENTRY glVertexAttribI1i(GLuint index, GLint x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI1i, "glVertexAttribI1i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI1i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI1i, "glVertexAttribI1i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI1i) {
         fn(index, x);
         return;
     }
@@ -1942,8 +1942,8 @@ extern "C" void APIENTRY glVertexAttribI1i(GLuint index, GLint x) {
 }
 
 extern "C" void APIENTRY glVertexAttribI2i(GLuint index, GLint x, GLint y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI2i, "glVertexAttribI2i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI2i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI2i, "glVertexAttribI2i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI2i) {
         fn(index, x, y);
         return;
     }
@@ -1951,8 +1951,8 @@ extern "C" void APIENTRY glVertexAttribI2i(GLuint index, GLint x, GLint y) {
 }
 
 extern "C" void APIENTRY glVertexAttribI3i(GLuint index, GLint x, GLint y, GLint z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI3i, "glVertexAttribI3i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI3i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI3i, "glVertexAttribI3i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI3i) {
         fn(index, x, y, z);
         return;
     }
@@ -1960,8 +1960,8 @@ extern "C" void APIENTRY glVertexAttribI3i(GLuint index, GLint x, GLint y, GLint
 }
 
 extern "C" void APIENTRY glVertexAttribI4i(GLuint index, GLint x, GLint y, GLint z, GLint w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4i, "glVertexAttribI4i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI4i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4i, "glVertexAttribI4i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI4i) {
         fn(index, x, y, z, w);
         return;
     }
@@ -1969,8 +1969,8 @@ extern "C" void APIENTRY glVertexAttribI4i(GLuint index, GLint x, GLint y, GLint
 }
 
 extern "C" void APIENTRY glVertexAttribI1ui(GLuint index, GLuint x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI1ui, "glVertexAttribI1ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI1ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI1ui, "glVertexAttribI1ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI1ui) {
         fn(index, x);
         return;
     }
@@ -1978,8 +1978,8 @@ extern "C" void APIENTRY glVertexAttribI1ui(GLuint index, GLuint x) {
 }
 
 extern "C" void APIENTRY glVertexAttribI2ui(GLuint index, GLuint x, GLuint y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI2ui, "glVertexAttribI2ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI2ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI2ui, "glVertexAttribI2ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI2ui) {
         fn(index, x, y);
         return;
     }
@@ -1987,8 +1987,8 @@ extern "C" void APIENTRY glVertexAttribI2ui(GLuint index, GLuint x, GLuint y) {
 }
 
 extern "C" void APIENTRY glVertexAttribI3ui(GLuint index, GLuint x, GLuint y, GLuint z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI3ui, "glVertexAttribI3ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI3ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI3ui, "glVertexAttribI3ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI3ui) {
         fn(index, x, y, z);
         return;
     }
@@ -1996,8 +1996,8 @@ extern "C" void APIENTRY glVertexAttribI3ui(GLuint index, GLuint x, GLuint y, GL
 }
 
 extern "C" void APIENTRY glVertexAttribI4ui(GLuint index, GLuint x, GLuint y, GLuint z, GLuint w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4ui, "glVertexAttribI4ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI4ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4ui, "glVertexAttribI4ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI4ui) {
         fn(index, x, y, z, w);
         return;
     }
@@ -2005,8 +2005,8 @@ extern "C" void APIENTRY glVertexAttribI4ui(GLuint index, GLuint x, GLuint y, GL
 }
 
 extern "C" void APIENTRY glVertexAttribI1iv(GLuint index, const GLint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI1iv, "glVertexAttribI1iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI1iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI1iv, "glVertexAttribI1iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI1iv) {
         fn(index, v);
         return;
     }
@@ -2014,8 +2014,8 @@ extern "C" void APIENTRY glVertexAttribI1iv(GLuint index, const GLint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI2iv(GLuint index, const GLint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI2iv, "glVertexAttribI2iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI2iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI2iv, "glVertexAttribI2iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI2iv) {
         fn(index, v);
         return;
     }
@@ -2023,8 +2023,8 @@ extern "C" void APIENTRY glVertexAttribI2iv(GLuint index, const GLint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI3iv(GLuint index, const GLint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI3iv, "glVertexAttribI3iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI3iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI3iv, "glVertexAttribI3iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI3iv) {
         fn(index, v);
         return;
     }
@@ -2032,8 +2032,8 @@ extern "C" void APIENTRY glVertexAttribI3iv(GLuint index, const GLint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI4iv(GLuint index, const GLint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4iv, "glVertexAttribI4iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI4iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4iv, "glVertexAttribI4iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI4iv) {
         fn(index, v);
         return;
     }
@@ -2041,8 +2041,8 @@ extern "C" void APIENTRY glVertexAttribI4iv(GLuint index, const GLint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI1uiv(GLuint index, const GLuint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI1uiv, "glVertexAttribI1uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI1uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI1uiv, "glVertexAttribI1uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI1uiv) {
         fn(index, v);
         return;
     }
@@ -2050,8 +2050,8 @@ extern "C" void APIENTRY glVertexAttribI1uiv(GLuint index, const GLuint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI2uiv(GLuint index, const GLuint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI2uiv, "glVertexAttribI2uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI2uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI2uiv, "glVertexAttribI2uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI2uiv) {
         fn(index, v);
         return;
     }
@@ -2059,8 +2059,8 @@ extern "C" void APIENTRY glVertexAttribI2uiv(GLuint index, const GLuint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI3uiv(GLuint index, const GLuint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI3uiv, "glVertexAttribI3uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI3uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI3uiv, "glVertexAttribI3uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI3uiv) {
         fn(index, v);
         return;
     }
@@ -2068,8 +2068,8 @@ extern "C" void APIENTRY glVertexAttribI3uiv(GLuint index, const GLuint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI4uiv(GLuint index, const GLuint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4uiv, "glVertexAttribI4uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI4uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4uiv, "glVertexAttribI4uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI4uiv) {
         fn(index, v);
         return;
     }
@@ -2077,8 +2077,8 @@ extern "C" void APIENTRY glVertexAttribI4uiv(GLuint index, const GLuint *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI4bv(GLuint index, const GLbyte *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4bv, "glVertexAttribI4bv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI4bv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4bv, "glVertexAttribI4bv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI4bv) {
         fn(index, v);
         return;
     }
@@ -2086,8 +2086,8 @@ extern "C" void APIENTRY glVertexAttribI4bv(GLuint index, const GLbyte *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI4sv(GLuint index, const GLshort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4sv, "glVertexAttribI4sv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI4sv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4sv, "glVertexAttribI4sv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI4sv) {
         fn(index, v);
         return;
     }
@@ -2095,8 +2095,8 @@ extern "C" void APIENTRY glVertexAttribI4sv(GLuint index, const GLshort *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI4ubv(GLuint index, const GLubyte *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4ubv, "glVertexAttribI4ubv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI4ubv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4ubv, "glVertexAttribI4ubv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI4ubv) {
         fn(index, v);
         return;
     }
@@ -2104,8 +2104,8 @@ extern "C" void APIENTRY glVertexAttribI4ubv(GLuint index, const GLubyte *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribI4usv(GLuint index, const GLushort *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4usv, "glVertexAttribI4usv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribI4usv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribI4usv, "glVertexAttribI4usv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribI4usv) {
         fn(index, v);
         return;
     }
@@ -2113,8 +2113,8 @@ extern "C" void APIENTRY glVertexAttribI4usv(GLuint index, const GLushort *v) {
 }
 
 extern "C" void APIENTRY glGetUniformuiv(GLuint program, GLint location, GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformuiv, "glGetUniformuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformuiv, "glGetUniformuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformuiv) {
         fn(program, location, params);
         return;
     }
@@ -2122,8 +2122,8 @@ extern "C" void APIENTRY glGetUniformuiv(GLuint program, GLint location, GLuint 
 }
 
 extern "C" void APIENTRY glBindFragDataLocation(GLuint program, GLuint color, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindFragDataLocation, "glBindFragDataLocation");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindFragDataLocation) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindFragDataLocation, "glBindFragDataLocation");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindFragDataLocation) {
         fn(program, color, name);
         return;
     }
@@ -2131,16 +2131,16 @@ extern "C" void APIENTRY glBindFragDataLocation(GLuint program, GLuint color, co
 }
 
 extern "C" GLint APIENTRY glGetFragDataLocation(GLuint program, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFragDataLocation, "glGetFragDataLocation");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetFragDataLocation) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFragDataLocation, "glGetFragDataLocation");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetFragDataLocation) {
         return fn(program, name);
     }
     return appgl::unimplementedReturn<GLint>(appgl::FunctionId::glGetFragDataLocation, "glGetFragDataLocation");
 }
 
 extern "C" void APIENTRY glUniform1ui(GLint location, GLuint v0) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1ui, "glUniform1ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1ui, "glUniform1ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1ui) {
         fn(location, v0);
         return;
     }
@@ -2148,8 +2148,8 @@ extern "C" void APIENTRY glUniform1ui(GLint location, GLuint v0) {
 }
 
 extern "C" void APIENTRY glUniform2ui(GLint location, GLuint v0, GLuint v1) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2ui, "glUniform2ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2ui, "glUniform2ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2ui) {
         fn(location, v0, v1);
         return;
     }
@@ -2157,8 +2157,8 @@ extern "C" void APIENTRY glUniform2ui(GLint location, GLuint v0, GLuint v1) {
 }
 
 extern "C" void APIENTRY glUniform3ui(GLint location, GLuint v0, GLuint v1, GLuint v2) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3ui, "glUniform3ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3ui, "glUniform3ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3ui) {
         fn(location, v0, v1, v2);
         return;
     }
@@ -2166,8 +2166,8 @@ extern "C" void APIENTRY glUniform3ui(GLint location, GLuint v0, GLuint v1, GLui
 }
 
 extern "C" void APIENTRY glUniform4ui(GLint location, GLuint v0, GLuint v1, GLuint v2, GLuint v3) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4ui, "glUniform4ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4ui, "glUniform4ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4ui) {
         fn(location, v0, v1, v2, v3);
         return;
     }
@@ -2175,8 +2175,8 @@ extern "C" void APIENTRY glUniform4ui(GLint location, GLuint v0, GLuint v1, GLui
 }
 
 extern "C" void APIENTRY glUniform1uiv(GLint location, GLsizei count, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1uiv, "glUniform1uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1uiv, "glUniform1uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1uiv) {
         fn(location, count, value);
         return;
     }
@@ -2184,8 +2184,8 @@ extern "C" void APIENTRY glUniform1uiv(GLint location, GLsizei count, const GLui
 }
 
 extern "C" void APIENTRY glUniform2uiv(GLint location, GLsizei count, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2uiv, "glUniform2uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2uiv, "glUniform2uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2uiv) {
         fn(location, count, value);
         return;
     }
@@ -2193,8 +2193,8 @@ extern "C" void APIENTRY glUniform2uiv(GLint location, GLsizei count, const GLui
 }
 
 extern "C" void APIENTRY glUniform3uiv(GLint location, GLsizei count, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3uiv, "glUniform3uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3uiv, "glUniform3uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3uiv) {
         fn(location, count, value);
         return;
     }
@@ -2202,8 +2202,8 @@ extern "C" void APIENTRY glUniform3uiv(GLint location, GLsizei count, const GLui
 }
 
 extern "C" void APIENTRY glUniform4uiv(GLint location, GLsizei count, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4uiv, "glUniform4uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4uiv, "glUniform4uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4uiv) {
         fn(location, count, value);
         return;
     }
@@ -2211,8 +2211,8 @@ extern "C" void APIENTRY glUniform4uiv(GLint location, GLsizei count, const GLui
 }
 
 extern "C" void APIENTRY glTexParameterIiv(GLenum target, GLenum pname, const GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameterIiv, "glTexParameterIiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexParameterIiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameterIiv, "glTexParameterIiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexParameterIiv) {
         fn(target, pname, params);
         return;
     }
@@ -2220,8 +2220,8 @@ extern "C" void APIENTRY glTexParameterIiv(GLenum target, GLenum pname, const GL
 }
 
 extern "C" void APIENTRY glTexParameterIuiv(GLenum target, GLenum pname, const GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameterIuiv, "glTexParameterIuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexParameterIuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexParameterIuiv, "glTexParameterIuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexParameterIuiv) {
         fn(target, pname, params);
         return;
     }
@@ -2229,8 +2229,8 @@ extern "C" void APIENTRY glTexParameterIuiv(GLenum target, GLenum pname, const G
 }
 
 extern "C" void APIENTRY glGetTexParameterIiv(GLenum target, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexParameterIiv, "glGetTexParameterIiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTexParameterIiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexParameterIiv, "glGetTexParameterIiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexParameterIiv) {
         fn(target, pname, params);
         return;
     }
@@ -2238,8 +2238,8 @@ extern "C" void APIENTRY glGetTexParameterIiv(GLenum target, GLenum pname, GLint
 }
 
 extern "C" void APIENTRY glGetTexParameterIuiv(GLenum target, GLenum pname, GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexParameterIuiv, "glGetTexParameterIuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTexParameterIuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexParameterIuiv, "glGetTexParameterIuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexParameterIuiv) {
         fn(target, pname, params);
         return;
     }
@@ -2247,8 +2247,8 @@ extern "C" void APIENTRY glGetTexParameterIuiv(GLenum target, GLenum pname, GLui
 }
 
 extern "C" void APIENTRY glClearBufferiv(GLenum buffer, GLint drawbuffer, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferiv, "glClearBufferiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearBufferiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferiv, "glClearBufferiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearBufferiv) {
         fn(buffer, drawbuffer, value);
         return;
     }
@@ -2256,8 +2256,8 @@ extern "C" void APIENTRY glClearBufferiv(GLenum buffer, GLint drawbuffer, const 
 }
 
 extern "C" void APIENTRY glClearBufferuiv(GLenum buffer, GLint drawbuffer, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferuiv, "glClearBufferuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearBufferuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferuiv, "glClearBufferuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearBufferuiv) {
         fn(buffer, drawbuffer, value);
         return;
     }
@@ -2265,8 +2265,8 @@ extern "C" void APIENTRY glClearBufferuiv(GLenum buffer, GLint drawbuffer, const
 }
 
 extern "C" void APIENTRY glClearBufferfv(GLenum buffer, GLint drawbuffer, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferfv, "glClearBufferfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearBufferfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferfv, "glClearBufferfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearBufferfv) {
         fn(buffer, drawbuffer, value);
         return;
     }
@@ -2274,8 +2274,8 @@ extern "C" void APIENTRY glClearBufferfv(GLenum buffer, GLint drawbuffer, const 
 }
 
 extern "C" void APIENTRY glClearBufferfi(GLenum buffer, GLint drawbuffer, GLfloat depth, GLint stencil) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferfi, "glClearBufferfi");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearBufferfi) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferfi, "glClearBufferfi");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearBufferfi) {
         fn(buffer, drawbuffer, depth, stencil);
         return;
     }
@@ -2283,24 +2283,24 @@ extern "C" void APIENTRY glClearBufferfi(GLenum buffer, GLint drawbuffer, GLfloa
 }
 
 extern "C" const GLubyte * APIENTRY glGetStringi(GLenum name, GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetStringi, "glGetStringi");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetStringi) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetStringi, "glGetStringi");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetStringi) {
         return fn(name, index);
     }
     return appgl::unimplementedReturn<const GLubyte *>(appgl::FunctionId::glGetStringi, "glGetStringi");
 }
 
 extern "C" GLboolean APIENTRY glIsRenderbuffer(GLuint renderbuffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsRenderbuffer, "glIsRenderbuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsRenderbuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsRenderbuffer, "glIsRenderbuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsRenderbuffer) {
         return fn(renderbuffer);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsRenderbuffer, "glIsRenderbuffer");
 }
 
 extern "C" void APIENTRY glBindRenderbuffer(GLenum target, GLuint renderbuffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindRenderbuffer, "glBindRenderbuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindRenderbuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindRenderbuffer, "glBindRenderbuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindRenderbuffer) {
         fn(target, renderbuffer);
         return;
     }
@@ -2308,8 +2308,8 @@ extern "C" void APIENTRY glBindRenderbuffer(GLenum target, GLuint renderbuffer) 
 }
 
 extern "C" void APIENTRY glDeleteRenderbuffers(GLsizei n, const GLuint *renderbuffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteRenderbuffers, "glDeleteRenderbuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteRenderbuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteRenderbuffers, "glDeleteRenderbuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteRenderbuffers) {
         fn(n, renderbuffers);
         return;
     }
@@ -2317,8 +2317,8 @@ extern "C" void APIENTRY glDeleteRenderbuffers(GLsizei n, const GLuint *renderbu
 }
 
 extern "C" void APIENTRY glGenRenderbuffers(GLsizei n, GLuint *renderbuffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenRenderbuffers, "glGenRenderbuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenRenderbuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenRenderbuffers, "glGenRenderbuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenRenderbuffers) {
         fn(n, renderbuffers);
         return;
     }
@@ -2326,8 +2326,8 @@ extern "C" void APIENTRY glGenRenderbuffers(GLsizei n, GLuint *renderbuffers) {
 }
 
 extern "C" void APIENTRY glRenderbufferStorage(GLenum target, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glRenderbufferStorage, "glRenderbufferStorage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glRenderbufferStorage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glRenderbufferStorage, "glRenderbufferStorage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glRenderbufferStorage) {
         fn(target, internalformat, width, height);
         return;
     }
@@ -2335,8 +2335,8 @@ extern "C" void APIENTRY glRenderbufferStorage(GLenum target, GLenum internalfor
 }
 
 extern "C" void APIENTRY glGetRenderbufferParameteriv(GLenum target, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetRenderbufferParameteriv, "glGetRenderbufferParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetRenderbufferParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetRenderbufferParameteriv, "glGetRenderbufferParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetRenderbufferParameteriv) {
         fn(target, pname, params);
         return;
     }
@@ -2344,16 +2344,16 @@ extern "C" void APIENTRY glGetRenderbufferParameteriv(GLenum target, GLenum pnam
 }
 
 extern "C" GLboolean APIENTRY glIsFramebuffer(GLuint framebuffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsFramebuffer, "glIsFramebuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsFramebuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsFramebuffer, "glIsFramebuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsFramebuffer) {
         return fn(framebuffer);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsFramebuffer, "glIsFramebuffer");
 }
 
 extern "C" void APIENTRY glBindFramebuffer(GLenum target, GLuint framebuffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindFramebuffer, "glBindFramebuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindFramebuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindFramebuffer, "glBindFramebuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindFramebuffer) {
         fn(target, framebuffer);
         return;
     }
@@ -2361,8 +2361,8 @@ extern "C" void APIENTRY glBindFramebuffer(GLenum target, GLuint framebuffer) {
 }
 
 extern "C" void APIENTRY glDeleteFramebuffers(GLsizei n, const GLuint *framebuffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteFramebuffers, "glDeleteFramebuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteFramebuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteFramebuffers, "glDeleteFramebuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteFramebuffers) {
         fn(n, framebuffers);
         return;
     }
@@ -2370,8 +2370,8 @@ extern "C" void APIENTRY glDeleteFramebuffers(GLsizei n, const GLuint *framebuff
 }
 
 extern "C" void APIENTRY glGenFramebuffers(GLsizei n, GLuint *framebuffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenFramebuffers, "glGenFramebuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenFramebuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenFramebuffers, "glGenFramebuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenFramebuffers) {
         fn(n, framebuffers);
         return;
     }
@@ -2379,16 +2379,16 @@ extern "C" void APIENTRY glGenFramebuffers(GLsizei n, GLuint *framebuffers) {
 }
 
 extern "C" GLenum APIENTRY glCheckFramebufferStatus(GLenum target) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCheckFramebufferStatus, "glCheckFramebufferStatus");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCheckFramebufferStatus) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCheckFramebufferStatus, "glCheckFramebufferStatus");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCheckFramebufferStatus) {
         return fn(target);
     }
     return appgl::unimplementedReturn<GLenum>(appgl::FunctionId::glCheckFramebufferStatus, "glCheckFramebufferStatus");
 }
 
 extern "C" void APIENTRY glFramebufferTexture1D(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTexture1D, "glFramebufferTexture1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferTexture1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTexture1D, "glFramebufferTexture1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferTexture1D) {
         fn(target, attachment, textarget, texture, level);
         return;
     }
@@ -2396,8 +2396,8 @@ extern "C" void APIENTRY glFramebufferTexture1D(GLenum target, GLenum attachment
 }
 
 extern "C" void APIENTRY glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTexture2D, "glFramebufferTexture2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferTexture2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTexture2D, "glFramebufferTexture2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferTexture2D) {
         fn(target, attachment, textarget, texture, level);
         return;
     }
@@ -2405,8 +2405,8 @@ extern "C" void APIENTRY glFramebufferTexture2D(GLenum target, GLenum attachment
 }
 
 extern "C" void APIENTRY glFramebufferTexture3D(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level, GLint zoffset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTexture3D, "glFramebufferTexture3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferTexture3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTexture3D, "glFramebufferTexture3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferTexture3D) {
         fn(target, attachment, textarget, texture, level, zoffset);
         return;
     }
@@ -2414,8 +2414,8 @@ extern "C" void APIENTRY glFramebufferTexture3D(GLenum target, GLenum attachment
 }
 
 extern "C" void APIENTRY glFramebufferRenderbuffer(GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferRenderbuffer, "glFramebufferRenderbuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferRenderbuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferRenderbuffer, "glFramebufferRenderbuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferRenderbuffer) {
         fn(target, attachment, renderbuffertarget, renderbuffer);
         return;
     }
@@ -2423,8 +2423,8 @@ extern "C" void APIENTRY glFramebufferRenderbuffer(GLenum target, GLenum attachm
 }
 
 extern "C" void APIENTRY glGetFramebufferAttachmentParameteriv(GLenum target, GLenum attachment, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFramebufferAttachmentParameteriv, "glGetFramebufferAttachmentParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetFramebufferAttachmentParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFramebufferAttachmentParameteriv, "glGetFramebufferAttachmentParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetFramebufferAttachmentParameteriv) {
         fn(target, attachment, pname, params);
         return;
     }
@@ -2432,8 +2432,8 @@ extern "C" void APIENTRY glGetFramebufferAttachmentParameteriv(GLenum target, GL
 }
 
 extern "C" void APIENTRY glGenerateMipmap(GLenum target) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenerateMipmap, "glGenerateMipmap");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenerateMipmap) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenerateMipmap, "glGenerateMipmap");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenerateMipmap) {
         fn(target);
         return;
     }
@@ -2441,8 +2441,8 @@ extern "C" void APIENTRY glGenerateMipmap(GLenum target) {
 }
 
 extern "C" void APIENTRY glBlitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlitFramebuffer, "glBlitFramebuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlitFramebuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlitFramebuffer, "glBlitFramebuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlitFramebuffer) {
         fn(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
         return;
     }
@@ -2450,8 +2450,8 @@ extern "C" void APIENTRY glBlitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1
 }
 
 extern "C" void APIENTRY glRenderbufferStorageMultisample(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glRenderbufferStorageMultisample, "glRenderbufferStorageMultisample");
-    if (auto fn = appgl::Runtime::shared().dispatch().glRenderbufferStorageMultisample) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glRenderbufferStorageMultisample, "glRenderbufferStorageMultisample");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glRenderbufferStorageMultisample) {
         fn(target, samples, internalformat, width, height);
         return;
     }
@@ -2459,8 +2459,8 @@ extern "C" void APIENTRY glRenderbufferStorageMultisample(GLenum target, GLsizei
 }
 
 extern "C" void APIENTRY glFramebufferTextureLayer(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTextureLayer, "glFramebufferTextureLayer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferTextureLayer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTextureLayer, "glFramebufferTextureLayer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferTextureLayer) {
         fn(target, attachment, texture, level, layer);
         return;
     }
@@ -2468,16 +2468,16 @@ extern "C" void APIENTRY glFramebufferTextureLayer(GLenum target, GLenum attachm
 }
 
 extern "C" void * APIENTRY glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMapBufferRange, "glMapBufferRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMapBufferRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMapBufferRange, "glMapBufferRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMapBufferRange) {
         return fn(target, offset, length, access);
     }
     return appgl::unimplementedReturn<void *>(appgl::FunctionId::glMapBufferRange, "glMapBufferRange");
 }
 
 extern "C" void APIENTRY glFlushMappedBufferRange(GLenum target, GLintptr offset, GLsizeiptr length) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFlushMappedBufferRange, "glFlushMappedBufferRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFlushMappedBufferRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFlushMappedBufferRange, "glFlushMappedBufferRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFlushMappedBufferRange) {
         fn(target, offset, length);
         return;
     }
@@ -2485,8 +2485,8 @@ extern "C" void APIENTRY glFlushMappedBufferRange(GLenum target, GLintptr offset
 }
 
 extern "C" void APIENTRY glBindVertexArray(GLuint array) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindVertexArray, "glBindVertexArray");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindVertexArray) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindVertexArray, "glBindVertexArray");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindVertexArray) {
         fn(array);
         return;
     }
@@ -2494,8 +2494,8 @@ extern "C" void APIENTRY glBindVertexArray(GLuint array) {
 }
 
 extern "C" void APIENTRY glDeleteVertexArrays(GLsizei n, const GLuint *arrays) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteVertexArrays, "glDeleteVertexArrays");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteVertexArrays) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteVertexArrays, "glDeleteVertexArrays");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteVertexArrays) {
         fn(n, arrays);
         return;
     }
@@ -2503,8 +2503,8 @@ extern "C" void APIENTRY glDeleteVertexArrays(GLsizei n, const GLuint *arrays) {
 }
 
 extern "C" void APIENTRY glGenVertexArrays(GLsizei n, GLuint *arrays) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenVertexArrays, "glGenVertexArrays");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenVertexArrays) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenVertexArrays, "glGenVertexArrays");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenVertexArrays) {
         fn(n, arrays);
         return;
     }
@@ -2512,16 +2512,16 @@ extern "C" void APIENTRY glGenVertexArrays(GLsizei n, GLuint *arrays) {
 }
 
 extern "C" GLboolean APIENTRY glIsVertexArray(GLuint array) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsVertexArray, "glIsVertexArray");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsVertexArray) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsVertexArray, "glIsVertexArray");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsVertexArray) {
         return fn(array);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsVertexArray, "glIsVertexArray");
 }
 
 extern "C" void APIENTRY glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instancecount) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysInstanced, "glDrawArraysInstanced");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawArraysInstanced) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysInstanced, "glDrawArraysInstanced");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawArraysInstanced) {
         fn(mode, first, count, instancecount);
         return;
     }
@@ -2529,8 +2529,8 @@ extern "C" void APIENTRY glDrawArraysInstanced(GLenum mode, GLint first, GLsizei
 }
 
 extern "C" void APIENTRY glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instancecount) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsInstanced, "glDrawElementsInstanced");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawElementsInstanced) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsInstanced, "glDrawElementsInstanced");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawElementsInstanced) {
         fn(mode, count, type, indices, instancecount);
         return;
     }
@@ -2538,8 +2538,8 @@ extern "C" void APIENTRY glDrawElementsInstanced(GLenum mode, GLsizei count, GLe
 }
 
 extern "C" void APIENTRY glTexBuffer(GLenum target, GLenum internalformat, GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexBuffer, "glTexBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexBuffer, "glTexBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexBuffer) {
         fn(target, internalformat, buffer);
         return;
     }
@@ -2547,8 +2547,8 @@ extern "C" void APIENTRY glTexBuffer(GLenum target, GLenum internalformat, GLuin
 }
 
 extern "C" void APIENTRY glPrimitiveRestartIndex(GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPrimitiveRestartIndex, "glPrimitiveRestartIndex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPrimitiveRestartIndex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPrimitiveRestartIndex, "glPrimitiveRestartIndex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPrimitiveRestartIndex) {
         fn(index);
         return;
     }
@@ -2556,8 +2556,8 @@ extern "C" void APIENTRY glPrimitiveRestartIndex(GLuint index) {
 }
 
 extern "C" void APIENTRY glCopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyBufferSubData, "glCopyBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyBufferSubData, "glCopyBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyBufferSubData) {
         fn(readTarget, writeTarget, readOffset, writeOffset, size);
         return;
     }
@@ -2565,8 +2565,8 @@ extern "C" void APIENTRY glCopyBufferSubData(GLenum readTarget, GLenum writeTarg
 }
 
 extern "C" void APIENTRY glGetUniformIndices(GLuint program, GLsizei uniformCount, const GLchar *const*uniformNames, GLuint *uniformIndices) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformIndices, "glGetUniformIndices");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformIndices) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformIndices, "glGetUniformIndices");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformIndices) {
         fn(program, uniformCount, uniformNames, uniformIndices);
         return;
     }
@@ -2574,8 +2574,8 @@ extern "C" void APIENTRY glGetUniformIndices(GLuint program, GLsizei uniformCoun
 }
 
 extern "C" void APIENTRY glGetActiveUniformsiv(GLuint program, GLsizei uniformCount, const GLuint *uniformIndices, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniformsiv, "glGetActiveUniformsiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveUniformsiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniformsiv, "glGetActiveUniformsiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveUniformsiv) {
         fn(program, uniformCount, uniformIndices, pname, params);
         return;
     }
@@ -2583,8 +2583,8 @@ extern "C" void APIENTRY glGetActiveUniformsiv(GLuint program, GLsizei uniformCo
 }
 
 extern "C" void APIENTRY glGetActiveUniformName(GLuint program, GLuint uniformIndex, GLsizei bufSize, GLsizei *length, GLchar *uniformName) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniformName, "glGetActiveUniformName");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveUniformName) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniformName, "glGetActiveUniformName");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveUniformName) {
         fn(program, uniformIndex, bufSize, length, uniformName);
         return;
     }
@@ -2592,16 +2592,16 @@ extern "C" void APIENTRY glGetActiveUniformName(GLuint program, GLuint uniformIn
 }
 
 extern "C" GLuint APIENTRY glGetUniformBlockIndex(GLuint program, const GLchar *uniformBlockName) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformBlockIndex, "glGetUniformBlockIndex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformBlockIndex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformBlockIndex, "glGetUniformBlockIndex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformBlockIndex) {
         return fn(program, uniformBlockName);
     }
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glGetUniformBlockIndex, "glGetUniformBlockIndex");
 }
 
 extern "C" void APIENTRY glGetActiveUniformBlockiv(GLuint program, GLuint uniformBlockIndex, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniformBlockiv, "glGetActiveUniformBlockiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveUniformBlockiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniformBlockiv, "glGetActiveUniformBlockiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveUniformBlockiv) {
         fn(program, uniformBlockIndex, pname, params);
         return;
     }
@@ -2609,8 +2609,8 @@ extern "C" void APIENTRY glGetActiveUniformBlockiv(GLuint program, GLuint unifor
 }
 
 extern "C" void APIENTRY glGetActiveUniformBlockName(GLuint program, GLuint uniformBlockIndex, GLsizei bufSize, GLsizei *length, GLchar *uniformBlockName) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniformBlockName, "glGetActiveUniformBlockName");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveUniformBlockName) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveUniformBlockName, "glGetActiveUniformBlockName");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveUniformBlockName) {
         fn(program, uniformBlockIndex, bufSize, length, uniformBlockName);
         return;
     }
@@ -2618,8 +2618,8 @@ extern "C" void APIENTRY glGetActiveUniformBlockName(GLuint program, GLuint unif
 }
 
 extern "C" void APIENTRY glUniformBlockBinding(GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformBlockBinding, "glUniformBlockBinding");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformBlockBinding) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformBlockBinding, "glUniformBlockBinding");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformBlockBinding) {
         fn(program, uniformBlockIndex, uniformBlockBinding);
         return;
     }
@@ -2627,8 +2627,8 @@ extern "C" void APIENTRY glUniformBlockBinding(GLuint program, GLuint uniformBlo
 }
 
 extern "C" void APIENTRY glBindBufferRange(GLenum target, GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBufferRange, "glBindBufferRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindBufferRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBufferRange, "glBindBufferRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindBufferRange) {
         fn(target, index, buffer, offset, size);
         return;
     }
@@ -2636,8 +2636,8 @@ extern "C" void APIENTRY glBindBufferRange(GLenum target, GLuint index, GLuint b
 }
 
 extern "C" void APIENTRY glBindBufferBase(GLenum target, GLuint index, GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBufferBase, "glBindBufferBase");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindBufferBase) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBufferBase, "glBindBufferBase");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindBufferBase) {
         fn(target, index, buffer);
         return;
     }
@@ -2645,8 +2645,8 @@ extern "C" void APIENTRY glBindBufferBase(GLenum target, GLuint index, GLuint bu
 }
 
 extern "C" void APIENTRY glGetIntegeri_v(GLenum target, GLuint index, GLint *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetIntegeri_v, "glGetIntegeri_v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetIntegeri_v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetIntegeri_v, "glGetIntegeri_v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetIntegeri_v) {
         fn(target, index, data);
         return;
     }
@@ -2654,8 +2654,8 @@ extern "C" void APIENTRY glGetIntegeri_v(GLenum target, GLuint index, GLint *dat
 }
 
 extern "C" void APIENTRY glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const void *indices, GLint basevertex) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsBaseVertex, "glDrawElementsBaseVertex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawElementsBaseVertex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsBaseVertex, "glDrawElementsBaseVertex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawElementsBaseVertex) {
         fn(mode, count, type, indices, basevertex);
         return;
     }
@@ -2663,8 +2663,8 @@ extern "C" void APIENTRY glDrawElementsBaseVertex(GLenum mode, GLsizei count, GL
 }
 
 extern "C" void APIENTRY glDrawRangeElementsBaseVertex(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void *indices, GLint basevertex) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawRangeElementsBaseVertex, "glDrawRangeElementsBaseVertex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawRangeElementsBaseVertex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawRangeElementsBaseVertex, "glDrawRangeElementsBaseVertex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawRangeElementsBaseVertex) {
         fn(mode, start, end, count, type, indices, basevertex);
         return;
     }
@@ -2672,8 +2672,8 @@ extern "C" void APIENTRY glDrawRangeElementsBaseVertex(GLenum mode, GLuint start
 }
 
 extern "C" void APIENTRY glDrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instancecount, GLint basevertex) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsInstancedBaseVertex, "glDrawElementsInstancedBaseVertex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawElementsInstancedBaseVertex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsInstancedBaseVertex, "glDrawElementsInstancedBaseVertex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawElementsInstancedBaseVertex) {
         fn(mode, count, type, indices, instancecount, basevertex);
         return;
     }
@@ -2681,8 +2681,8 @@ extern "C" void APIENTRY glDrawElementsInstancedBaseVertex(GLenum mode, GLsizei 
 }
 
 extern "C" void APIENTRY glMultiDrawElementsBaseVertex(GLenum mode, const GLsizei *count, GLenum type, const void *const*indices, GLsizei drawcount, const GLint *basevertex) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawElementsBaseVertex, "glMultiDrawElementsBaseVertex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawElementsBaseVertex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawElementsBaseVertex, "glMultiDrawElementsBaseVertex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawElementsBaseVertex) {
         fn(mode, count, type, indices, drawcount, basevertex);
         return;
     }
@@ -2690,8 +2690,8 @@ extern "C" void APIENTRY glMultiDrawElementsBaseVertex(GLenum mode, const GLsize
 }
 
 extern "C" void APIENTRY glProvokingVertex(GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProvokingVertex, "glProvokingVertex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProvokingVertex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProvokingVertex, "glProvokingVertex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProvokingVertex) {
         fn(mode);
         return;
     }
@@ -2699,24 +2699,24 @@ extern "C" void APIENTRY glProvokingVertex(GLenum mode) {
 }
 
 extern "C" GLsync APIENTRY glFenceSync(GLenum condition, GLbitfield flags) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFenceSync, "glFenceSync");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFenceSync) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFenceSync, "glFenceSync");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFenceSync) {
         return fn(condition, flags);
     }
     return appgl::unimplementedReturn<GLsync>(appgl::FunctionId::glFenceSync, "glFenceSync");
 }
 
 extern "C" GLboolean APIENTRY glIsSync(GLsync sync) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsSync, "glIsSync");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsSync) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsSync, "glIsSync");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsSync) {
         return fn(sync);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsSync, "glIsSync");
 }
 
 extern "C" void APIENTRY glDeleteSync(GLsync sync) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteSync, "glDeleteSync");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteSync) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteSync, "glDeleteSync");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteSync) {
         fn(sync);
         return;
     }
@@ -2724,16 +2724,16 @@ extern "C" void APIENTRY glDeleteSync(GLsync sync) {
 }
 
 extern "C" GLenum APIENTRY glClientWaitSync(GLsync sync, GLbitfield flags, GLuint64 timeout) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClientWaitSync, "glClientWaitSync");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClientWaitSync) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClientWaitSync, "glClientWaitSync");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClientWaitSync) {
         return fn(sync, flags, timeout);
     }
     return appgl::unimplementedReturn<GLenum>(appgl::FunctionId::glClientWaitSync, "glClientWaitSync");
 }
 
 extern "C" void APIENTRY glWaitSync(GLsync sync, GLbitfield flags, GLuint64 timeout) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWaitSync, "glWaitSync");
-    if (auto fn = appgl::Runtime::shared().dispatch().glWaitSync) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWaitSync, "glWaitSync");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glWaitSync) {
         fn(sync, flags, timeout);
         return;
     }
@@ -2741,8 +2741,8 @@ extern "C" void APIENTRY glWaitSync(GLsync sync, GLbitfield flags, GLuint64 time
 }
 
 extern "C" void APIENTRY glGetInteger64v(GLenum pname, GLint64 *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInteger64v, "glGetInteger64v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetInteger64v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInteger64v, "glGetInteger64v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetInteger64v) {
         fn(pname, data);
         return;
     }
@@ -2750,8 +2750,8 @@ extern "C" void APIENTRY glGetInteger64v(GLenum pname, GLint64 *data) {
 }
 
 extern "C" void APIENTRY glGetSynciv(GLsync sync, GLenum pname, GLsizei count, GLsizei *length, GLint *values) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSynciv, "glGetSynciv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetSynciv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSynciv, "glGetSynciv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetSynciv) {
         fn(sync, pname, count, length, values);
         return;
     }
@@ -2759,8 +2759,8 @@ extern "C" void APIENTRY glGetSynciv(GLsync sync, GLenum pname, GLsizei count, G
 }
 
 extern "C" void APIENTRY glGetInteger64i_v(GLenum target, GLuint index, GLint64 *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInteger64i_v, "glGetInteger64i_v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetInteger64i_v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInteger64i_v, "glGetInteger64i_v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetInteger64i_v) {
         fn(target, index, data);
         return;
     }
@@ -2768,8 +2768,8 @@ extern "C" void APIENTRY glGetInteger64i_v(GLenum target, GLuint index, GLint64 
 }
 
 extern "C" void APIENTRY glGetBufferParameteri64v(GLenum target, GLenum pname, GLint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBufferParameteri64v, "glGetBufferParameteri64v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetBufferParameteri64v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetBufferParameteri64v, "glGetBufferParameteri64v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetBufferParameteri64v) {
         fn(target, pname, params);
         return;
     }
@@ -2777,8 +2777,8 @@ extern "C" void APIENTRY glGetBufferParameteri64v(GLenum target, GLenum pname, G
 }
 
 extern "C" void APIENTRY glFramebufferTexture(GLenum target, GLenum attachment, GLuint texture, GLint level) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTexture, "glFramebufferTexture");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferTexture) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTexture, "glFramebufferTexture");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferTexture) {
         fn(target, attachment, texture, level);
         return;
     }
@@ -2786,8 +2786,8 @@ extern "C" void APIENTRY glFramebufferTexture(GLenum target, GLenum attachment, 
 }
 
 extern "C" void APIENTRY glTexImage2DMultisample(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height, GLboolean fixedsamplelocations) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage2DMultisample, "glTexImage2DMultisample");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexImage2DMultisample) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage2DMultisample, "glTexImage2DMultisample");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexImage2DMultisample) {
         fn(target, samples, internalformat, width, height, fixedsamplelocations);
         return;
     }
@@ -2795,8 +2795,8 @@ extern "C" void APIENTRY glTexImage2DMultisample(GLenum target, GLsizei samples,
 }
 
 extern "C" void APIENTRY glTexImage3DMultisample(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedsamplelocations) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage3DMultisample, "glTexImage3DMultisample");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexImage3DMultisample) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexImage3DMultisample, "glTexImage3DMultisample");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexImage3DMultisample) {
         fn(target, samples, internalformat, width, height, depth, fixedsamplelocations);
         return;
     }
@@ -2804,8 +2804,8 @@ extern "C" void APIENTRY glTexImage3DMultisample(GLenum target, GLsizei samples,
 }
 
 extern "C" void APIENTRY glGetMultisamplefv(GLenum pname, GLuint index, GLfloat *val) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetMultisamplefv, "glGetMultisamplefv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetMultisamplefv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetMultisamplefv, "glGetMultisamplefv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetMultisamplefv) {
         fn(pname, index, val);
         return;
     }
@@ -2813,8 +2813,8 @@ extern "C" void APIENTRY glGetMultisamplefv(GLenum pname, GLuint index, GLfloat 
 }
 
 extern "C" void APIENTRY glSampleMaski(GLuint maskNumber, GLbitfield mask) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSampleMaski, "glSampleMaski");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSampleMaski) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSampleMaski, "glSampleMaski");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSampleMaski) {
         fn(maskNumber, mask);
         return;
     }
@@ -2822,8 +2822,8 @@ extern "C" void APIENTRY glSampleMaski(GLuint maskNumber, GLbitfield mask) {
 }
 
 extern "C" void APIENTRY glBindFragDataLocationIndexed(GLuint program, GLuint colorNumber, GLuint index, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindFragDataLocationIndexed, "glBindFragDataLocationIndexed");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindFragDataLocationIndexed) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindFragDataLocationIndexed, "glBindFragDataLocationIndexed");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindFragDataLocationIndexed) {
         fn(program, colorNumber, index, name);
         return;
     }
@@ -2831,16 +2831,16 @@ extern "C" void APIENTRY glBindFragDataLocationIndexed(GLuint program, GLuint co
 }
 
 extern "C" GLint APIENTRY glGetFragDataIndex(GLuint program, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFragDataIndex, "glGetFragDataIndex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetFragDataIndex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFragDataIndex, "glGetFragDataIndex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetFragDataIndex) {
         return fn(program, name);
     }
     return appgl::unimplementedReturn<GLint>(appgl::FunctionId::glGetFragDataIndex, "glGetFragDataIndex");
 }
 
 extern "C" void APIENTRY glGenSamplers(GLsizei count, GLuint *samplers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenSamplers, "glGenSamplers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenSamplers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenSamplers, "glGenSamplers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenSamplers) {
         fn(count, samplers);
         return;
     }
@@ -2848,8 +2848,8 @@ extern "C" void APIENTRY glGenSamplers(GLsizei count, GLuint *samplers) {
 }
 
 extern "C" void APIENTRY glDeleteSamplers(GLsizei count, const GLuint *samplers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteSamplers, "glDeleteSamplers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteSamplers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteSamplers, "glDeleteSamplers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteSamplers) {
         fn(count, samplers);
         return;
     }
@@ -2857,16 +2857,16 @@ extern "C" void APIENTRY glDeleteSamplers(GLsizei count, const GLuint *samplers)
 }
 
 extern "C" GLboolean APIENTRY glIsSampler(GLuint sampler) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsSampler, "glIsSampler");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsSampler) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsSampler, "glIsSampler");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsSampler) {
         return fn(sampler);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsSampler, "glIsSampler");
 }
 
 extern "C" void APIENTRY glBindSampler(GLuint unit, GLuint sampler) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindSampler, "glBindSampler");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindSampler) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindSampler, "glBindSampler");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindSampler) {
         fn(unit, sampler);
         return;
     }
@@ -2874,8 +2874,8 @@ extern "C" void APIENTRY glBindSampler(GLuint unit, GLuint sampler) {
 }
 
 extern "C" void APIENTRY glSamplerParameteri(GLuint sampler, GLenum pname, GLint param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameteri, "glSamplerParameteri");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSamplerParameteri) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameteri, "glSamplerParameteri");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSamplerParameteri) {
         fn(sampler, pname, param);
         return;
     }
@@ -2883,8 +2883,8 @@ extern "C" void APIENTRY glSamplerParameteri(GLuint sampler, GLenum pname, GLint
 }
 
 extern "C" void APIENTRY glSamplerParameteriv(GLuint sampler, GLenum pname, const GLint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameteriv, "glSamplerParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSamplerParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameteriv, "glSamplerParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSamplerParameteriv) {
         fn(sampler, pname, param);
         return;
     }
@@ -2892,8 +2892,8 @@ extern "C" void APIENTRY glSamplerParameteriv(GLuint sampler, GLenum pname, cons
 }
 
 extern "C" void APIENTRY glSamplerParameterf(GLuint sampler, GLenum pname, GLfloat param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameterf, "glSamplerParameterf");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSamplerParameterf) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameterf, "glSamplerParameterf");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSamplerParameterf) {
         fn(sampler, pname, param);
         return;
     }
@@ -2901,8 +2901,8 @@ extern "C" void APIENTRY glSamplerParameterf(GLuint sampler, GLenum pname, GLflo
 }
 
 extern "C" void APIENTRY glSamplerParameterfv(GLuint sampler, GLenum pname, const GLfloat *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameterfv, "glSamplerParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSamplerParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameterfv, "glSamplerParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSamplerParameterfv) {
         fn(sampler, pname, param);
         return;
     }
@@ -2910,8 +2910,8 @@ extern "C" void APIENTRY glSamplerParameterfv(GLuint sampler, GLenum pname, cons
 }
 
 extern "C" void APIENTRY glSamplerParameterIiv(GLuint sampler, GLenum pname, const GLint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameterIiv, "glSamplerParameterIiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSamplerParameterIiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameterIiv, "glSamplerParameterIiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSamplerParameterIiv) {
         fn(sampler, pname, param);
         return;
     }
@@ -2919,8 +2919,8 @@ extern "C" void APIENTRY glSamplerParameterIiv(GLuint sampler, GLenum pname, con
 }
 
 extern "C" void APIENTRY glSamplerParameterIuiv(GLuint sampler, GLenum pname, const GLuint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameterIuiv, "glSamplerParameterIuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSamplerParameterIuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSamplerParameterIuiv, "glSamplerParameterIuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSamplerParameterIuiv) {
         fn(sampler, pname, param);
         return;
     }
@@ -2928,8 +2928,8 @@ extern "C" void APIENTRY glSamplerParameterIuiv(GLuint sampler, GLenum pname, co
 }
 
 extern "C" void APIENTRY glGetSamplerParameteriv(GLuint sampler, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSamplerParameteriv, "glGetSamplerParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetSamplerParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSamplerParameteriv, "glGetSamplerParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetSamplerParameteriv) {
         fn(sampler, pname, params);
         return;
     }
@@ -2937,8 +2937,8 @@ extern "C" void APIENTRY glGetSamplerParameteriv(GLuint sampler, GLenum pname, G
 }
 
 extern "C" void APIENTRY glGetSamplerParameterIiv(GLuint sampler, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSamplerParameterIiv, "glGetSamplerParameterIiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetSamplerParameterIiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSamplerParameterIiv, "glGetSamplerParameterIiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetSamplerParameterIiv) {
         fn(sampler, pname, params);
         return;
     }
@@ -2946,8 +2946,8 @@ extern "C" void APIENTRY glGetSamplerParameterIiv(GLuint sampler, GLenum pname, 
 }
 
 extern "C" void APIENTRY glGetSamplerParameterfv(GLuint sampler, GLenum pname, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSamplerParameterfv, "glGetSamplerParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetSamplerParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSamplerParameterfv, "glGetSamplerParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetSamplerParameterfv) {
         fn(sampler, pname, params);
         return;
     }
@@ -2955,8 +2955,8 @@ extern "C" void APIENTRY glGetSamplerParameterfv(GLuint sampler, GLenum pname, G
 }
 
 extern "C" void APIENTRY glGetSamplerParameterIuiv(GLuint sampler, GLenum pname, GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSamplerParameterIuiv, "glGetSamplerParameterIuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetSamplerParameterIuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSamplerParameterIuiv, "glGetSamplerParameterIuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetSamplerParameterIuiv) {
         fn(sampler, pname, params);
         return;
     }
@@ -2964,8 +2964,8 @@ extern "C" void APIENTRY glGetSamplerParameterIuiv(GLuint sampler, GLenum pname,
 }
 
 extern "C" void APIENTRY glQueryCounter(GLuint id, GLenum target) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glQueryCounter, "glQueryCounter");
-    if (auto fn = appgl::Runtime::shared().dispatch().glQueryCounter) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glQueryCounter, "glQueryCounter");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glQueryCounter) {
         fn(id, target);
         return;
     }
@@ -2973,8 +2973,8 @@ extern "C" void APIENTRY glQueryCounter(GLuint id, GLenum target) {
 }
 
 extern "C" void APIENTRY glGetQueryObjecti64v(GLuint id, GLenum pname, GLint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryObjecti64v, "glGetQueryObjecti64v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryObjecti64v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryObjecti64v, "glGetQueryObjecti64v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryObjecti64v) {
         fn(id, pname, params);
         return;
     }
@@ -2982,8 +2982,8 @@ extern "C" void APIENTRY glGetQueryObjecti64v(GLuint id, GLenum pname, GLint64 *
 }
 
 extern "C" void APIENTRY glGetQueryObjectui64v(GLuint id, GLenum pname, GLuint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryObjectui64v, "glGetQueryObjectui64v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryObjectui64v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryObjectui64v, "glGetQueryObjectui64v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryObjectui64v) {
         fn(id, pname, params);
         return;
     }
@@ -2991,8 +2991,8 @@ extern "C" void APIENTRY glGetQueryObjectui64v(GLuint id, GLenum pname, GLuint64
 }
 
 extern "C" void APIENTRY glVertexAttribDivisor(GLuint index, GLuint divisor) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribDivisor, "glVertexAttribDivisor");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribDivisor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribDivisor, "glVertexAttribDivisor");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribDivisor) {
         fn(index, divisor);
         return;
     }
@@ -3000,8 +3000,8 @@ extern "C" void APIENTRY glVertexAttribDivisor(GLuint index, GLuint divisor) {
 }
 
 extern "C" void APIENTRY glVertexAttribP1ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP1ui, "glVertexAttribP1ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribP1ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP1ui, "glVertexAttribP1ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribP1ui) {
         fn(index, type, normalized, value);
         return;
     }
@@ -3009,8 +3009,8 @@ extern "C" void APIENTRY glVertexAttribP1ui(GLuint index, GLenum type, GLboolean
 }
 
 extern "C" void APIENTRY glVertexAttribP1uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP1uiv, "glVertexAttribP1uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribP1uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP1uiv, "glVertexAttribP1uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribP1uiv) {
         fn(index, type, normalized, value);
         return;
     }
@@ -3018,8 +3018,8 @@ extern "C" void APIENTRY glVertexAttribP1uiv(GLuint index, GLenum type, GLboolea
 }
 
 extern "C" void APIENTRY glVertexAttribP2ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP2ui, "glVertexAttribP2ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribP2ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP2ui, "glVertexAttribP2ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribP2ui) {
         fn(index, type, normalized, value);
         return;
     }
@@ -3027,8 +3027,8 @@ extern "C" void APIENTRY glVertexAttribP2ui(GLuint index, GLenum type, GLboolean
 }
 
 extern "C" void APIENTRY glVertexAttribP2uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP2uiv, "glVertexAttribP2uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribP2uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP2uiv, "glVertexAttribP2uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribP2uiv) {
         fn(index, type, normalized, value);
         return;
     }
@@ -3036,8 +3036,8 @@ extern "C" void APIENTRY glVertexAttribP2uiv(GLuint index, GLenum type, GLboolea
 }
 
 extern "C" void APIENTRY glVertexAttribP3ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP3ui, "glVertexAttribP3ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribP3ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP3ui, "glVertexAttribP3ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribP3ui) {
         fn(index, type, normalized, value);
         return;
     }
@@ -3045,8 +3045,8 @@ extern "C" void APIENTRY glVertexAttribP3ui(GLuint index, GLenum type, GLboolean
 }
 
 extern "C" void APIENTRY glVertexAttribP3uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP3uiv, "glVertexAttribP3uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribP3uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP3uiv, "glVertexAttribP3uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribP3uiv) {
         fn(index, type, normalized, value);
         return;
     }
@@ -3054,8 +3054,8 @@ extern "C" void APIENTRY glVertexAttribP3uiv(GLuint index, GLenum type, GLboolea
 }
 
 extern "C" void APIENTRY glVertexAttribP4ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP4ui, "glVertexAttribP4ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribP4ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP4ui, "glVertexAttribP4ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribP4ui) {
         fn(index, type, normalized, value);
         return;
     }
@@ -3063,8 +3063,8 @@ extern "C" void APIENTRY glVertexAttribP4ui(GLuint index, GLenum type, GLboolean
 }
 
 extern "C" void APIENTRY glVertexAttribP4uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP4uiv, "glVertexAttribP4uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribP4uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribP4uiv, "glVertexAttribP4uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribP4uiv) {
         fn(index, type, normalized, value);
         return;
     }
@@ -3072,8 +3072,8 @@ extern "C" void APIENTRY glVertexAttribP4uiv(GLuint index, GLenum type, GLboolea
 }
 
 extern "C" void APIENTRY glMinSampleShading(GLfloat value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMinSampleShading, "glMinSampleShading");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMinSampleShading) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMinSampleShading, "glMinSampleShading");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMinSampleShading) {
         fn(value);
         return;
     }
@@ -3081,8 +3081,8 @@ extern "C" void APIENTRY glMinSampleShading(GLfloat value) {
 }
 
 extern "C" void APIENTRY glBlendEquationi(GLuint buf, GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendEquationi, "glBlendEquationi");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendEquationi) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendEquationi, "glBlendEquationi");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendEquationi) {
         fn(buf, mode);
         return;
     }
@@ -3090,8 +3090,8 @@ extern "C" void APIENTRY glBlendEquationi(GLuint buf, GLenum mode) {
 }
 
 extern "C" void APIENTRY glBlendEquationSeparatei(GLuint buf, GLenum modeRGB, GLenum modeAlpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendEquationSeparatei, "glBlendEquationSeparatei");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendEquationSeparatei) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendEquationSeparatei, "glBlendEquationSeparatei");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendEquationSeparatei) {
         fn(buf, modeRGB, modeAlpha);
         return;
     }
@@ -3099,8 +3099,8 @@ extern "C" void APIENTRY glBlendEquationSeparatei(GLuint buf, GLenum modeRGB, GL
 }
 
 extern "C" void APIENTRY glBlendFunci(GLuint buf, GLenum src, GLenum dst) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendFunci, "glBlendFunci");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendFunci) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendFunci, "glBlendFunci");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendFunci) {
         fn(buf, src, dst);
         return;
     }
@@ -3108,8 +3108,8 @@ extern "C" void APIENTRY glBlendFunci(GLuint buf, GLenum src, GLenum dst) {
 }
 
 extern "C" void APIENTRY glBlendFuncSeparatei(GLuint buf, GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendFuncSeparatei, "glBlendFuncSeparatei");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendFuncSeparatei) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendFuncSeparatei, "glBlendFuncSeparatei");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendFuncSeparatei) {
         fn(buf, srcRGB, dstRGB, srcAlpha, dstAlpha);
         return;
     }
@@ -3117,8 +3117,8 @@ extern "C" void APIENTRY glBlendFuncSeparatei(GLuint buf, GLenum srcRGB, GLenum 
 }
 
 extern "C" void APIENTRY glDrawArraysIndirect(GLenum mode, const void *indirect) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysIndirect, "glDrawArraysIndirect");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawArraysIndirect) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysIndirect, "glDrawArraysIndirect");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawArraysIndirect) {
         fn(mode, indirect);
         return;
     }
@@ -3126,8 +3126,8 @@ extern "C" void APIENTRY glDrawArraysIndirect(GLenum mode, const void *indirect)
 }
 
 extern "C" void APIENTRY glDrawElementsIndirect(GLenum mode, GLenum type, const void *indirect) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsIndirect, "glDrawElementsIndirect");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawElementsIndirect) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsIndirect, "glDrawElementsIndirect");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawElementsIndirect) {
         fn(mode, type, indirect);
         return;
     }
@@ -3135,8 +3135,8 @@ extern "C" void APIENTRY glDrawElementsIndirect(GLenum mode, GLenum type, const 
 }
 
 extern "C" void APIENTRY glUniform1d(GLint location, GLdouble x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1d, "glUniform1d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1d, "glUniform1d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1d) {
         fn(location, x);
         return;
     }
@@ -3144,8 +3144,8 @@ extern "C" void APIENTRY glUniform1d(GLint location, GLdouble x) {
 }
 
 extern "C" void APIENTRY glUniform2d(GLint location, GLdouble x, GLdouble y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2d, "glUniform2d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2d, "glUniform2d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2d) {
         fn(location, x, y);
         return;
     }
@@ -3153,8 +3153,8 @@ extern "C" void APIENTRY glUniform2d(GLint location, GLdouble x, GLdouble y) {
 }
 
 extern "C" void APIENTRY glUniform3d(GLint location, GLdouble x, GLdouble y, GLdouble z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3d, "glUniform3d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3d, "glUniform3d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3d) {
         fn(location, x, y, z);
         return;
     }
@@ -3162,8 +3162,8 @@ extern "C" void APIENTRY glUniform3d(GLint location, GLdouble x, GLdouble y, GLd
 }
 
 extern "C" void APIENTRY glUniform4d(GLint location, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4d, "glUniform4d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4d, "glUniform4d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4d) {
         fn(location, x, y, z, w);
         return;
     }
@@ -3171,8 +3171,8 @@ extern "C" void APIENTRY glUniform4d(GLint location, GLdouble x, GLdouble y, GLd
 }
 
 extern "C" void APIENTRY glUniform1dv(GLint location, GLsizei count, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1dv, "glUniform1dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1dv, "glUniform1dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1dv) {
         fn(location, count, value);
         return;
     }
@@ -3180,8 +3180,8 @@ extern "C" void APIENTRY glUniform1dv(GLint location, GLsizei count, const GLdou
 }
 
 extern "C" void APIENTRY glUniform2dv(GLint location, GLsizei count, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2dv, "glUniform2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2dv, "glUniform2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2dv) {
         fn(location, count, value);
         return;
     }
@@ -3189,8 +3189,8 @@ extern "C" void APIENTRY glUniform2dv(GLint location, GLsizei count, const GLdou
 }
 
 extern "C" void APIENTRY glUniform3dv(GLint location, GLsizei count, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3dv, "glUniform3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3dv, "glUniform3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3dv) {
         fn(location, count, value);
         return;
     }
@@ -3198,8 +3198,8 @@ extern "C" void APIENTRY glUniform3dv(GLint location, GLsizei count, const GLdou
 }
 
 extern "C" void APIENTRY glUniform4dv(GLint location, GLsizei count, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4dv, "glUniform4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4dv, "glUniform4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4dv) {
         fn(location, count, value);
         return;
     }
@@ -3207,8 +3207,8 @@ extern "C" void APIENTRY glUniform4dv(GLint location, GLsizei count, const GLdou
 }
 
 extern "C" void APIENTRY glUniformMatrix2dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2dv, "glUniformMatrix2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2dv, "glUniformMatrix2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix2dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3216,8 +3216,8 @@ extern "C" void APIENTRY glUniformMatrix2dv(GLint location, GLsizei count, GLboo
 }
 
 extern "C" void APIENTRY glUniformMatrix3dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3dv, "glUniformMatrix3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3dv, "glUniformMatrix3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix3dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3225,8 +3225,8 @@ extern "C" void APIENTRY glUniformMatrix3dv(GLint location, GLsizei count, GLboo
 }
 
 extern "C" void APIENTRY glUniformMatrix4dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4dv, "glUniformMatrix4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4dv, "glUniformMatrix4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix4dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3234,8 +3234,8 @@ extern "C" void APIENTRY glUniformMatrix4dv(GLint location, GLsizei count, GLboo
 }
 
 extern "C" void APIENTRY glUniformMatrix2x3dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2x3dv, "glUniformMatrix2x3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix2x3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2x3dv, "glUniformMatrix2x3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix2x3dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3243,8 +3243,8 @@ extern "C" void APIENTRY glUniformMatrix2x3dv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix2x4dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2x4dv, "glUniformMatrix2x4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix2x4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix2x4dv, "glUniformMatrix2x4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix2x4dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3252,8 +3252,8 @@ extern "C" void APIENTRY glUniformMatrix2x4dv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix3x2dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3x2dv, "glUniformMatrix3x2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix3x2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3x2dv, "glUniformMatrix3x2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix3x2dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3261,8 +3261,8 @@ extern "C" void APIENTRY glUniformMatrix3x2dv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix3x4dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3x4dv, "glUniformMatrix3x4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix3x4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix3x4dv, "glUniformMatrix3x4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix3x4dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3270,8 +3270,8 @@ extern "C" void APIENTRY glUniformMatrix3x4dv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix4x2dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4x2dv, "glUniformMatrix4x2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix4x2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4x2dv, "glUniformMatrix4x2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix4x2dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3279,8 +3279,8 @@ extern "C" void APIENTRY glUniformMatrix4x2dv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glUniformMatrix4x3dv(GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4x3dv, "glUniformMatrix4x3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformMatrix4x3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformMatrix4x3dv, "glUniformMatrix4x3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformMatrix4x3dv) {
         fn(location, count, transpose, value);
         return;
     }
@@ -3288,8 +3288,8 @@ extern "C" void APIENTRY glUniformMatrix4x3dv(GLint location, GLsizei count, GLb
 }
 
 extern "C" void APIENTRY glGetUniformdv(GLuint program, GLint location, GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformdv, "glGetUniformdv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformdv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformdv, "glGetUniformdv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformdv) {
         fn(program, location, params);
         return;
     }
@@ -3297,24 +3297,24 @@ extern "C" void APIENTRY glGetUniformdv(GLuint program, GLint location, GLdouble
 }
 
 extern "C" GLint APIENTRY glGetSubroutineUniformLocation(GLuint program, GLenum shadertype, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSubroutineUniformLocation, "glGetSubroutineUniformLocation");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetSubroutineUniformLocation) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSubroutineUniformLocation, "glGetSubroutineUniformLocation");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetSubroutineUniformLocation) {
         return fn(program, shadertype, name);
     }
     return appgl::unimplementedReturn<GLint>(appgl::FunctionId::glGetSubroutineUniformLocation, "glGetSubroutineUniformLocation");
 }
 
 extern "C" GLuint APIENTRY glGetSubroutineIndex(GLuint program, GLenum shadertype, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSubroutineIndex, "glGetSubroutineIndex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetSubroutineIndex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSubroutineIndex, "glGetSubroutineIndex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetSubroutineIndex) {
         return fn(program, shadertype, name);
     }
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glGetSubroutineIndex, "glGetSubroutineIndex");
 }
 
 extern "C" void APIENTRY glGetActiveSubroutineUniformiv(GLuint program, GLenum shadertype, GLuint index, GLenum pname, GLint *values) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveSubroutineUniformiv, "glGetActiveSubroutineUniformiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveSubroutineUniformiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveSubroutineUniformiv, "glGetActiveSubroutineUniformiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveSubroutineUniformiv) {
         fn(program, shadertype, index, pname, values);
         return;
     }
@@ -3322,8 +3322,8 @@ extern "C" void APIENTRY glGetActiveSubroutineUniformiv(GLuint program, GLenum s
 }
 
 extern "C" void APIENTRY glGetActiveSubroutineUniformName(GLuint program, GLenum shadertype, GLuint index, GLsizei bufSize, GLsizei *length, GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveSubroutineUniformName, "glGetActiveSubroutineUniformName");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveSubroutineUniformName) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveSubroutineUniformName, "glGetActiveSubroutineUniformName");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveSubroutineUniformName) {
         fn(program, shadertype, index, bufSize, length, name);
         return;
     }
@@ -3331,8 +3331,8 @@ extern "C" void APIENTRY glGetActiveSubroutineUniformName(GLuint program, GLenum
 }
 
 extern "C" void APIENTRY glGetActiveSubroutineName(GLuint program, GLenum shadertype, GLuint index, GLsizei bufSize, GLsizei *length, GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveSubroutineName, "glGetActiveSubroutineName");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveSubroutineName) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveSubroutineName, "glGetActiveSubroutineName");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveSubroutineName) {
         fn(program, shadertype, index, bufSize, length, name);
         return;
     }
@@ -3340,8 +3340,8 @@ extern "C" void APIENTRY glGetActiveSubroutineName(GLuint program, GLenum shader
 }
 
 extern "C" void APIENTRY glUniformSubroutinesuiv(GLenum shadertype, GLsizei count, const GLuint *indices) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformSubroutinesuiv, "glUniformSubroutinesuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformSubroutinesuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformSubroutinesuiv, "glUniformSubroutinesuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformSubroutinesuiv) {
         fn(shadertype, count, indices);
         return;
     }
@@ -3349,8 +3349,8 @@ extern "C" void APIENTRY glUniformSubroutinesuiv(GLenum shadertype, GLsizei coun
 }
 
 extern "C" void APIENTRY glGetUniformSubroutineuiv(GLenum shadertype, GLint location, GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformSubroutineuiv, "glGetUniformSubroutineuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformSubroutineuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformSubroutineuiv, "glGetUniformSubroutineuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformSubroutineuiv) {
         fn(shadertype, location, params);
         return;
     }
@@ -3358,8 +3358,8 @@ extern "C" void APIENTRY glGetUniformSubroutineuiv(GLenum shadertype, GLint loca
 }
 
 extern "C" void APIENTRY glGetProgramStageiv(GLuint program, GLenum shadertype, GLenum pname, GLint *values) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramStageiv, "glGetProgramStageiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramStageiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramStageiv, "glGetProgramStageiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramStageiv) {
         fn(program, shadertype, pname, values);
         return;
     }
@@ -3367,8 +3367,8 @@ extern "C" void APIENTRY glGetProgramStageiv(GLuint program, GLenum shadertype, 
 }
 
 extern "C" void APIENTRY glPatchParameteri(GLenum pname, GLint value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPatchParameteri, "glPatchParameteri");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPatchParameteri) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPatchParameteri, "glPatchParameteri");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPatchParameteri) {
         fn(pname, value);
         return;
     }
@@ -3376,8 +3376,8 @@ extern "C" void APIENTRY glPatchParameteri(GLenum pname, GLint value) {
 }
 
 extern "C" void APIENTRY glPatchParameterfv(GLenum pname, const GLfloat *values) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPatchParameterfv, "glPatchParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPatchParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPatchParameterfv, "glPatchParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPatchParameterfv) {
         fn(pname, values);
         return;
     }
@@ -3385,8 +3385,8 @@ extern "C" void APIENTRY glPatchParameterfv(GLenum pname, const GLfloat *values)
 }
 
 extern "C" void APIENTRY glBindTransformFeedback(GLenum target, GLuint id) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindTransformFeedback, "glBindTransformFeedback");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindTransformFeedback) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindTransformFeedback, "glBindTransformFeedback");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindTransformFeedback) {
         fn(target, id);
         return;
     }
@@ -3394,8 +3394,8 @@ extern "C" void APIENTRY glBindTransformFeedback(GLenum target, GLuint id) {
 }
 
 extern "C" void APIENTRY glDeleteTransformFeedbacks(GLsizei n, const GLuint *ids) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteTransformFeedbacks, "glDeleteTransformFeedbacks");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteTransformFeedbacks) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteTransformFeedbacks, "glDeleteTransformFeedbacks");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteTransformFeedbacks) {
         fn(n, ids);
         return;
     }
@@ -3403,8 +3403,8 @@ extern "C" void APIENTRY glDeleteTransformFeedbacks(GLsizei n, const GLuint *ids
 }
 
 extern "C" void APIENTRY glGenTransformFeedbacks(GLsizei n, GLuint *ids) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenTransformFeedbacks, "glGenTransformFeedbacks");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenTransformFeedbacks) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenTransformFeedbacks, "glGenTransformFeedbacks");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenTransformFeedbacks) {
         fn(n, ids);
         return;
     }
@@ -3412,16 +3412,16 @@ extern "C" void APIENTRY glGenTransformFeedbacks(GLsizei n, GLuint *ids) {
 }
 
 extern "C" GLboolean APIENTRY glIsTransformFeedback(GLuint id) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsTransformFeedback, "glIsTransformFeedback");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsTransformFeedback) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsTransformFeedback, "glIsTransformFeedback");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsTransformFeedback) {
         return fn(id);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsTransformFeedback, "glIsTransformFeedback");
 }
 
 extern "C" void APIENTRY glPauseTransformFeedback(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPauseTransformFeedback, "glPauseTransformFeedback");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPauseTransformFeedback) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPauseTransformFeedback, "glPauseTransformFeedback");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPauseTransformFeedback) {
         fn();
         return;
     }
@@ -3429,8 +3429,8 @@ extern "C" void APIENTRY glPauseTransformFeedback(void) {
 }
 
 extern "C" void APIENTRY glResumeTransformFeedback(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glResumeTransformFeedback, "glResumeTransformFeedback");
-    if (auto fn = appgl::Runtime::shared().dispatch().glResumeTransformFeedback) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glResumeTransformFeedback, "glResumeTransformFeedback");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glResumeTransformFeedback) {
         fn();
         return;
     }
@@ -3438,8 +3438,8 @@ extern "C" void APIENTRY glResumeTransformFeedback(void) {
 }
 
 extern "C" void APIENTRY glDrawTransformFeedback(GLenum mode, GLuint id) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawTransformFeedback, "glDrawTransformFeedback");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawTransformFeedback) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawTransformFeedback, "glDrawTransformFeedback");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawTransformFeedback) {
         fn(mode, id);
         return;
     }
@@ -3447,8 +3447,8 @@ extern "C" void APIENTRY glDrawTransformFeedback(GLenum mode, GLuint id) {
 }
 
 extern "C" void APIENTRY glDrawTransformFeedbackStream(GLenum mode, GLuint id, GLuint stream) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawTransformFeedbackStream, "glDrawTransformFeedbackStream");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawTransformFeedbackStream) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawTransformFeedbackStream, "glDrawTransformFeedbackStream");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawTransformFeedbackStream) {
         fn(mode, id, stream);
         return;
     }
@@ -3456,8 +3456,8 @@ extern "C" void APIENTRY glDrawTransformFeedbackStream(GLenum mode, GLuint id, G
 }
 
 extern "C" void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginQueryIndexed, "glBeginQueryIndexed");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBeginQueryIndexed) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginQueryIndexed, "glBeginQueryIndexed");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBeginQueryIndexed) {
         fn(target, index, id);
         return;
     }
@@ -3465,8 +3465,8 @@ extern "C" void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint
 }
 
 extern "C" void APIENTRY glEndQueryIndexed(GLenum target, GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndQueryIndexed, "glEndQueryIndexed");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEndQueryIndexed) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndQueryIndexed, "glEndQueryIndexed");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEndQueryIndexed) {
         fn(target, index);
         return;
     }
@@ -3474,8 +3474,8 @@ extern "C" void APIENTRY glEndQueryIndexed(GLenum target, GLuint index) {
 }
 
 extern "C" void APIENTRY glGetQueryIndexediv(GLenum target, GLuint index, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryIndexediv, "glGetQueryIndexediv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryIndexediv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryIndexediv, "glGetQueryIndexediv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryIndexediv) {
         fn(target, index, pname, params);
         return;
     }
@@ -3483,8 +3483,8 @@ extern "C" void APIENTRY glGetQueryIndexediv(GLenum target, GLuint index, GLenum
 }
 
 extern "C" void APIENTRY glReleaseShaderCompiler(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glReleaseShaderCompiler, "glReleaseShaderCompiler");
-    if (auto fn = appgl::Runtime::shared().dispatch().glReleaseShaderCompiler) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glReleaseShaderCompiler, "glReleaseShaderCompiler");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glReleaseShaderCompiler) {
         fn();
         return;
     }
@@ -3492,8 +3492,8 @@ extern "C" void APIENTRY glReleaseShaderCompiler(void) {
 }
 
 extern "C" void APIENTRY glShaderBinary(GLsizei count, const GLuint *shaders, GLenum binaryFormat, const void *binary, GLsizei length) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShaderBinary, "glShaderBinary");
-    if (auto fn = appgl::Runtime::shared().dispatch().glShaderBinary) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShaderBinary, "glShaderBinary");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glShaderBinary) {
         fn(count, shaders, binaryFormat, binary, length);
         return;
     }
@@ -3501,8 +3501,8 @@ extern "C" void APIENTRY glShaderBinary(GLsizei count, const GLuint *shaders, GL
 }
 
 extern "C" void APIENTRY glGetShaderPrecisionFormat(GLenum shadertype, GLenum precisiontype, GLint *range, GLint *precision) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetShaderPrecisionFormat, "glGetShaderPrecisionFormat");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetShaderPrecisionFormat) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetShaderPrecisionFormat, "glGetShaderPrecisionFormat");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetShaderPrecisionFormat) {
         fn(shadertype, precisiontype, range, precision);
         return;
     }
@@ -3510,8 +3510,8 @@ extern "C" void APIENTRY glGetShaderPrecisionFormat(GLenum shadertype, GLenum pr
 }
 
 extern "C" void APIENTRY glDepthRangef(GLfloat n, GLfloat f) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthRangef, "glDepthRangef");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDepthRangef) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthRangef, "glDepthRangef");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDepthRangef) {
         fn(n, f);
         return;
     }
@@ -3519,8 +3519,8 @@ extern "C" void APIENTRY glDepthRangef(GLfloat n, GLfloat f) {
 }
 
 extern "C" void APIENTRY glClearDepthf(GLfloat d) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearDepthf, "glClearDepthf");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearDepthf) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearDepthf, "glClearDepthf");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearDepthf) {
         fn(d);
         return;
     }
@@ -3528,8 +3528,8 @@ extern "C" void APIENTRY glClearDepthf(GLfloat d) {
 }
 
 extern "C" void APIENTRY glGetProgramBinary(GLuint program, GLsizei bufSize, GLsizei *length, GLenum *binaryFormat, void *binary) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramBinary, "glGetProgramBinary");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramBinary) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramBinary, "glGetProgramBinary");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramBinary) {
         fn(program, bufSize, length, binaryFormat, binary);
         return;
     }
@@ -3537,8 +3537,8 @@ extern "C" void APIENTRY glGetProgramBinary(GLuint program, GLsizei bufSize, GLs
 }
 
 extern "C" void APIENTRY glProgramBinary(GLuint program, GLenum binaryFormat, const void *binary, GLsizei length) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramBinary, "glProgramBinary");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramBinary) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramBinary, "glProgramBinary");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramBinary) {
         fn(program, binaryFormat, binary, length);
         return;
     }
@@ -3546,8 +3546,8 @@ extern "C" void APIENTRY glProgramBinary(GLuint program, GLenum binaryFormat, co
 }
 
 extern "C" void APIENTRY glUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUseProgramStages, "glUseProgramStages");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUseProgramStages) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUseProgramStages, "glUseProgramStages");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUseProgramStages) {
         fn(pipeline, stages, program);
         return;
     }
@@ -3555,8 +3555,8 @@ extern "C" void APIENTRY glUseProgramStages(GLuint pipeline, GLbitfield stages, 
 }
 
 extern "C" void APIENTRY glActiveShaderProgram(GLuint pipeline, GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glActiveShaderProgram, "glActiveShaderProgram");
-    if (auto fn = appgl::Runtime::shared().dispatch().glActiveShaderProgram) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glActiveShaderProgram, "glActiveShaderProgram");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glActiveShaderProgram) {
         fn(pipeline, program);
         return;
     }
@@ -3564,16 +3564,16 @@ extern "C" void APIENTRY glActiveShaderProgram(GLuint pipeline, GLuint program) 
 }
 
 extern "C" GLuint APIENTRY glCreateShaderProgramv(GLenum type, GLsizei count, const GLchar *const*strings) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateShaderProgramv, "glCreateShaderProgramv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateShaderProgramv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateShaderProgramv, "glCreateShaderProgramv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateShaderProgramv) {
         return fn(type, count, strings);
     }
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glCreateShaderProgramv, "glCreateShaderProgramv");
 }
 
 extern "C" void APIENTRY glBindProgramPipeline(GLuint pipeline) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindProgramPipeline, "glBindProgramPipeline");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindProgramPipeline) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindProgramPipeline, "glBindProgramPipeline");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindProgramPipeline) {
         fn(pipeline);
         return;
     }
@@ -3581,8 +3581,8 @@ extern "C" void APIENTRY glBindProgramPipeline(GLuint pipeline) {
 }
 
 extern "C" void APIENTRY glDeleteProgramPipelines(GLsizei n, const GLuint *pipelines) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteProgramPipelines, "glDeleteProgramPipelines");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteProgramPipelines) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteProgramPipelines, "glDeleteProgramPipelines");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteProgramPipelines) {
         fn(n, pipelines);
         return;
     }
@@ -3590,8 +3590,8 @@ extern "C" void APIENTRY glDeleteProgramPipelines(GLsizei n, const GLuint *pipel
 }
 
 extern "C" void APIENTRY glGenProgramPipelines(GLsizei n, GLuint *pipelines) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenProgramPipelines, "glGenProgramPipelines");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenProgramPipelines) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenProgramPipelines, "glGenProgramPipelines");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenProgramPipelines) {
         fn(n, pipelines);
         return;
     }
@@ -3599,16 +3599,16 @@ extern "C" void APIENTRY glGenProgramPipelines(GLsizei n, GLuint *pipelines) {
 }
 
 extern "C" GLboolean APIENTRY glIsProgramPipeline(GLuint pipeline) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsProgramPipeline, "glIsProgramPipeline");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsProgramPipeline) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsProgramPipeline, "glIsProgramPipeline");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsProgramPipeline) {
         return fn(pipeline);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsProgramPipeline, "glIsProgramPipeline");
 }
 
 extern "C" void APIENTRY glGetProgramPipelineiv(GLuint pipeline, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramPipelineiv, "glGetProgramPipelineiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramPipelineiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramPipelineiv, "glGetProgramPipelineiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramPipelineiv) {
         fn(pipeline, pname, params);
         return;
     }
@@ -3616,8 +3616,8 @@ extern "C" void APIENTRY glGetProgramPipelineiv(GLuint pipeline, GLenum pname, G
 }
 
 extern "C" void APIENTRY glProgramParameteri(GLuint program, GLenum pname, GLint value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramParameteri, "glProgramParameteri");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramParameteri) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramParameteri, "glProgramParameteri");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramParameteri) {
         fn(program, pname, value);
         return;
     }
@@ -3625,8 +3625,8 @@ extern "C" void APIENTRY glProgramParameteri(GLuint program, GLenum pname, GLint
 }
 
 extern "C" void APIENTRY glProgramUniform1i(GLuint program, GLint location, GLint v0) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1i, "glProgramUniform1i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1i, "glProgramUniform1i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1i) {
         fn(program, location, v0);
         return;
     }
@@ -3634,8 +3634,8 @@ extern "C" void APIENTRY glProgramUniform1i(GLuint program, GLint location, GLin
 }
 
 extern "C" void APIENTRY glProgramUniform1iv(GLuint program, GLint location, GLsizei count, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1iv, "glProgramUniform1iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1iv, "glProgramUniform1iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1iv) {
         fn(program, location, count, value);
         return;
     }
@@ -3643,8 +3643,8 @@ extern "C" void APIENTRY glProgramUniform1iv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform1f(GLuint program, GLint location, GLfloat v0) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1f, "glProgramUniform1f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1f, "glProgramUniform1f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1f) {
         fn(program, location, v0);
         return;
     }
@@ -3652,8 +3652,8 @@ extern "C" void APIENTRY glProgramUniform1f(GLuint program, GLint location, GLfl
 }
 
 extern "C" void APIENTRY glProgramUniform1fv(GLuint program, GLint location, GLsizei count, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1fv, "glProgramUniform1fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1fv, "glProgramUniform1fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1fv) {
         fn(program, location, count, value);
         return;
     }
@@ -3661,8 +3661,8 @@ extern "C" void APIENTRY glProgramUniform1fv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform1d(GLuint program, GLint location, GLdouble v0) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1d, "glProgramUniform1d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1d, "glProgramUniform1d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1d) {
         fn(program, location, v0);
         return;
     }
@@ -3670,8 +3670,8 @@ extern "C" void APIENTRY glProgramUniform1d(GLuint program, GLint location, GLdo
 }
 
 extern "C" void APIENTRY glProgramUniform1dv(GLuint program, GLint location, GLsizei count, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1dv, "glProgramUniform1dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1dv, "glProgramUniform1dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1dv) {
         fn(program, location, count, value);
         return;
     }
@@ -3679,8 +3679,8 @@ extern "C" void APIENTRY glProgramUniform1dv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform1ui(GLuint program, GLint location, GLuint v0) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1ui, "glProgramUniform1ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1ui, "glProgramUniform1ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1ui) {
         fn(program, location, v0);
         return;
     }
@@ -3688,8 +3688,8 @@ extern "C" void APIENTRY glProgramUniform1ui(GLuint program, GLint location, GLu
 }
 
 extern "C" void APIENTRY glProgramUniform1uiv(GLuint program, GLint location, GLsizei count, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1uiv, "glProgramUniform1uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1uiv, "glProgramUniform1uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1uiv) {
         fn(program, location, count, value);
         return;
     }
@@ -3697,8 +3697,8 @@ extern "C" void APIENTRY glProgramUniform1uiv(GLuint program, GLint location, GL
 }
 
 extern "C" void APIENTRY glProgramUniform2i(GLuint program, GLint location, GLint v0, GLint v1) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2i, "glProgramUniform2i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2i, "glProgramUniform2i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2i) {
         fn(program, location, v0, v1);
         return;
     }
@@ -3706,8 +3706,8 @@ extern "C" void APIENTRY glProgramUniform2i(GLuint program, GLint location, GLin
 }
 
 extern "C" void APIENTRY glProgramUniform2iv(GLuint program, GLint location, GLsizei count, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2iv, "glProgramUniform2iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2iv, "glProgramUniform2iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2iv) {
         fn(program, location, count, value);
         return;
     }
@@ -3715,8 +3715,8 @@ extern "C" void APIENTRY glProgramUniform2iv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform2f(GLuint program, GLint location, GLfloat v0, GLfloat v1) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2f, "glProgramUniform2f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2f, "glProgramUniform2f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2f) {
         fn(program, location, v0, v1);
         return;
     }
@@ -3724,8 +3724,8 @@ extern "C" void APIENTRY glProgramUniform2f(GLuint program, GLint location, GLfl
 }
 
 extern "C" void APIENTRY glProgramUniform2fv(GLuint program, GLint location, GLsizei count, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2fv, "glProgramUniform2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2fv, "glProgramUniform2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2fv) {
         fn(program, location, count, value);
         return;
     }
@@ -3733,8 +3733,8 @@ extern "C" void APIENTRY glProgramUniform2fv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform2d(GLuint program, GLint location, GLdouble v0, GLdouble v1) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2d, "glProgramUniform2d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2d, "glProgramUniform2d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2d) {
         fn(program, location, v0, v1);
         return;
     }
@@ -3742,8 +3742,8 @@ extern "C" void APIENTRY glProgramUniform2d(GLuint program, GLint location, GLdo
 }
 
 extern "C" void APIENTRY glProgramUniform2dv(GLuint program, GLint location, GLsizei count, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2dv, "glProgramUniform2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2dv, "glProgramUniform2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2dv) {
         fn(program, location, count, value);
         return;
     }
@@ -3751,8 +3751,8 @@ extern "C" void APIENTRY glProgramUniform2dv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform2ui(GLuint program, GLint location, GLuint v0, GLuint v1) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2ui, "glProgramUniform2ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2ui, "glProgramUniform2ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2ui) {
         fn(program, location, v0, v1);
         return;
     }
@@ -3760,8 +3760,8 @@ extern "C" void APIENTRY glProgramUniform2ui(GLuint program, GLint location, GLu
 }
 
 extern "C" void APIENTRY glProgramUniform2uiv(GLuint program, GLint location, GLsizei count, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2uiv, "glProgramUniform2uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2uiv, "glProgramUniform2uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2uiv) {
         fn(program, location, count, value);
         return;
     }
@@ -3769,8 +3769,8 @@ extern "C" void APIENTRY glProgramUniform2uiv(GLuint program, GLint location, GL
 }
 
 extern "C" void APIENTRY glProgramUniform3i(GLuint program, GLint location, GLint v0, GLint v1, GLint v2) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3i, "glProgramUniform3i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3i, "glProgramUniform3i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3i) {
         fn(program, location, v0, v1, v2);
         return;
     }
@@ -3778,8 +3778,8 @@ extern "C" void APIENTRY glProgramUniform3i(GLuint program, GLint location, GLin
 }
 
 extern "C" void APIENTRY glProgramUniform3iv(GLuint program, GLint location, GLsizei count, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3iv, "glProgramUniform3iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3iv, "glProgramUniform3iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3iv) {
         fn(program, location, count, value);
         return;
     }
@@ -3787,8 +3787,8 @@ extern "C" void APIENTRY glProgramUniform3iv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform3f(GLuint program, GLint location, GLfloat v0, GLfloat v1, GLfloat v2) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3f, "glProgramUniform3f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3f, "glProgramUniform3f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3f) {
         fn(program, location, v0, v1, v2);
         return;
     }
@@ -3796,8 +3796,8 @@ extern "C" void APIENTRY glProgramUniform3f(GLuint program, GLint location, GLfl
 }
 
 extern "C" void APIENTRY glProgramUniform3fv(GLuint program, GLint location, GLsizei count, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3fv, "glProgramUniform3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3fv, "glProgramUniform3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3fv) {
         fn(program, location, count, value);
         return;
     }
@@ -3805,8 +3805,8 @@ extern "C" void APIENTRY glProgramUniform3fv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform3d(GLuint program, GLint location, GLdouble v0, GLdouble v1, GLdouble v2) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3d, "glProgramUniform3d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3d, "glProgramUniform3d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3d) {
         fn(program, location, v0, v1, v2);
         return;
     }
@@ -3814,8 +3814,8 @@ extern "C" void APIENTRY glProgramUniform3d(GLuint program, GLint location, GLdo
 }
 
 extern "C" void APIENTRY glProgramUniform3dv(GLuint program, GLint location, GLsizei count, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3dv, "glProgramUniform3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3dv, "glProgramUniform3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3dv) {
         fn(program, location, count, value);
         return;
     }
@@ -3823,8 +3823,8 @@ extern "C" void APIENTRY glProgramUniform3dv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform3ui(GLuint program, GLint location, GLuint v0, GLuint v1, GLuint v2) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3ui, "glProgramUniform3ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3ui, "glProgramUniform3ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3ui) {
         fn(program, location, v0, v1, v2);
         return;
     }
@@ -3832,8 +3832,8 @@ extern "C" void APIENTRY glProgramUniform3ui(GLuint program, GLint location, GLu
 }
 
 extern "C" void APIENTRY glProgramUniform3uiv(GLuint program, GLint location, GLsizei count, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3uiv, "glProgramUniform3uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3uiv, "glProgramUniform3uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3uiv) {
         fn(program, location, count, value);
         return;
     }
@@ -3841,8 +3841,8 @@ extern "C" void APIENTRY glProgramUniform3uiv(GLuint program, GLint location, GL
 }
 
 extern "C" void APIENTRY glProgramUniform4i(GLuint program, GLint location, GLint v0, GLint v1, GLint v2, GLint v3) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4i, "glProgramUniform4i");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4i) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4i, "glProgramUniform4i");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4i) {
         fn(program, location, v0, v1, v2, v3);
         return;
     }
@@ -3850,8 +3850,8 @@ extern "C" void APIENTRY glProgramUniform4i(GLuint program, GLint location, GLin
 }
 
 extern "C" void APIENTRY glProgramUniform4iv(GLuint program, GLint location, GLsizei count, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4iv, "glProgramUniform4iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4iv, "glProgramUniform4iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4iv) {
         fn(program, location, count, value);
         return;
     }
@@ -3859,8 +3859,8 @@ extern "C" void APIENTRY glProgramUniform4iv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform4f(GLuint program, GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4f, "glProgramUniform4f");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4f) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4f, "glProgramUniform4f");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4f) {
         fn(program, location, v0, v1, v2, v3);
         return;
     }
@@ -3868,8 +3868,8 @@ extern "C" void APIENTRY glProgramUniform4f(GLuint program, GLint location, GLfl
 }
 
 extern "C" void APIENTRY glProgramUniform4fv(GLuint program, GLint location, GLsizei count, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4fv, "glProgramUniform4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4fv, "glProgramUniform4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4fv) {
         fn(program, location, count, value);
         return;
     }
@@ -3877,8 +3877,8 @@ extern "C" void APIENTRY glProgramUniform4fv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform4d(GLuint program, GLint location, GLdouble v0, GLdouble v1, GLdouble v2, GLdouble v3) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4d, "glProgramUniform4d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4d, "glProgramUniform4d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4d) {
         fn(program, location, v0, v1, v2, v3);
         return;
     }
@@ -3886,8 +3886,8 @@ extern "C" void APIENTRY glProgramUniform4d(GLuint program, GLint location, GLdo
 }
 
 extern "C" void APIENTRY glProgramUniform4dv(GLuint program, GLint location, GLsizei count, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4dv, "glProgramUniform4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4dv, "glProgramUniform4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4dv) {
         fn(program, location, count, value);
         return;
     }
@@ -3895,8 +3895,8 @@ extern "C" void APIENTRY glProgramUniform4dv(GLuint program, GLint location, GLs
 }
 
 extern "C" void APIENTRY glProgramUniform4ui(GLuint program, GLint location, GLuint v0, GLuint v1, GLuint v2, GLuint v3) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4ui, "glProgramUniform4ui");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4ui) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4ui, "glProgramUniform4ui");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4ui) {
         fn(program, location, v0, v1, v2, v3);
         return;
     }
@@ -3904,8 +3904,8 @@ extern "C" void APIENTRY glProgramUniform4ui(GLuint program, GLint location, GLu
 }
 
 extern "C" void APIENTRY glProgramUniform4uiv(GLuint program, GLint location, GLsizei count, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4uiv, "glProgramUniform4uiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4uiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4uiv, "glProgramUniform4uiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4uiv) {
         fn(program, location, count, value);
         return;
     }
@@ -3913,8 +3913,8 @@ extern "C" void APIENTRY glProgramUniform4uiv(GLuint program, GLint location, GL
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix2fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2fv, "glProgramUniformMatrix2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2fv, "glProgramUniformMatrix2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix2fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3922,8 +3922,8 @@ extern "C" void APIENTRY glProgramUniformMatrix2fv(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix3fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3fv, "glProgramUniformMatrix3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3fv, "glProgramUniformMatrix3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix3fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3931,8 +3931,8 @@ extern "C" void APIENTRY glProgramUniformMatrix3fv(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix4fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4fv, "glProgramUniformMatrix4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4fv, "glProgramUniformMatrix4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix4fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3940,8 +3940,8 @@ extern "C" void APIENTRY glProgramUniformMatrix4fv(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix2dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2dv, "glProgramUniformMatrix2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2dv, "glProgramUniformMatrix2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix2dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3949,8 +3949,8 @@ extern "C" void APIENTRY glProgramUniformMatrix2dv(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix3dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3dv, "glProgramUniformMatrix3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3dv, "glProgramUniformMatrix3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix3dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3958,8 +3958,8 @@ extern "C" void APIENTRY glProgramUniformMatrix3dv(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix4dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4dv, "glProgramUniformMatrix4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4dv, "glProgramUniformMatrix4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix4dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3967,8 +3967,8 @@ extern "C" void APIENTRY glProgramUniformMatrix4dv(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix2x3fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2x3fv, "glProgramUniformMatrix2x3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix2x3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2x3fv, "glProgramUniformMatrix2x3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix2x3fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3976,8 +3976,8 @@ extern "C" void APIENTRY glProgramUniformMatrix2x3fv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix3x2fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3x2fv, "glProgramUniformMatrix3x2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix3x2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3x2fv, "glProgramUniformMatrix3x2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix3x2fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3985,8 +3985,8 @@ extern "C" void APIENTRY glProgramUniformMatrix3x2fv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix2x4fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2x4fv, "glProgramUniformMatrix2x4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix2x4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2x4fv, "glProgramUniformMatrix2x4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix2x4fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -3994,8 +3994,8 @@ extern "C" void APIENTRY glProgramUniformMatrix2x4fv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix4x2fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4x2fv, "glProgramUniformMatrix4x2fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix4x2fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4x2fv, "glProgramUniformMatrix4x2fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix4x2fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4003,8 +4003,8 @@ extern "C" void APIENTRY glProgramUniformMatrix4x2fv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix3x4fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3x4fv, "glProgramUniformMatrix3x4fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix3x4fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3x4fv, "glProgramUniformMatrix3x4fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix3x4fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4012,8 +4012,8 @@ extern "C" void APIENTRY glProgramUniformMatrix3x4fv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix4x3fv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4x3fv, "glProgramUniformMatrix4x3fv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix4x3fv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4x3fv, "glProgramUniformMatrix4x3fv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix4x3fv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4021,8 +4021,8 @@ extern "C" void APIENTRY glProgramUniformMatrix4x3fv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix2x3dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2x3dv, "glProgramUniformMatrix2x3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix2x3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2x3dv, "glProgramUniformMatrix2x3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix2x3dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4030,8 +4030,8 @@ extern "C" void APIENTRY glProgramUniformMatrix2x3dv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix3x2dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3x2dv, "glProgramUniformMatrix3x2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix3x2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3x2dv, "glProgramUniformMatrix3x2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix3x2dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4039,8 +4039,8 @@ extern "C" void APIENTRY glProgramUniformMatrix3x2dv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix2x4dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2x4dv, "glProgramUniformMatrix2x4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix2x4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix2x4dv, "glProgramUniformMatrix2x4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix2x4dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4048,8 +4048,8 @@ extern "C" void APIENTRY glProgramUniformMatrix2x4dv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix4x2dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4x2dv, "glProgramUniformMatrix4x2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix4x2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4x2dv, "glProgramUniformMatrix4x2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix4x2dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4057,8 +4057,8 @@ extern "C" void APIENTRY glProgramUniformMatrix4x2dv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix3x4dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3x4dv, "glProgramUniformMatrix3x4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix3x4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix3x4dv, "glProgramUniformMatrix3x4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix3x4dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4066,8 +4066,8 @@ extern "C" void APIENTRY glProgramUniformMatrix3x4dv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix4x3dv(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4x3dv, "glProgramUniformMatrix4x3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformMatrix4x3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformMatrix4x3dv, "glProgramUniformMatrix4x3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformMatrix4x3dv) {
         fn(program, location, count, transpose, value);
         return;
     }
@@ -4075,8 +4075,8 @@ extern "C" void APIENTRY glProgramUniformMatrix4x3dv(GLuint program, GLint locat
 }
 
 extern "C" void APIENTRY glValidateProgramPipeline(GLuint pipeline) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glValidateProgramPipeline, "glValidateProgramPipeline");
-    if (auto fn = appgl::Runtime::shared().dispatch().glValidateProgramPipeline) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glValidateProgramPipeline, "glValidateProgramPipeline");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glValidateProgramPipeline) {
         fn(pipeline);
         return;
     }
@@ -4084,8 +4084,8 @@ extern "C" void APIENTRY glValidateProgramPipeline(GLuint pipeline) {
 }
 
 extern "C" void APIENTRY glGetProgramPipelineInfoLog(GLuint pipeline, GLsizei bufSize, GLsizei *length, GLchar *infoLog) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramPipelineInfoLog, "glGetProgramPipelineInfoLog");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramPipelineInfoLog) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramPipelineInfoLog, "glGetProgramPipelineInfoLog");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramPipelineInfoLog) {
         fn(pipeline, bufSize, length, infoLog);
         return;
     }
@@ -4093,8 +4093,8 @@ extern "C" void APIENTRY glGetProgramPipelineInfoLog(GLuint pipeline, GLsizei bu
 }
 
 extern "C" void APIENTRY glVertexAttribL1d(GLuint index, GLdouble x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1d, "glVertexAttribL1d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL1d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1d, "glVertexAttribL1d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL1d) {
         fn(index, x);
         return;
     }
@@ -4102,8 +4102,8 @@ extern "C" void APIENTRY glVertexAttribL1d(GLuint index, GLdouble x) {
 }
 
 extern "C" void APIENTRY glVertexAttribL2d(GLuint index, GLdouble x, GLdouble y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL2d, "glVertexAttribL2d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL2d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL2d, "glVertexAttribL2d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL2d) {
         fn(index, x, y);
         return;
     }
@@ -4111,8 +4111,8 @@ extern "C" void APIENTRY glVertexAttribL2d(GLuint index, GLdouble x, GLdouble y)
 }
 
 extern "C" void APIENTRY glVertexAttribL3d(GLuint index, GLdouble x, GLdouble y, GLdouble z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL3d, "glVertexAttribL3d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL3d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL3d, "glVertexAttribL3d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL3d) {
         fn(index, x, y, z);
         return;
     }
@@ -4120,8 +4120,8 @@ extern "C" void APIENTRY glVertexAttribL3d(GLuint index, GLdouble x, GLdouble y,
 }
 
 extern "C" void APIENTRY glVertexAttribL4d(GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL4d, "glVertexAttribL4d");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL4d) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL4d, "glVertexAttribL4d");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL4d) {
         fn(index, x, y, z, w);
         return;
     }
@@ -4129,8 +4129,8 @@ extern "C" void APIENTRY glVertexAttribL4d(GLuint index, GLdouble x, GLdouble y,
 }
 
 extern "C" void APIENTRY glVertexAttribL1dv(GLuint index, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1dv, "glVertexAttribL1dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL1dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1dv, "glVertexAttribL1dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL1dv) {
         fn(index, v);
         return;
     }
@@ -4138,8 +4138,8 @@ extern "C" void APIENTRY glVertexAttribL1dv(GLuint index, const GLdouble *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribL2dv(GLuint index, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL2dv, "glVertexAttribL2dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL2dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL2dv, "glVertexAttribL2dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL2dv) {
         fn(index, v);
         return;
     }
@@ -4147,8 +4147,8 @@ extern "C" void APIENTRY glVertexAttribL2dv(GLuint index, const GLdouble *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribL3dv(GLuint index, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL3dv, "glVertexAttribL3dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL3dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL3dv, "glVertexAttribL3dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL3dv) {
         fn(index, v);
         return;
     }
@@ -4156,8 +4156,8 @@ extern "C" void APIENTRY glVertexAttribL3dv(GLuint index, const GLdouble *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribL4dv(GLuint index, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL4dv, "glVertexAttribL4dv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL4dv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL4dv, "glVertexAttribL4dv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL4dv) {
         fn(index, v);
         return;
     }
@@ -4165,8 +4165,8 @@ extern "C" void APIENTRY glVertexAttribL4dv(GLuint index, const GLdouble *v) {
 }
 
 extern "C" void APIENTRY glVertexAttribLPointer(GLuint index, GLint size, GLenum type, GLsizei stride, const void *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribLPointer, "glVertexAttribLPointer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribLPointer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribLPointer, "glVertexAttribLPointer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribLPointer) {
         fn(index, size, type, stride, pointer);
         return;
     }
@@ -4174,8 +4174,8 @@ extern "C" void APIENTRY glVertexAttribLPointer(GLuint index, GLint size, GLenum
 }
 
 extern "C" void APIENTRY glGetVertexAttribLdv(GLuint index, GLenum pname, GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribLdv, "glGetVertexAttribLdv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribLdv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribLdv, "glGetVertexAttribLdv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexAttribLdv) {
         fn(index, pname, params);
         return;
     }
@@ -4183,8 +4183,8 @@ extern "C" void APIENTRY glGetVertexAttribLdv(GLuint index, GLenum pname, GLdoub
 }
 
 extern "C" void APIENTRY glViewportArrayv(GLuint first, GLsizei count, const GLfloat *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewportArrayv, "glViewportArrayv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glViewportArrayv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewportArrayv, "glViewportArrayv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glViewportArrayv) {
         fn(first, count, v);
         return;
     }
@@ -4192,8 +4192,8 @@ extern "C" void APIENTRY glViewportArrayv(GLuint first, GLsizei count, const GLf
 }
 
 extern "C" void APIENTRY glViewportIndexedf(GLuint index, GLfloat x, GLfloat y, GLfloat w, GLfloat h) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewportIndexedf, "glViewportIndexedf");
-    if (auto fn = appgl::Runtime::shared().dispatch().glViewportIndexedf) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewportIndexedf, "glViewportIndexedf");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glViewportIndexedf) {
         fn(index, x, y, w, h);
         return;
     }
@@ -4201,8 +4201,8 @@ extern "C" void APIENTRY glViewportIndexedf(GLuint index, GLfloat x, GLfloat y, 
 }
 
 extern "C" void APIENTRY glViewportIndexedfv(GLuint index, const GLfloat *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewportIndexedfv, "glViewportIndexedfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glViewportIndexedfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewportIndexedfv, "glViewportIndexedfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glViewportIndexedfv) {
         fn(index, v);
         return;
     }
@@ -4210,8 +4210,8 @@ extern "C" void APIENTRY glViewportIndexedfv(GLuint index, const GLfloat *v) {
 }
 
 extern "C" void APIENTRY glScissorArrayv(GLuint first, GLsizei count, const GLint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glScissorArrayv, "glScissorArrayv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glScissorArrayv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glScissorArrayv, "glScissorArrayv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glScissorArrayv) {
         fn(first, count, v);
         return;
     }
@@ -4219,8 +4219,8 @@ extern "C" void APIENTRY glScissorArrayv(GLuint first, GLsizei count, const GLin
 }
 
 extern "C" void APIENTRY glScissorIndexed(GLuint index, GLint left, GLint bottom, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glScissorIndexed, "glScissorIndexed");
-    if (auto fn = appgl::Runtime::shared().dispatch().glScissorIndexed) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glScissorIndexed, "glScissorIndexed");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glScissorIndexed) {
         fn(index, left, bottom, width, height);
         return;
     }
@@ -4228,8 +4228,8 @@ extern "C" void APIENTRY glScissorIndexed(GLuint index, GLint left, GLint bottom
 }
 
 extern "C" void APIENTRY glScissorIndexedv(GLuint index, const GLint *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glScissorIndexedv, "glScissorIndexedv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glScissorIndexedv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glScissorIndexedv, "glScissorIndexedv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glScissorIndexedv) {
         fn(index, v);
         return;
     }
@@ -4237,8 +4237,8 @@ extern "C" void APIENTRY glScissorIndexedv(GLuint index, const GLint *v) {
 }
 
 extern "C" void APIENTRY glDepthRangeArrayv(GLuint first, GLsizei count, const GLdouble *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthRangeArrayv, "glDepthRangeArrayv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDepthRangeArrayv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthRangeArrayv, "glDepthRangeArrayv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDepthRangeArrayv) {
         fn(first, count, v);
         return;
     }
@@ -4246,8 +4246,8 @@ extern "C" void APIENTRY glDepthRangeArrayv(GLuint first, GLsizei count, const G
 }
 
 extern "C" void APIENTRY glDepthRangeIndexed(GLuint index, GLdouble n, GLdouble f) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthRangeIndexed, "glDepthRangeIndexed");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDepthRangeIndexed) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthRangeIndexed, "glDepthRangeIndexed");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDepthRangeIndexed) {
         fn(index, n, f);
         return;
     }
@@ -4255,8 +4255,8 @@ extern "C" void APIENTRY glDepthRangeIndexed(GLuint index, GLdouble n, GLdouble 
 }
 
 extern "C" void APIENTRY glGetFloati_v(GLenum target, GLuint index, GLfloat *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFloati_v, "glGetFloati_v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetFloati_v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFloati_v, "glGetFloati_v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetFloati_v) {
         fn(target, index, data);
         return;
     }
@@ -4264,8 +4264,8 @@ extern "C" void APIENTRY glGetFloati_v(GLenum target, GLuint index, GLfloat *dat
 }
 
 extern "C" void APIENTRY glGetDoublei_v(GLenum target, GLuint index, GLdouble *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetDoublei_v, "glGetDoublei_v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetDoublei_v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetDoublei_v, "glGetDoublei_v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetDoublei_v) {
         fn(target, index, data);
         return;
     }
@@ -4273,8 +4273,8 @@ extern "C" void APIENTRY glGetDoublei_v(GLenum target, GLuint index, GLdouble *d
 }
 
 extern "C" void APIENTRY glDrawArraysInstancedBaseInstance(GLenum mode, GLint first, GLsizei count, GLsizei instancecount, GLuint baseinstance) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysInstancedBaseInstance, "glDrawArraysInstancedBaseInstance");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawArraysInstancedBaseInstance) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysInstancedBaseInstance, "glDrawArraysInstancedBaseInstance");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawArraysInstancedBaseInstance) {
         fn(mode, first, count, instancecount, baseinstance);
         return;
     }
@@ -4282,8 +4282,8 @@ extern "C" void APIENTRY glDrawArraysInstancedBaseInstance(GLenum mode, GLint fi
 }
 
 extern "C" void APIENTRY glDrawElementsInstancedBaseInstance(GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instancecount, GLuint baseinstance) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsInstancedBaseInstance, "glDrawElementsInstancedBaseInstance");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawElementsInstancedBaseInstance) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsInstancedBaseInstance, "glDrawElementsInstancedBaseInstance");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawElementsInstancedBaseInstance) {
         fn(mode, count, type, indices, instancecount, baseinstance);
         return;
     }
@@ -4291,8 +4291,8 @@ extern "C" void APIENTRY glDrawElementsInstancedBaseInstance(GLenum mode, GLsize
 }
 
 extern "C" void APIENTRY glDrawElementsInstancedBaseVertexBaseInstance(GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instancecount, GLint basevertex, GLuint baseinstance) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsInstancedBaseVertexBaseInstance, "glDrawElementsInstancedBaseVertexBaseInstance");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawElementsInstancedBaseVertexBaseInstance) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawElementsInstancedBaseVertexBaseInstance, "glDrawElementsInstancedBaseVertexBaseInstance");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawElementsInstancedBaseVertexBaseInstance) {
         fn(mode, count, type, indices, instancecount, basevertex, baseinstance);
         return;
     }
@@ -4300,8 +4300,8 @@ extern "C" void APIENTRY glDrawElementsInstancedBaseVertexBaseInstance(GLenum mo
 }
 
 extern "C" void APIENTRY glGetInternalformativ(GLenum target, GLenum internalformat, GLenum pname, GLsizei count, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInternalformativ, "glGetInternalformativ");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetInternalformativ) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInternalformativ, "glGetInternalformativ");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetInternalformativ) {
         fn(target, internalformat, pname, count, params);
         return;
     }
@@ -4309,8 +4309,8 @@ extern "C" void APIENTRY glGetInternalformativ(GLenum target, GLenum internalfor
 }
 
 extern "C" void APIENTRY glGetActiveAtomicCounterBufferiv(GLuint program, GLuint bufferIndex, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveAtomicCounterBufferiv, "glGetActiveAtomicCounterBufferiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetActiveAtomicCounterBufferiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetActiveAtomicCounterBufferiv, "glGetActiveAtomicCounterBufferiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetActiveAtomicCounterBufferiv) {
         fn(program, bufferIndex, pname, params);
         return;
     }
@@ -4318,8 +4318,8 @@ extern "C" void APIENTRY glGetActiveAtomicCounterBufferiv(GLuint program, GLuint
 }
 
 extern "C" void APIENTRY glBindImageTexture(GLuint unit, GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLenum format) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindImageTexture, "glBindImageTexture");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindImageTexture) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindImageTexture, "glBindImageTexture");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindImageTexture) {
         fn(unit, texture, level, layered, layer, access, format);
         return;
     }
@@ -4327,8 +4327,8 @@ extern "C" void APIENTRY glBindImageTexture(GLuint unit, GLuint texture, GLint l
 }
 
 extern "C" void APIENTRY glMemoryBarrier(GLbitfield barriers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMemoryBarrier, "glMemoryBarrier");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMemoryBarrier) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMemoryBarrier, "glMemoryBarrier");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMemoryBarrier) {
         fn(barriers);
         return;
     }
@@ -4336,8 +4336,8 @@ extern "C" void APIENTRY glMemoryBarrier(GLbitfield barriers) {
 }
 
 extern "C" void APIENTRY glTexStorage1D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage1D, "glTexStorage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage1D, "glTexStorage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorage1D) {
         fn(target, levels, internalformat, width);
         return;
     }
@@ -4345,8 +4345,8 @@ extern "C" void APIENTRY glTexStorage1D(GLenum target, GLsizei levels, GLenum in
 }
 
 extern "C" void APIENTRY glTexStorage2D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage2D, "glTexStorage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage2D, "glTexStorage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorage2D) {
         fn(target, levels, internalformat, width, height);
         return;
     }
@@ -4354,8 +4354,8 @@ extern "C" void APIENTRY glTexStorage2D(GLenum target, GLsizei levels, GLenum in
 }
 
 extern "C" void APIENTRY glTexStorage3D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage3D, "glTexStorage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage3D, "glTexStorage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorage3D) {
         fn(target, levels, internalformat, width, height, depth);
         return;
     }
@@ -4363,8 +4363,8 @@ extern "C" void APIENTRY glTexStorage3D(GLenum target, GLsizei levels, GLenum in
 }
 
 extern "C" void APIENTRY glDrawTransformFeedbackInstanced(GLenum mode, GLuint id, GLsizei instancecount) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawTransformFeedbackInstanced, "glDrawTransformFeedbackInstanced");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawTransformFeedbackInstanced) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawTransformFeedbackInstanced, "glDrawTransformFeedbackInstanced");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawTransformFeedbackInstanced) {
         fn(mode, id, instancecount);
         return;
     }
@@ -4372,8 +4372,8 @@ extern "C" void APIENTRY glDrawTransformFeedbackInstanced(GLenum mode, GLuint id
 }
 
 extern "C" void APIENTRY glDrawTransformFeedbackStreamInstanced(GLenum mode, GLuint id, GLuint stream, GLsizei instancecount) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawTransformFeedbackStreamInstanced, "glDrawTransformFeedbackStreamInstanced");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawTransformFeedbackStreamInstanced) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawTransformFeedbackStreamInstanced, "glDrawTransformFeedbackStreamInstanced");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawTransformFeedbackStreamInstanced) {
         fn(mode, id, stream, instancecount);
         return;
     }
@@ -4381,8 +4381,8 @@ extern "C" void APIENTRY glDrawTransformFeedbackStreamInstanced(GLenum mode, GLu
 }
 
 extern "C" void APIENTRY glClearBufferData(GLenum target, GLenum internalformat, GLenum format, GLenum type, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferData, "glClearBufferData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearBufferData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferData, "glClearBufferData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearBufferData) {
         fn(target, internalformat, format, type, data);
         return;
     }
@@ -4390,8 +4390,8 @@ extern "C" void APIENTRY glClearBufferData(GLenum target, GLenum internalformat,
 }
 
 extern "C" void APIENTRY glClearBufferSubData(GLenum target, GLenum internalformat, GLintptr offset, GLsizeiptr size, GLenum format, GLenum type, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferSubData, "glClearBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearBufferSubData, "glClearBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearBufferSubData) {
         fn(target, internalformat, offset, size, format, type, data);
         return;
     }
@@ -4399,8 +4399,8 @@ extern "C" void APIENTRY glClearBufferSubData(GLenum target, GLenum internalform
 }
 
 extern "C" void APIENTRY glDispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDispatchCompute, "glDispatchCompute");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDispatchCompute) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDispatchCompute, "glDispatchCompute");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDispatchCompute) {
         fn(num_groups_x, num_groups_y, num_groups_z);
         return;
     }
@@ -4408,8 +4408,8 @@ extern "C" void APIENTRY glDispatchCompute(GLuint num_groups_x, GLuint num_group
 }
 
 extern "C" void APIENTRY glDispatchComputeIndirect(GLintptr indirect) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDispatchComputeIndirect, "glDispatchComputeIndirect");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDispatchComputeIndirect) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDispatchComputeIndirect, "glDispatchComputeIndirect");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDispatchComputeIndirect) {
         fn(indirect);
         return;
     }
@@ -4417,8 +4417,8 @@ extern "C" void APIENTRY glDispatchComputeIndirect(GLintptr indirect) {
 }
 
 extern "C" void APIENTRY glCopyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ, GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ, GLsizei srcWidth, GLsizei srcHeight, GLsizei srcDepth) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyImageSubData, "glCopyImageSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyImageSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyImageSubData, "glCopyImageSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyImageSubData) {
         fn(srcName, srcTarget, srcLevel, srcX, srcY, srcZ, dstName, dstTarget, dstLevel, dstX, dstY, dstZ, srcWidth, srcHeight, srcDepth);
         return;
     }
@@ -4426,8 +4426,8 @@ extern "C" void APIENTRY glCopyImageSubData(GLuint srcName, GLenum srcTarget, GL
 }
 
 extern "C" void APIENTRY glFramebufferParameteri(GLenum target, GLenum pname, GLint param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferParameteri, "glFramebufferParameteri");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferParameteri) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferParameteri, "glFramebufferParameteri");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferParameteri) {
         fn(target, pname, param);
         return;
     }
@@ -4435,8 +4435,8 @@ extern "C" void APIENTRY glFramebufferParameteri(GLenum target, GLenum pname, GL
 }
 
 extern "C" void APIENTRY glGetFramebufferParameteriv(GLenum target, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFramebufferParameteriv, "glGetFramebufferParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetFramebufferParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFramebufferParameteriv, "glGetFramebufferParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetFramebufferParameteriv) {
         fn(target, pname, params);
         return;
     }
@@ -4444,8 +4444,8 @@ extern "C" void APIENTRY glGetFramebufferParameteriv(GLenum target, GLenum pname
 }
 
 extern "C" void APIENTRY glGetInternalformati64v(GLenum target, GLenum internalformat, GLenum pname, GLsizei count, GLint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInternalformati64v, "glGetInternalformati64v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetInternalformati64v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInternalformati64v, "glGetInternalformati64v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetInternalformati64v) {
         fn(target, internalformat, pname, count, params);
         return;
     }
@@ -4453,8 +4453,8 @@ extern "C" void APIENTRY glGetInternalformati64v(GLenum target, GLenum internalf
 }
 
 extern "C" void APIENTRY glInvalidateTexSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateTexSubImage, "glInvalidateTexSubImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glInvalidateTexSubImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateTexSubImage, "glInvalidateTexSubImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glInvalidateTexSubImage) {
         fn(texture, level, xoffset, yoffset, zoffset, width, height, depth);
         return;
     }
@@ -4462,8 +4462,8 @@ extern "C" void APIENTRY glInvalidateTexSubImage(GLuint texture, GLint level, GL
 }
 
 extern "C" void APIENTRY glInvalidateTexImage(GLuint texture, GLint level) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateTexImage, "glInvalidateTexImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glInvalidateTexImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateTexImage, "glInvalidateTexImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glInvalidateTexImage) {
         fn(texture, level);
         return;
     }
@@ -4471,8 +4471,8 @@ extern "C" void APIENTRY glInvalidateTexImage(GLuint texture, GLint level) {
 }
 
 extern "C" void APIENTRY glInvalidateBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr length) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateBufferSubData, "glInvalidateBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glInvalidateBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateBufferSubData, "glInvalidateBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glInvalidateBufferSubData) {
         fn(buffer, offset, length);
         return;
     }
@@ -4480,8 +4480,8 @@ extern "C" void APIENTRY glInvalidateBufferSubData(GLuint buffer, GLintptr offse
 }
 
 extern "C" void APIENTRY glInvalidateBufferData(GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateBufferData, "glInvalidateBufferData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glInvalidateBufferData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateBufferData, "glInvalidateBufferData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glInvalidateBufferData) {
         fn(buffer);
         return;
     }
@@ -4489,8 +4489,8 @@ extern "C" void APIENTRY glInvalidateBufferData(GLuint buffer) {
 }
 
 extern "C" void APIENTRY glInvalidateFramebuffer(GLenum target, GLsizei numAttachments, const GLenum *attachments) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateFramebuffer, "glInvalidateFramebuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glInvalidateFramebuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateFramebuffer, "glInvalidateFramebuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glInvalidateFramebuffer) {
         fn(target, numAttachments, attachments);
         return;
     }
@@ -4498,8 +4498,8 @@ extern "C" void APIENTRY glInvalidateFramebuffer(GLenum target, GLsizei numAttac
 }
 
 extern "C" void APIENTRY glInvalidateSubFramebuffer(GLenum target, GLsizei numAttachments, const GLenum *attachments, GLint x, GLint y, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateSubFramebuffer, "glInvalidateSubFramebuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glInvalidateSubFramebuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateSubFramebuffer, "glInvalidateSubFramebuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glInvalidateSubFramebuffer) {
         fn(target, numAttachments, attachments, x, y, width, height);
         return;
     }
@@ -4507,8 +4507,8 @@ extern "C" void APIENTRY glInvalidateSubFramebuffer(GLenum target, GLsizei numAt
 }
 
 extern "C" void APIENTRY glMultiDrawArraysIndirect(GLenum mode, const void *indirect, GLsizei drawcount, GLsizei stride) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawArraysIndirect, "glMultiDrawArraysIndirect");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawArraysIndirect) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawArraysIndirect, "glMultiDrawArraysIndirect");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawArraysIndirect) {
         fn(mode, indirect, drawcount, stride);
         return;
     }
@@ -4516,8 +4516,8 @@ extern "C" void APIENTRY glMultiDrawArraysIndirect(GLenum mode, const void *indi
 }
 
 extern "C" void APIENTRY glMultiDrawElementsIndirect(GLenum mode, GLenum type, const void *indirect, GLsizei drawcount, GLsizei stride) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawElementsIndirect, "glMultiDrawElementsIndirect");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawElementsIndirect) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawElementsIndirect, "glMultiDrawElementsIndirect");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawElementsIndirect) {
         fn(mode, type, indirect, drawcount, stride);
         return;
     }
@@ -4525,8 +4525,8 @@ extern "C" void APIENTRY glMultiDrawElementsIndirect(GLenum mode, GLenum type, c
 }
 
 extern "C" void APIENTRY glGetProgramInterfaceiv(GLuint program, GLenum programInterface, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramInterfaceiv, "glGetProgramInterfaceiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramInterfaceiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramInterfaceiv, "glGetProgramInterfaceiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramInterfaceiv) {
         fn(program, programInterface, pname, params);
         return;
     }
@@ -4534,16 +4534,16 @@ extern "C" void APIENTRY glGetProgramInterfaceiv(GLuint program, GLenum programI
 }
 
 extern "C" GLuint APIENTRY glGetProgramResourceIndex(GLuint program, GLenum programInterface, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceIndex, "glGetProgramResourceIndex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramResourceIndex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceIndex, "glGetProgramResourceIndex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramResourceIndex) {
         return fn(program, programInterface, name);
     }
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glGetProgramResourceIndex, "glGetProgramResourceIndex");
 }
 
 extern "C" void APIENTRY glGetProgramResourceName(GLuint program, GLenum programInterface, GLuint index, GLsizei bufSize, GLsizei *length, GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceName, "glGetProgramResourceName");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramResourceName) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceName, "glGetProgramResourceName");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramResourceName) {
         fn(program, programInterface, index, bufSize, length, name);
         return;
     }
@@ -4551,8 +4551,8 @@ extern "C" void APIENTRY glGetProgramResourceName(GLuint program, GLenum program
 }
 
 extern "C" void APIENTRY glGetProgramResourceiv(GLuint program, GLenum programInterface, GLuint index, GLsizei propCount, const GLenum *props, GLsizei count, GLsizei *length, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceiv, "glGetProgramResourceiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramResourceiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceiv, "glGetProgramResourceiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramResourceiv) {
         fn(program, programInterface, index, propCount, props, count, length, params);
         return;
     }
@@ -4560,24 +4560,24 @@ extern "C" void APIENTRY glGetProgramResourceiv(GLuint program, GLenum programIn
 }
 
 extern "C" GLint APIENTRY glGetProgramResourceLocation(GLuint program, GLenum programInterface, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceLocation, "glGetProgramResourceLocation");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramResourceLocation) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceLocation, "glGetProgramResourceLocation");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramResourceLocation) {
         return fn(program, programInterface, name);
     }
     return appgl::unimplementedReturn<GLint>(appgl::FunctionId::glGetProgramResourceLocation, "glGetProgramResourceLocation");
 }
 
 extern "C" GLint APIENTRY glGetProgramResourceLocationIndex(GLuint program, GLenum programInterface, const GLchar *name) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceLocationIndex, "glGetProgramResourceLocationIndex");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramResourceLocationIndex) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramResourceLocationIndex, "glGetProgramResourceLocationIndex");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramResourceLocationIndex) {
         return fn(program, programInterface, name);
     }
     return appgl::unimplementedReturn<GLint>(appgl::FunctionId::glGetProgramResourceLocationIndex, "glGetProgramResourceLocationIndex");
 }
 
 extern "C" void APIENTRY glShaderStorageBlockBinding(GLuint program, GLuint storageBlockIndex, GLuint storageBlockBinding) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShaderStorageBlockBinding, "glShaderStorageBlockBinding");
-    if (auto fn = appgl::Runtime::shared().dispatch().glShaderStorageBlockBinding) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShaderStorageBlockBinding, "glShaderStorageBlockBinding");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glShaderStorageBlockBinding) {
         fn(program, storageBlockIndex, storageBlockBinding);
         return;
     }
@@ -4585,8 +4585,8 @@ extern "C" void APIENTRY glShaderStorageBlockBinding(GLuint program, GLuint stor
 }
 
 extern "C" void APIENTRY glTexBufferRange(GLenum target, GLenum internalformat, GLuint buffer, GLintptr offset, GLsizeiptr size) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexBufferRange, "glTexBufferRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexBufferRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexBufferRange, "glTexBufferRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexBufferRange) {
         fn(target, internalformat, buffer, offset, size);
         return;
     }
@@ -4594,8 +4594,8 @@ extern "C" void APIENTRY glTexBufferRange(GLenum target, GLenum internalformat, 
 }
 
 extern "C" void APIENTRY glTexStorage2DMultisample(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height, GLboolean fixedsamplelocations) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage2DMultisample, "glTexStorage2DMultisample");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorage2DMultisample) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage2DMultisample, "glTexStorage2DMultisample");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorage2DMultisample) {
         fn(target, samples, internalformat, width, height, fixedsamplelocations);
         return;
     }
@@ -4603,8 +4603,8 @@ extern "C" void APIENTRY glTexStorage2DMultisample(GLenum target, GLsizei sample
 }
 
 extern "C" void APIENTRY glTexStorage3DMultisample(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedsamplelocations) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage3DMultisample, "glTexStorage3DMultisample");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorage3DMultisample) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorage3DMultisample, "glTexStorage3DMultisample");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorage3DMultisample) {
         fn(target, samples, internalformat, width, height, depth, fixedsamplelocations);
         return;
     }
@@ -4612,8 +4612,8 @@ extern "C" void APIENTRY glTexStorage3DMultisample(GLenum target, GLsizei sample
 }
 
 extern "C" void APIENTRY glTextureView(GLuint texture, GLenum target, GLuint origtexture, GLenum internalformat, GLuint minlevel, GLuint numlevels, GLuint minlayer, GLuint numlayers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureView, "glTextureView");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureView) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureView, "glTextureView");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureView) {
         fn(texture, target, origtexture, internalformat, minlevel, numlevels, minlayer, numlayers);
         return;
     }
@@ -4621,8 +4621,8 @@ extern "C" void APIENTRY glTextureView(GLuint texture, GLenum target, GLuint ori
 }
 
 extern "C" void APIENTRY glBindVertexBuffer(GLuint bindingindex, GLuint buffer, GLintptr offset, GLsizei stride) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindVertexBuffer, "glBindVertexBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindVertexBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindVertexBuffer, "glBindVertexBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindVertexBuffer) {
         fn(bindingindex, buffer, offset, stride);
         return;
     }
@@ -4630,8 +4630,8 @@ extern "C" void APIENTRY glBindVertexBuffer(GLuint bindingindex, GLuint buffer, 
 }
 
 extern "C" void APIENTRY glVertexAttribFormat(GLuint attribindex, GLint size, GLenum type, GLboolean normalized, GLuint relativeoffset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribFormat, "glVertexAttribFormat");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribFormat) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribFormat, "glVertexAttribFormat");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribFormat) {
         fn(attribindex, size, type, normalized, relativeoffset);
         return;
     }
@@ -4639,8 +4639,8 @@ extern "C" void APIENTRY glVertexAttribFormat(GLuint attribindex, GLint size, GL
 }
 
 extern "C" void APIENTRY glVertexAttribIFormat(GLuint attribindex, GLint size, GLenum type, GLuint relativeoffset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribIFormat, "glVertexAttribIFormat");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribIFormat) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribIFormat, "glVertexAttribIFormat");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribIFormat) {
         fn(attribindex, size, type, relativeoffset);
         return;
     }
@@ -4648,8 +4648,8 @@ extern "C" void APIENTRY glVertexAttribIFormat(GLuint attribindex, GLint size, G
 }
 
 extern "C" void APIENTRY glVertexAttribLFormat(GLuint attribindex, GLint size, GLenum type, GLuint relativeoffset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribLFormat, "glVertexAttribLFormat");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribLFormat) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribLFormat, "glVertexAttribLFormat");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribLFormat) {
         fn(attribindex, size, type, relativeoffset);
         return;
     }
@@ -4657,8 +4657,8 @@ extern "C" void APIENTRY glVertexAttribLFormat(GLuint attribindex, GLint size, G
 }
 
 extern "C" void APIENTRY glVertexAttribBinding(GLuint attribindex, GLuint bindingindex) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribBinding, "glVertexAttribBinding");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribBinding) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribBinding, "glVertexAttribBinding");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribBinding) {
         fn(attribindex, bindingindex);
         return;
     }
@@ -4666,8 +4666,8 @@ extern "C" void APIENTRY glVertexAttribBinding(GLuint attribindex, GLuint bindin
 }
 
 extern "C" void APIENTRY glVertexBindingDivisor(GLuint bindingindex, GLuint divisor) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexBindingDivisor, "glVertexBindingDivisor");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexBindingDivisor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexBindingDivisor, "glVertexBindingDivisor");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexBindingDivisor) {
         fn(bindingindex, divisor);
         return;
     }
@@ -4675,8 +4675,8 @@ extern "C" void APIENTRY glVertexBindingDivisor(GLuint bindingindex, GLuint divi
 }
 
 extern "C" void APIENTRY glDebugMessageControl(GLenum source, GLenum type, GLenum severity, GLsizei count, const GLuint *ids, GLboolean enabled) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDebugMessageControl, "glDebugMessageControl");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDebugMessageControl) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDebugMessageControl, "glDebugMessageControl");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDebugMessageControl) {
         fn(source, type, severity, count, ids, enabled);
         return;
     }
@@ -4684,8 +4684,8 @@ extern "C" void APIENTRY glDebugMessageControl(GLenum source, GLenum type, GLenu
 }
 
 extern "C" void APIENTRY glDebugMessageInsert(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar *buf) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDebugMessageInsert, "glDebugMessageInsert");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDebugMessageInsert) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDebugMessageInsert, "glDebugMessageInsert");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDebugMessageInsert) {
         fn(source, type, id, severity, length, buf);
         return;
     }
@@ -4693,8 +4693,8 @@ extern "C" void APIENTRY glDebugMessageInsert(GLenum source, GLenum type, GLuint
 }
 
 extern "C" void APIENTRY glDebugMessageCallback(GLDEBUGPROC callback, const void *userParam) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDebugMessageCallback, "glDebugMessageCallback");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDebugMessageCallback) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDebugMessageCallback, "glDebugMessageCallback");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDebugMessageCallback) {
         fn(callback, userParam);
         return;
     }
@@ -4702,16 +4702,16 @@ extern "C" void APIENTRY glDebugMessageCallback(GLDEBUGPROC callback, const void
 }
 
 extern "C" GLuint APIENTRY glGetDebugMessageLog(GLuint count, GLsizei bufSize, GLenum *sources, GLenum *types, GLuint *ids, GLenum *severities, GLsizei *lengths, GLchar *messageLog) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetDebugMessageLog, "glGetDebugMessageLog");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetDebugMessageLog) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetDebugMessageLog, "glGetDebugMessageLog");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetDebugMessageLog) {
         return fn(count, bufSize, sources, types, ids, severities, lengths, messageLog);
     }
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glGetDebugMessageLog, "glGetDebugMessageLog");
 }
 
 extern "C" void APIENTRY glPushDebugGroup(GLenum source, GLuint id, GLsizei length, const GLchar *message) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPushDebugGroup, "glPushDebugGroup");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPushDebugGroup) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPushDebugGroup, "glPushDebugGroup");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPushDebugGroup) {
         fn(source, id, length, message);
         return;
     }
@@ -4719,8 +4719,8 @@ extern "C" void APIENTRY glPushDebugGroup(GLenum source, GLuint id, GLsizei leng
 }
 
 extern "C" void APIENTRY glPopDebugGroup(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPopDebugGroup, "glPopDebugGroup");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPopDebugGroup) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPopDebugGroup, "glPopDebugGroup");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPopDebugGroup) {
         fn();
         return;
     }
@@ -4728,8 +4728,8 @@ extern "C" void APIENTRY glPopDebugGroup(void) {
 }
 
 extern "C" void APIENTRY glObjectLabel(GLenum identifier, GLuint name, GLsizei length, const GLchar *label) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glObjectLabel, "glObjectLabel");
-    if (auto fn = appgl::Runtime::shared().dispatch().glObjectLabel) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glObjectLabel, "glObjectLabel");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glObjectLabel) {
         fn(identifier, name, length, label);
         return;
     }
@@ -4737,8 +4737,8 @@ extern "C" void APIENTRY glObjectLabel(GLenum identifier, GLuint name, GLsizei l
 }
 
 extern "C" void APIENTRY glGetObjectLabel(GLenum identifier, GLuint name, GLsizei bufSize, GLsizei *length, GLchar *label) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectLabel, "glGetObjectLabel");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetObjectLabel) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectLabel, "glGetObjectLabel");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetObjectLabel) {
         fn(identifier, name, bufSize, length, label);
         return;
     }
@@ -4746,8 +4746,8 @@ extern "C" void APIENTRY glGetObjectLabel(GLenum identifier, GLuint name, GLsize
 }
 
 extern "C" void APIENTRY glObjectPtrLabel(const void *ptr, GLsizei length, const GLchar *label) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glObjectPtrLabel, "glObjectPtrLabel");
-    if (auto fn = appgl::Runtime::shared().dispatch().glObjectPtrLabel) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glObjectPtrLabel, "glObjectPtrLabel");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glObjectPtrLabel) {
         fn(ptr, length, label);
         return;
     }
@@ -4755,8 +4755,8 @@ extern "C" void APIENTRY glObjectPtrLabel(const void *ptr, GLsizei length, const
 }
 
 extern "C" void APIENTRY glGetObjectPtrLabel(const void *ptr, GLsizei bufSize, GLsizei *length, GLchar *label) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectPtrLabel, "glGetObjectPtrLabel");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetObjectPtrLabel) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectPtrLabel, "glGetObjectPtrLabel");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetObjectPtrLabel) {
         fn(ptr, bufSize, length, label);
         return;
     }
@@ -4764,8 +4764,8 @@ extern "C" void APIENTRY glGetObjectPtrLabel(const void *ptr, GLsizei bufSize, G
 }
 
 extern "C" void APIENTRY glGetPointerv(GLenum pname, void **params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPointerv, "glGetPointerv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetPointerv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPointerv, "glGetPointerv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetPointerv) {
         fn(pname, params);
         return;
     }
@@ -4773,8 +4773,8 @@ extern "C" void APIENTRY glGetPointerv(GLenum pname, void **params) {
 }
 
 extern "C" void APIENTRY glBufferStorage(GLenum target, GLsizeiptr size, const void *data, GLbitfield flags) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferStorage, "glBufferStorage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBufferStorage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferStorage, "glBufferStorage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBufferStorage) {
         fn(target, size, data, flags);
         return;
     }
@@ -4782,8 +4782,8 @@ extern "C" void APIENTRY glBufferStorage(GLenum target, GLsizeiptr size, const v
 }
 
 extern "C" void APIENTRY glClearTexImage(GLuint texture, GLint level, GLenum format, GLenum type, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearTexImage, "glClearTexImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearTexImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearTexImage, "glClearTexImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearTexImage) {
         fn(texture, level, format, type, data);
         return;
     }
@@ -4791,8 +4791,8 @@ extern "C" void APIENTRY glClearTexImage(GLuint texture, GLint level, GLenum for
 }
 
 extern "C" void APIENTRY glClearTexSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearTexSubImage, "glClearTexSubImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearTexSubImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearTexSubImage, "glClearTexSubImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearTexSubImage) {
         fn(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, data);
         return;
     }
@@ -4800,8 +4800,8 @@ extern "C" void APIENTRY glClearTexSubImage(GLuint texture, GLint level, GLint x
 }
 
 extern "C" void APIENTRY glBindBuffersBase(GLenum target, GLuint first, GLsizei count, const GLuint *buffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBuffersBase, "glBindBuffersBase");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindBuffersBase) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBuffersBase, "glBindBuffersBase");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindBuffersBase) {
         fn(target, first, count, buffers);
         return;
     }
@@ -4809,8 +4809,8 @@ extern "C" void APIENTRY glBindBuffersBase(GLenum target, GLuint first, GLsizei 
 }
 
 extern "C" void APIENTRY glBindBuffersRange(GLenum target, GLuint first, GLsizei count, const GLuint *buffers, const GLintptr *offsets, const GLsizeiptr *sizes) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBuffersRange, "glBindBuffersRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindBuffersRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBuffersRange, "glBindBuffersRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindBuffersRange) {
         fn(target, first, count, buffers, offsets, sizes);
         return;
     }
@@ -4818,8 +4818,8 @@ extern "C" void APIENTRY glBindBuffersRange(GLenum target, GLuint first, GLsizei
 }
 
 extern "C" void APIENTRY glBindTextures(GLuint first, GLsizei count, const GLuint *textures) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindTextures, "glBindTextures");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindTextures) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindTextures, "glBindTextures");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindTextures) {
         fn(first, count, textures);
         return;
     }
@@ -4827,8 +4827,8 @@ extern "C" void APIENTRY glBindTextures(GLuint first, GLsizei count, const GLuin
 }
 
 extern "C" void APIENTRY glBindSamplers(GLuint first, GLsizei count, const GLuint *samplers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindSamplers, "glBindSamplers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindSamplers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindSamplers, "glBindSamplers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindSamplers) {
         fn(first, count, samplers);
         return;
     }
@@ -4836,8 +4836,8 @@ extern "C" void APIENTRY glBindSamplers(GLuint first, GLsizei count, const GLuin
 }
 
 extern "C" void APIENTRY glBindImageTextures(GLuint first, GLsizei count, const GLuint *textures) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindImageTextures, "glBindImageTextures");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindImageTextures) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindImageTextures, "glBindImageTextures");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindImageTextures) {
         fn(first, count, textures);
         return;
     }
@@ -4845,8 +4845,8 @@ extern "C" void APIENTRY glBindImageTextures(GLuint first, GLsizei count, const 
 }
 
 extern "C" void APIENTRY glBindVertexBuffers(GLuint first, GLsizei count, const GLuint *buffers, const GLintptr *offsets, const GLsizei *strides) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindVertexBuffers, "glBindVertexBuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindVertexBuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindVertexBuffers, "glBindVertexBuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindVertexBuffers) {
         fn(first, count, buffers, offsets, strides);
         return;
     }
@@ -4854,8 +4854,8 @@ extern "C" void APIENTRY glBindVertexBuffers(GLuint first, GLsizei count, const 
 }
 
 extern "C" void APIENTRY glClipControl(GLenum origin, GLenum depth) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClipControl, "glClipControl");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClipControl) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClipControl, "glClipControl");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClipControl) {
         fn(origin, depth);
         return;
     }
@@ -4863,8 +4863,8 @@ extern "C" void APIENTRY glClipControl(GLenum origin, GLenum depth) {
 }
 
 extern "C" void APIENTRY glCreateTransformFeedbacks(GLsizei n, GLuint *ids) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateTransformFeedbacks, "glCreateTransformFeedbacks");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateTransformFeedbacks) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateTransformFeedbacks, "glCreateTransformFeedbacks");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateTransformFeedbacks) {
         fn(n, ids);
         return;
     }
@@ -4872,8 +4872,8 @@ extern "C" void APIENTRY glCreateTransformFeedbacks(GLsizei n, GLuint *ids) {
 }
 
 extern "C" void APIENTRY glTransformFeedbackBufferBase(GLuint xfb, GLuint index, GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTransformFeedbackBufferBase, "glTransformFeedbackBufferBase");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTransformFeedbackBufferBase) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTransformFeedbackBufferBase, "glTransformFeedbackBufferBase");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTransformFeedbackBufferBase) {
         fn(xfb, index, buffer);
         return;
     }
@@ -4881,8 +4881,8 @@ extern "C" void APIENTRY glTransformFeedbackBufferBase(GLuint xfb, GLuint index,
 }
 
 extern "C" void APIENTRY glTransformFeedbackBufferRange(GLuint xfb, GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTransformFeedbackBufferRange, "glTransformFeedbackBufferRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTransformFeedbackBufferRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTransformFeedbackBufferRange, "glTransformFeedbackBufferRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTransformFeedbackBufferRange) {
         fn(xfb, index, buffer, offset, size);
         return;
     }
@@ -4890,8 +4890,8 @@ extern "C" void APIENTRY glTransformFeedbackBufferRange(GLuint xfb, GLuint index
 }
 
 extern "C" void APIENTRY glGetTransformFeedbackiv(GLuint xfb, GLenum pname, GLint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTransformFeedbackiv, "glGetTransformFeedbackiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTransformFeedbackiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTransformFeedbackiv, "glGetTransformFeedbackiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTransformFeedbackiv) {
         fn(xfb, pname, param);
         return;
     }
@@ -4899,8 +4899,8 @@ extern "C" void APIENTRY glGetTransformFeedbackiv(GLuint xfb, GLenum pname, GLin
 }
 
 extern "C" void APIENTRY glGetTransformFeedbacki_v(GLuint xfb, GLenum pname, GLuint index, GLint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTransformFeedbacki_v, "glGetTransformFeedbacki_v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTransformFeedbacki_v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTransformFeedbacki_v, "glGetTransformFeedbacki_v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTransformFeedbacki_v) {
         fn(xfb, pname, index, param);
         return;
     }
@@ -4908,8 +4908,8 @@ extern "C" void APIENTRY glGetTransformFeedbacki_v(GLuint xfb, GLenum pname, GLu
 }
 
 extern "C" void APIENTRY glGetTransformFeedbacki64_v(GLuint xfb, GLenum pname, GLuint index, GLint64 *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTransformFeedbacki64_v, "glGetTransformFeedbacki64_v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTransformFeedbacki64_v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTransformFeedbacki64_v, "glGetTransformFeedbacki64_v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTransformFeedbacki64_v) {
         fn(xfb, pname, index, param);
         return;
     }
@@ -4917,8 +4917,8 @@ extern "C" void APIENTRY glGetTransformFeedbacki64_v(GLuint xfb, GLenum pname, G
 }
 
 extern "C" void APIENTRY glCreateBuffers(GLsizei n, GLuint *buffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateBuffers, "glCreateBuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateBuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateBuffers, "glCreateBuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateBuffers) {
         fn(n, buffers);
         return;
     }
@@ -4926,8 +4926,8 @@ extern "C" void APIENTRY glCreateBuffers(GLsizei n, GLuint *buffers) {
 }
 
 extern "C" void APIENTRY glNamedBufferStorage(GLuint buffer, GLsizeiptr size, const void *data, GLbitfield flags) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferStorage, "glNamedBufferStorage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedBufferStorage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferStorage, "glNamedBufferStorage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedBufferStorage) {
         fn(buffer, size, data, flags);
         return;
     }
@@ -4935,8 +4935,8 @@ extern "C" void APIENTRY glNamedBufferStorage(GLuint buffer, GLsizeiptr size, co
 }
 
 extern "C" void APIENTRY glNamedBufferData(GLuint buffer, GLsizeiptr size, const void *data, GLenum usage) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferData, "glNamedBufferData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedBufferData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferData, "glNamedBufferData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedBufferData) {
         fn(buffer, size, data, usage);
         return;
     }
@@ -4944,8 +4944,8 @@ extern "C" void APIENTRY glNamedBufferData(GLuint buffer, GLsizeiptr size, const
 }
 
 extern "C" void APIENTRY glNamedBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr size, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferSubData, "glNamedBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferSubData, "glNamedBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedBufferSubData) {
         fn(buffer, offset, size, data);
         return;
     }
@@ -4953,8 +4953,8 @@ extern "C" void APIENTRY glNamedBufferSubData(GLuint buffer, GLintptr offset, GL
 }
 
 extern "C" void APIENTRY glCopyNamedBufferSubData(GLuint readBuffer, GLuint writeBuffer, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyNamedBufferSubData, "glCopyNamedBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyNamedBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyNamedBufferSubData, "glCopyNamedBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyNamedBufferSubData) {
         fn(readBuffer, writeBuffer, readOffset, writeOffset, size);
         return;
     }
@@ -4962,8 +4962,8 @@ extern "C" void APIENTRY glCopyNamedBufferSubData(GLuint readBuffer, GLuint writ
 }
 
 extern "C" void APIENTRY glClearNamedBufferData(GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedBufferData, "glClearNamedBufferData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearNamedBufferData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedBufferData, "glClearNamedBufferData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearNamedBufferData) {
         fn(buffer, internalformat, format, type, data);
         return;
     }
@@ -4971,8 +4971,8 @@ extern "C" void APIENTRY glClearNamedBufferData(GLuint buffer, GLenum internalfo
 }
 
 extern "C" void APIENTRY glClearNamedBufferSubData(GLuint buffer, GLenum internalformat, GLintptr offset, GLsizeiptr size, GLenum format, GLenum type, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedBufferSubData, "glClearNamedBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearNamedBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedBufferSubData, "glClearNamedBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearNamedBufferSubData) {
         fn(buffer, internalformat, offset, size, format, type, data);
         return;
     }
@@ -4980,32 +4980,32 @@ extern "C" void APIENTRY glClearNamedBufferSubData(GLuint buffer, GLenum interna
 }
 
 extern "C" void * APIENTRY glMapNamedBuffer(GLuint buffer, GLenum access) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMapNamedBuffer, "glMapNamedBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMapNamedBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMapNamedBuffer, "glMapNamedBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMapNamedBuffer) {
         return fn(buffer, access);
     }
     return appgl::unimplementedReturn<void *>(appgl::FunctionId::glMapNamedBuffer, "glMapNamedBuffer");
 }
 
 extern "C" void * APIENTRY glMapNamedBufferRange(GLuint buffer, GLintptr offset, GLsizeiptr length, GLbitfield access) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMapNamedBufferRange, "glMapNamedBufferRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMapNamedBufferRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMapNamedBufferRange, "glMapNamedBufferRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMapNamedBufferRange) {
         return fn(buffer, offset, length, access);
     }
     return appgl::unimplementedReturn<void *>(appgl::FunctionId::glMapNamedBufferRange, "glMapNamedBufferRange");
 }
 
 extern "C" GLboolean APIENTRY glUnmapNamedBuffer(GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUnmapNamedBuffer, "glUnmapNamedBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUnmapNamedBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUnmapNamedBuffer, "glUnmapNamedBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUnmapNamedBuffer) {
         return fn(buffer);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glUnmapNamedBuffer, "glUnmapNamedBuffer");
 }
 
 extern "C" void APIENTRY glFlushMappedNamedBufferRange(GLuint buffer, GLintptr offset, GLsizeiptr length) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFlushMappedNamedBufferRange, "glFlushMappedNamedBufferRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFlushMappedNamedBufferRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFlushMappedNamedBufferRange, "glFlushMappedNamedBufferRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFlushMappedNamedBufferRange) {
         fn(buffer, offset, length);
         return;
     }
@@ -5013,8 +5013,8 @@ extern "C" void APIENTRY glFlushMappedNamedBufferRange(GLuint buffer, GLintptr o
 }
 
 extern "C" void APIENTRY glGetNamedBufferParameteriv(GLuint buffer, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedBufferParameteriv, "glGetNamedBufferParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedBufferParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedBufferParameteriv, "glGetNamedBufferParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedBufferParameteriv) {
         fn(buffer, pname, params);
         return;
     }
@@ -5022,8 +5022,8 @@ extern "C" void APIENTRY glGetNamedBufferParameteriv(GLuint buffer, GLenum pname
 }
 
 extern "C" void APIENTRY glGetNamedBufferParameteri64v(GLuint buffer, GLenum pname, GLint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedBufferParameteri64v, "glGetNamedBufferParameteri64v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedBufferParameteri64v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedBufferParameteri64v, "glGetNamedBufferParameteri64v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedBufferParameteri64v) {
         fn(buffer, pname, params);
         return;
     }
@@ -5031,8 +5031,8 @@ extern "C" void APIENTRY glGetNamedBufferParameteri64v(GLuint buffer, GLenum pna
 }
 
 extern "C" void APIENTRY glGetNamedBufferPointerv(GLuint buffer, GLenum pname, void **params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedBufferPointerv, "glGetNamedBufferPointerv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedBufferPointerv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedBufferPointerv, "glGetNamedBufferPointerv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedBufferPointerv) {
         fn(buffer, pname, params);
         return;
     }
@@ -5040,8 +5040,8 @@ extern "C" void APIENTRY glGetNamedBufferPointerv(GLuint buffer, GLenum pname, v
 }
 
 extern "C" void APIENTRY glGetNamedBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr size, void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedBufferSubData, "glGetNamedBufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedBufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedBufferSubData, "glGetNamedBufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedBufferSubData) {
         fn(buffer, offset, size, data);
         return;
     }
@@ -5049,8 +5049,8 @@ extern "C" void APIENTRY glGetNamedBufferSubData(GLuint buffer, GLintptr offset,
 }
 
 extern "C" void APIENTRY glCreateFramebuffers(GLsizei n, GLuint *framebuffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateFramebuffers, "glCreateFramebuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateFramebuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateFramebuffers, "glCreateFramebuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateFramebuffers) {
         fn(n, framebuffers);
         return;
     }
@@ -5058,8 +5058,8 @@ extern "C" void APIENTRY glCreateFramebuffers(GLsizei n, GLuint *framebuffers) {
 }
 
 extern "C" void APIENTRY glNamedFramebufferRenderbuffer(GLuint framebuffer, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferRenderbuffer, "glNamedFramebufferRenderbuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferRenderbuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferRenderbuffer, "glNamedFramebufferRenderbuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferRenderbuffer) {
         fn(framebuffer, attachment, renderbuffertarget, renderbuffer);
         return;
     }
@@ -5067,8 +5067,8 @@ extern "C" void APIENTRY glNamedFramebufferRenderbuffer(GLuint framebuffer, GLen
 }
 
 extern "C" void APIENTRY glNamedFramebufferParameteri(GLuint framebuffer, GLenum pname, GLint param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferParameteri, "glNamedFramebufferParameteri");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferParameteri) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferParameteri, "glNamedFramebufferParameteri");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferParameteri) {
         fn(framebuffer, pname, param);
         return;
     }
@@ -5076,8 +5076,8 @@ extern "C" void APIENTRY glNamedFramebufferParameteri(GLuint framebuffer, GLenum
 }
 
 extern "C" void APIENTRY glNamedFramebufferTexture(GLuint framebuffer, GLenum attachment, GLuint texture, GLint level) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTexture, "glNamedFramebufferTexture");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferTexture) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTexture, "glNamedFramebufferTexture");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferTexture) {
         fn(framebuffer, attachment, texture, level);
         return;
     }
@@ -5085,8 +5085,8 @@ extern "C" void APIENTRY glNamedFramebufferTexture(GLuint framebuffer, GLenum at
 }
 
 extern "C" void APIENTRY glNamedFramebufferTextureLayer(GLuint framebuffer, GLenum attachment, GLuint texture, GLint level, GLint layer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTextureLayer, "glNamedFramebufferTextureLayer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferTextureLayer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTextureLayer, "glNamedFramebufferTextureLayer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferTextureLayer) {
         fn(framebuffer, attachment, texture, level, layer);
         return;
     }
@@ -5094,8 +5094,8 @@ extern "C" void APIENTRY glNamedFramebufferTextureLayer(GLuint framebuffer, GLen
 }
 
 extern "C" void APIENTRY glNamedFramebufferDrawBuffer(GLuint framebuffer, GLenum buf) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferDrawBuffer, "glNamedFramebufferDrawBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferDrawBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferDrawBuffer, "glNamedFramebufferDrawBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferDrawBuffer) {
         fn(framebuffer, buf);
         return;
     }
@@ -5103,8 +5103,8 @@ extern "C" void APIENTRY glNamedFramebufferDrawBuffer(GLuint framebuffer, GLenum
 }
 
 extern "C" void APIENTRY glNamedFramebufferDrawBuffers(GLuint framebuffer, GLsizei n, const GLenum *bufs) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferDrawBuffers, "glNamedFramebufferDrawBuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferDrawBuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferDrawBuffers, "glNamedFramebufferDrawBuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferDrawBuffers) {
         fn(framebuffer, n, bufs);
         return;
     }
@@ -5112,8 +5112,8 @@ extern "C" void APIENTRY glNamedFramebufferDrawBuffers(GLuint framebuffer, GLsiz
 }
 
 extern "C" void APIENTRY glNamedFramebufferReadBuffer(GLuint framebuffer, GLenum src) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferReadBuffer, "glNamedFramebufferReadBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferReadBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferReadBuffer, "glNamedFramebufferReadBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferReadBuffer) {
         fn(framebuffer, src);
         return;
     }
@@ -5121,8 +5121,8 @@ extern "C" void APIENTRY glNamedFramebufferReadBuffer(GLuint framebuffer, GLenum
 }
 
 extern "C" void APIENTRY glInvalidateNamedFramebufferData(GLuint framebuffer, GLsizei numAttachments, const GLenum *attachments) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateNamedFramebufferData, "glInvalidateNamedFramebufferData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glInvalidateNamedFramebufferData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateNamedFramebufferData, "glInvalidateNamedFramebufferData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glInvalidateNamedFramebufferData) {
         fn(framebuffer, numAttachments, attachments);
         return;
     }
@@ -5130,8 +5130,8 @@ extern "C" void APIENTRY glInvalidateNamedFramebufferData(GLuint framebuffer, GL
 }
 
 extern "C" void APIENTRY glInvalidateNamedFramebufferSubData(GLuint framebuffer, GLsizei numAttachments, const GLenum *attachments, GLint x, GLint y, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateNamedFramebufferSubData, "glInvalidateNamedFramebufferSubData");
-    if (auto fn = appgl::Runtime::shared().dispatch().glInvalidateNamedFramebufferSubData) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glInvalidateNamedFramebufferSubData, "glInvalidateNamedFramebufferSubData");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glInvalidateNamedFramebufferSubData) {
         fn(framebuffer, numAttachments, attachments, x, y, width, height);
         return;
     }
@@ -5139,8 +5139,8 @@ extern "C" void APIENTRY glInvalidateNamedFramebufferSubData(GLuint framebuffer,
 }
 
 extern "C" void APIENTRY glClearNamedFramebufferiv(GLuint framebuffer, GLenum buffer, GLint drawbuffer, const GLint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedFramebufferiv, "glClearNamedFramebufferiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearNamedFramebufferiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedFramebufferiv, "glClearNamedFramebufferiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearNamedFramebufferiv) {
         fn(framebuffer, buffer, drawbuffer, value);
         return;
     }
@@ -5148,8 +5148,8 @@ extern "C" void APIENTRY glClearNamedFramebufferiv(GLuint framebuffer, GLenum bu
 }
 
 extern "C" void APIENTRY glClearNamedFramebufferuiv(GLuint framebuffer, GLenum buffer, GLint drawbuffer, const GLuint *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedFramebufferuiv, "glClearNamedFramebufferuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearNamedFramebufferuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedFramebufferuiv, "glClearNamedFramebufferuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearNamedFramebufferuiv) {
         fn(framebuffer, buffer, drawbuffer, value);
         return;
     }
@@ -5157,8 +5157,8 @@ extern "C" void APIENTRY glClearNamedFramebufferuiv(GLuint framebuffer, GLenum b
 }
 
 extern "C" void APIENTRY glClearNamedFramebufferfv(GLuint framebuffer, GLenum buffer, GLint drawbuffer, const GLfloat *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedFramebufferfv, "glClearNamedFramebufferfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearNamedFramebufferfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedFramebufferfv, "glClearNamedFramebufferfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearNamedFramebufferfv) {
         fn(framebuffer, buffer, drawbuffer, value);
         return;
     }
@@ -5166,8 +5166,8 @@ extern "C" void APIENTRY glClearNamedFramebufferfv(GLuint framebuffer, GLenum bu
 }
 
 extern "C" void APIENTRY glClearNamedFramebufferfi(GLuint framebuffer, GLenum buffer, GLint drawbuffer, GLfloat depth, GLint stencil) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedFramebufferfi, "glClearNamedFramebufferfi");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearNamedFramebufferfi) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearNamedFramebufferfi, "glClearNamedFramebufferfi");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearNamedFramebufferfi) {
         fn(framebuffer, buffer, drawbuffer, depth, stencil);
         return;
     }
@@ -5175,8 +5175,8 @@ extern "C" void APIENTRY glClearNamedFramebufferfi(GLuint framebuffer, GLenum bu
 }
 
 extern "C" void APIENTRY glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuffer, GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlitNamedFramebuffer, "glBlitNamedFramebuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlitNamedFramebuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlitNamedFramebuffer, "glBlitNamedFramebuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlitNamedFramebuffer) {
         fn(readFramebuffer, drawFramebuffer, srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
         return;
     }
@@ -5184,16 +5184,16 @@ extern "C" void APIENTRY glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint d
 }
 
 extern "C" GLenum APIENTRY glCheckNamedFramebufferStatus(GLuint framebuffer, GLenum target) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCheckNamedFramebufferStatus, "glCheckNamedFramebufferStatus");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCheckNamedFramebufferStatus) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCheckNamedFramebufferStatus, "glCheckNamedFramebufferStatus");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCheckNamedFramebufferStatus) {
         return fn(framebuffer, target);
     }
     return appgl::unimplementedReturn<GLenum>(appgl::FunctionId::glCheckNamedFramebufferStatus, "glCheckNamedFramebufferStatus");
 }
 
 extern "C" void APIENTRY glGetNamedFramebufferParameteriv(GLuint framebuffer, GLenum pname, GLint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedFramebufferParameteriv, "glGetNamedFramebufferParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedFramebufferParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedFramebufferParameteriv, "glGetNamedFramebufferParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedFramebufferParameteriv) {
         fn(framebuffer, pname, param);
         return;
     }
@@ -5201,8 +5201,8 @@ extern "C" void APIENTRY glGetNamedFramebufferParameteriv(GLuint framebuffer, GL
 }
 
 extern "C" void APIENTRY glGetNamedFramebufferAttachmentParameteriv(GLuint framebuffer, GLenum attachment, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedFramebufferAttachmentParameteriv, "glGetNamedFramebufferAttachmentParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedFramebufferAttachmentParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedFramebufferAttachmentParameteriv, "glGetNamedFramebufferAttachmentParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedFramebufferAttachmentParameteriv) {
         fn(framebuffer, attachment, pname, params);
         return;
     }
@@ -5210,8 +5210,8 @@ extern "C" void APIENTRY glGetNamedFramebufferAttachmentParameteriv(GLuint frame
 }
 
 extern "C" void APIENTRY glCreateRenderbuffers(GLsizei n, GLuint *renderbuffers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateRenderbuffers, "glCreateRenderbuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateRenderbuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateRenderbuffers, "glCreateRenderbuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateRenderbuffers) {
         fn(n, renderbuffers);
         return;
     }
@@ -5219,8 +5219,8 @@ extern "C" void APIENTRY glCreateRenderbuffers(GLsizei n, GLuint *renderbuffers)
 }
 
 extern "C" void APIENTRY glNamedRenderbufferStorage(GLuint renderbuffer, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorage, "glNamedRenderbufferStorage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedRenderbufferStorage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorage, "glNamedRenderbufferStorage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedRenderbufferStorage) {
         fn(renderbuffer, internalformat, width, height);
         return;
     }
@@ -5228,8 +5228,8 @@ extern "C" void APIENTRY glNamedRenderbufferStorage(GLuint renderbuffer, GLenum 
 }
 
 extern "C" void APIENTRY glNamedRenderbufferStorageMultisample(GLuint renderbuffer, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorageMultisample, "glNamedRenderbufferStorageMultisample");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedRenderbufferStorageMultisample) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorageMultisample, "glNamedRenderbufferStorageMultisample");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedRenderbufferStorageMultisample) {
         fn(renderbuffer, samples, internalformat, width, height);
         return;
     }
@@ -5237,8 +5237,8 @@ extern "C" void APIENTRY glNamedRenderbufferStorageMultisample(GLuint renderbuff
 }
 
 extern "C" void APIENTRY glGetNamedRenderbufferParameteriv(GLuint renderbuffer, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedRenderbufferParameteriv, "glGetNamedRenderbufferParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedRenderbufferParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedRenderbufferParameteriv, "glGetNamedRenderbufferParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedRenderbufferParameteriv) {
         fn(renderbuffer, pname, params);
         return;
     }
@@ -5246,8 +5246,8 @@ extern "C" void APIENTRY glGetNamedRenderbufferParameteriv(GLuint renderbuffer, 
 }
 
 extern "C" void APIENTRY glCreateTextures(GLenum target, GLsizei n, GLuint *textures) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateTextures, "glCreateTextures");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateTextures) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateTextures, "glCreateTextures");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateTextures) {
         fn(target, n, textures);
         return;
     }
@@ -5255,8 +5255,8 @@ extern "C" void APIENTRY glCreateTextures(GLenum target, GLsizei n, GLuint *text
 }
 
 extern "C" void APIENTRY glTextureBuffer(GLuint texture, GLenum internalformat, GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureBuffer, "glTextureBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureBuffer, "glTextureBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureBuffer) {
         fn(texture, internalformat, buffer);
         return;
     }
@@ -5264,8 +5264,8 @@ extern "C" void APIENTRY glTextureBuffer(GLuint texture, GLenum internalformat, 
 }
 
 extern "C" void APIENTRY glTextureBufferRange(GLuint texture, GLenum internalformat, GLuint buffer, GLintptr offset, GLsizeiptr size) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureBufferRange, "glTextureBufferRange");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureBufferRange) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureBufferRange, "glTextureBufferRange");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureBufferRange) {
         fn(texture, internalformat, buffer, offset, size);
         return;
     }
@@ -5273,8 +5273,8 @@ extern "C" void APIENTRY glTextureBufferRange(GLuint texture, GLenum internalfor
 }
 
 extern "C" void APIENTRY glTextureStorage1D(GLuint texture, GLsizei levels, GLenum internalformat, GLsizei width) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage1D, "glTextureStorage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage1D, "glTextureStorage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorage1D) {
         fn(texture, levels, internalformat, width);
         return;
     }
@@ -5282,8 +5282,8 @@ extern "C" void APIENTRY glTextureStorage1D(GLuint texture, GLsizei levels, GLen
 }
 
 extern "C" void APIENTRY glTextureStorage2D(GLuint texture, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage2D, "glTextureStorage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage2D, "glTextureStorage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorage2D) {
         fn(texture, levels, internalformat, width, height);
         return;
     }
@@ -5291,8 +5291,8 @@ extern "C" void APIENTRY glTextureStorage2D(GLuint texture, GLsizei levels, GLen
 }
 
 extern "C" void APIENTRY glTextureStorage3D(GLuint texture, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage3D, "glTextureStorage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage3D, "glTextureStorage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorage3D) {
         fn(texture, levels, internalformat, width, height, depth);
         return;
     }
@@ -5300,8 +5300,8 @@ extern "C" void APIENTRY glTextureStorage3D(GLuint texture, GLsizei levels, GLen
 }
 
 extern "C" void APIENTRY glTextureStorage2DMultisample(GLuint texture, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height, GLboolean fixedsamplelocations) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage2DMultisample, "glTextureStorage2DMultisample");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorage2DMultisample) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage2DMultisample, "glTextureStorage2DMultisample");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorage2DMultisample) {
         fn(texture, samples, internalformat, width, height, fixedsamplelocations);
         return;
     }
@@ -5309,8 +5309,8 @@ extern "C" void APIENTRY glTextureStorage2DMultisample(GLuint texture, GLsizei s
 }
 
 extern "C" void APIENTRY glTextureStorage3DMultisample(GLuint texture, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedsamplelocations) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage3DMultisample, "glTextureStorage3DMultisample");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorage3DMultisample) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorage3DMultisample, "glTextureStorage3DMultisample");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorage3DMultisample) {
         fn(texture, samples, internalformat, width, height, depth, fixedsamplelocations);
         return;
     }
@@ -5318,8 +5318,8 @@ extern "C" void APIENTRY glTextureStorage3DMultisample(GLuint texture, GLsizei s
 }
 
 extern "C" void APIENTRY glTextureSubImage1D(GLuint texture, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureSubImage1D, "glTextureSubImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureSubImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureSubImage1D, "glTextureSubImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureSubImage1D) {
         fn(texture, level, xoffset, width, format, type, pixels);
         return;
     }
@@ -5327,8 +5327,8 @@ extern "C" void APIENTRY glTextureSubImage1D(GLuint texture, GLint level, GLint 
 }
 
 extern "C" void APIENTRY glTextureSubImage2D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureSubImage2D, "glTextureSubImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureSubImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureSubImage2D, "glTextureSubImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureSubImage2D) {
         fn(texture, level, xoffset, yoffset, width, height, format, type, pixels);
         return;
     }
@@ -5336,8 +5336,8 @@ extern "C" void APIENTRY glTextureSubImage2D(GLuint texture, GLint level, GLint 
 }
 
 extern "C" void APIENTRY glTextureSubImage3D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureSubImage3D, "glTextureSubImage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureSubImage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureSubImage3D, "glTextureSubImage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureSubImage3D) {
         fn(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
         return;
     }
@@ -5345,8 +5345,8 @@ extern "C" void APIENTRY glTextureSubImage3D(GLuint texture, GLint level, GLint 
 }
 
 extern "C" void APIENTRY glCompressedTextureSubImage1D(GLuint texture, GLint level, GLint xoffset, GLsizei width, GLenum format, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTextureSubImage1D, "glCompressedTextureSubImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTextureSubImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTextureSubImage1D, "glCompressedTextureSubImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTextureSubImage1D) {
         fn(texture, level, xoffset, width, format, imageSize, data);
         return;
     }
@@ -5354,8 +5354,8 @@ extern "C" void APIENTRY glCompressedTextureSubImage1D(GLuint texture, GLint lev
 }
 
 extern "C" void APIENTRY glCompressedTextureSubImage2D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTextureSubImage2D, "glCompressedTextureSubImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTextureSubImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTextureSubImage2D, "glCompressedTextureSubImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTextureSubImage2D) {
         fn(texture, level, xoffset, yoffset, width, height, format, imageSize, data);
         return;
     }
@@ -5363,8 +5363,8 @@ extern "C" void APIENTRY glCompressedTextureSubImage2D(GLuint texture, GLint lev
 }
 
 extern "C" void APIENTRY glCompressedTextureSubImage3D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTextureSubImage3D, "glCompressedTextureSubImage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCompressedTextureSubImage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCompressedTextureSubImage3D, "glCompressedTextureSubImage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCompressedTextureSubImage3D) {
         fn(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, data);
         return;
     }
@@ -5372,8 +5372,8 @@ extern "C" void APIENTRY glCompressedTextureSubImage3D(GLuint texture, GLint lev
 }
 
 extern "C" void APIENTRY glCopyTextureSubImage1D(GLuint texture, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTextureSubImage1D, "glCopyTextureSubImage1D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyTextureSubImage1D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTextureSubImage1D, "glCopyTextureSubImage1D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyTextureSubImage1D) {
         fn(texture, level, xoffset, x, y, width);
         return;
     }
@@ -5381,8 +5381,8 @@ extern "C" void APIENTRY glCopyTextureSubImage1D(GLuint texture, GLint level, GL
 }
 
 extern "C" void APIENTRY glCopyTextureSubImage2D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTextureSubImage2D, "glCopyTextureSubImage2D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyTextureSubImage2D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTextureSubImage2D, "glCopyTextureSubImage2D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyTextureSubImage2D) {
         fn(texture, level, xoffset, yoffset, x, y, width, height);
         return;
     }
@@ -5390,8 +5390,8 @@ extern "C" void APIENTRY glCopyTextureSubImage2D(GLuint texture, GLint level, GL
 }
 
 extern "C" void APIENTRY glCopyTextureSubImage3D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLint x, GLint y, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTextureSubImage3D, "glCopyTextureSubImage3D");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCopyTextureSubImage3D) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCopyTextureSubImage3D, "glCopyTextureSubImage3D");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCopyTextureSubImage3D) {
         fn(texture, level, xoffset, yoffset, zoffset, x, y, width, height);
         return;
     }
@@ -5399,8 +5399,8 @@ extern "C" void APIENTRY glCopyTextureSubImage3D(GLuint texture, GLint level, GL
 }
 
 extern "C" void APIENTRY glTextureParameterf(GLuint texture, GLenum pname, GLfloat param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameterf, "glTextureParameterf");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureParameterf) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameterf, "glTextureParameterf");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureParameterf) {
         fn(texture, pname, param);
         return;
     }
@@ -5408,8 +5408,8 @@ extern "C" void APIENTRY glTextureParameterf(GLuint texture, GLenum pname, GLflo
 }
 
 extern "C" void APIENTRY glTextureParameterfv(GLuint texture, GLenum pname, const GLfloat *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameterfv, "glTextureParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameterfv, "glTextureParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureParameterfv) {
         fn(texture, pname, param);
         return;
     }
@@ -5417,8 +5417,8 @@ extern "C" void APIENTRY glTextureParameterfv(GLuint texture, GLenum pname, cons
 }
 
 extern "C" void APIENTRY glTextureParameteri(GLuint texture, GLenum pname, GLint param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameteri, "glTextureParameteri");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureParameteri) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameteri, "glTextureParameteri");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureParameteri) {
         fn(texture, pname, param);
         return;
     }
@@ -5426,8 +5426,8 @@ extern "C" void APIENTRY glTextureParameteri(GLuint texture, GLenum pname, GLint
 }
 
 extern "C" void APIENTRY glTextureParameterIiv(GLuint texture, GLenum pname, const GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameterIiv, "glTextureParameterIiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureParameterIiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameterIiv, "glTextureParameterIiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureParameterIiv) {
         fn(texture, pname, params);
         return;
     }
@@ -5435,8 +5435,8 @@ extern "C" void APIENTRY glTextureParameterIiv(GLuint texture, GLenum pname, con
 }
 
 extern "C" void APIENTRY glTextureParameterIuiv(GLuint texture, GLenum pname, const GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameterIuiv, "glTextureParameterIuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureParameterIuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameterIuiv, "glTextureParameterIuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureParameterIuiv) {
         fn(texture, pname, params);
         return;
     }
@@ -5444,8 +5444,8 @@ extern "C" void APIENTRY glTextureParameterIuiv(GLuint texture, GLenum pname, co
 }
 
 extern "C" void APIENTRY glTextureParameteriv(GLuint texture, GLenum pname, const GLint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameteriv, "glTextureParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureParameteriv, "glTextureParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureParameteriv) {
         fn(texture, pname, param);
         return;
     }
@@ -5453,8 +5453,8 @@ extern "C" void APIENTRY glTextureParameteriv(GLuint texture, GLenum pname, cons
 }
 
 extern "C" void APIENTRY glGenerateTextureMipmap(GLuint texture) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenerateTextureMipmap, "glGenerateTextureMipmap");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenerateTextureMipmap) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenerateTextureMipmap, "glGenerateTextureMipmap");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenerateTextureMipmap) {
         fn(texture);
         return;
     }
@@ -5462,8 +5462,8 @@ extern "C" void APIENTRY glGenerateTextureMipmap(GLuint texture) {
 }
 
 extern "C" void APIENTRY glBindTextureUnit(GLuint unit, GLuint texture) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindTextureUnit, "glBindTextureUnit");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindTextureUnit) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindTextureUnit, "glBindTextureUnit");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindTextureUnit) {
         fn(unit, texture);
         return;
     }
@@ -5471,8 +5471,8 @@ extern "C" void APIENTRY glBindTextureUnit(GLuint unit, GLuint texture) {
 }
 
 extern "C" void APIENTRY glGetTextureImage(GLuint texture, GLint level, GLenum format, GLenum type, GLsizei bufSize, void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureImage, "glGetTextureImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureImage, "glGetTextureImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureImage) {
         fn(texture, level, format, type, bufSize, pixels);
         return;
     }
@@ -5480,8 +5480,8 @@ extern "C" void APIENTRY glGetTextureImage(GLuint texture, GLint level, GLenum f
 }
 
 extern "C" void APIENTRY glGetCompressedTextureImage(GLuint texture, GLint level, GLsizei bufSize, void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetCompressedTextureImage, "glGetCompressedTextureImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetCompressedTextureImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetCompressedTextureImage, "glGetCompressedTextureImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetCompressedTextureImage) {
         fn(texture, level, bufSize, pixels);
         return;
     }
@@ -5489,8 +5489,8 @@ extern "C" void APIENTRY glGetCompressedTextureImage(GLuint texture, GLint level
 }
 
 extern "C" void APIENTRY glGetTextureLevelParameterfv(GLuint texture, GLint level, GLenum pname, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureLevelParameterfv, "glGetTextureLevelParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureLevelParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureLevelParameterfv, "glGetTextureLevelParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureLevelParameterfv) {
         fn(texture, level, pname, params);
         return;
     }
@@ -5498,8 +5498,8 @@ extern "C" void APIENTRY glGetTextureLevelParameterfv(GLuint texture, GLint leve
 }
 
 extern "C" void APIENTRY glGetTextureLevelParameteriv(GLuint texture, GLint level, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureLevelParameteriv, "glGetTextureLevelParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureLevelParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureLevelParameteriv, "glGetTextureLevelParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureLevelParameteriv) {
         fn(texture, level, pname, params);
         return;
     }
@@ -5507,8 +5507,8 @@ extern "C" void APIENTRY glGetTextureLevelParameteriv(GLuint texture, GLint leve
 }
 
 extern "C" void APIENTRY glGetTextureParameterfv(GLuint texture, GLenum pname, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureParameterfv, "glGetTextureParameterfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureParameterfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureParameterfv, "glGetTextureParameterfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureParameterfv) {
         fn(texture, pname, params);
         return;
     }
@@ -5516,8 +5516,8 @@ extern "C" void APIENTRY glGetTextureParameterfv(GLuint texture, GLenum pname, G
 }
 
 extern "C" void APIENTRY glGetTextureParameterIiv(GLuint texture, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureParameterIiv, "glGetTextureParameterIiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureParameterIiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureParameterIiv, "glGetTextureParameterIiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureParameterIiv) {
         fn(texture, pname, params);
         return;
     }
@@ -5525,8 +5525,8 @@ extern "C" void APIENTRY glGetTextureParameterIiv(GLuint texture, GLenum pname, 
 }
 
 extern "C" void APIENTRY glGetTextureParameterIuiv(GLuint texture, GLenum pname, GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureParameterIuiv, "glGetTextureParameterIuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureParameterIuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureParameterIuiv, "glGetTextureParameterIuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureParameterIuiv) {
         fn(texture, pname, params);
         return;
     }
@@ -5534,8 +5534,8 @@ extern "C" void APIENTRY glGetTextureParameterIuiv(GLuint texture, GLenum pname,
 }
 
 extern "C" void APIENTRY glGetTextureParameteriv(GLuint texture, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureParameteriv, "glGetTextureParameteriv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureParameteriv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureParameteriv, "glGetTextureParameteriv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureParameteriv) {
         fn(texture, pname, params);
         return;
     }
@@ -5543,8 +5543,8 @@ extern "C" void APIENTRY glGetTextureParameteriv(GLuint texture, GLenum pname, G
 }
 
 extern "C" void APIENTRY glCreateVertexArrays(GLsizei n, GLuint *arrays) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateVertexArrays, "glCreateVertexArrays");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateVertexArrays) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateVertexArrays, "glCreateVertexArrays");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateVertexArrays) {
         fn(n, arrays);
         return;
     }
@@ -5552,8 +5552,8 @@ extern "C" void APIENTRY glCreateVertexArrays(GLsizei n, GLuint *arrays) {
 }
 
 extern "C" void APIENTRY glDisableVertexArrayAttrib(GLuint vaobj, GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDisableVertexArrayAttrib, "glDisableVertexArrayAttrib");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDisableVertexArrayAttrib) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDisableVertexArrayAttrib, "glDisableVertexArrayAttrib");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDisableVertexArrayAttrib) {
         fn(vaobj, index);
         return;
     }
@@ -5561,8 +5561,8 @@ extern "C" void APIENTRY glDisableVertexArrayAttrib(GLuint vaobj, GLuint index) 
 }
 
 extern "C" void APIENTRY glEnableVertexArrayAttrib(GLuint vaobj, GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEnableVertexArrayAttrib, "glEnableVertexArrayAttrib");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEnableVertexArrayAttrib) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEnableVertexArrayAttrib, "glEnableVertexArrayAttrib");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEnableVertexArrayAttrib) {
         fn(vaobj, index);
         return;
     }
@@ -5570,8 +5570,8 @@ extern "C" void APIENTRY glEnableVertexArrayAttrib(GLuint vaobj, GLuint index) {
 }
 
 extern "C" void APIENTRY glVertexArrayElementBuffer(GLuint vaobj, GLuint buffer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayElementBuffer, "glVertexArrayElementBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayElementBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayElementBuffer, "glVertexArrayElementBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayElementBuffer) {
         fn(vaobj, buffer);
         return;
     }
@@ -5579,8 +5579,8 @@ extern "C" void APIENTRY glVertexArrayElementBuffer(GLuint vaobj, GLuint buffer)
 }
 
 extern "C" void APIENTRY glVertexArrayVertexBuffer(GLuint vaobj, GLuint bindingindex, GLuint buffer, GLintptr offset, GLsizei stride) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayVertexBuffer, "glVertexArrayVertexBuffer");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayVertexBuffer) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayVertexBuffer, "glVertexArrayVertexBuffer");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayVertexBuffer) {
         fn(vaobj, bindingindex, buffer, offset, stride);
         return;
     }
@@ -5588,8 +5588,8 @@ extern "C" void APIENTRY glVertexArrayVertexBuffer(GLuint vaobj, GLuint bindingi
 }
 
 extern "C" void APIENTRY glVertexArrayVertexBuffers(GLuint vaobj, GLuint first, GLsizei count, const GLuint *buffers, const GLintptr *offsets, const GLsizei *strides) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayVertexBuffers, "glVertexArrayVertexBuffers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayVertexBuffers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayVertexBuffers, "glVertexArrayVertexBuffers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayVertexBuffers) {
         fn(vaobj, first, count, buffers, offsets, strides);
         return;
     }
@@ -5597,8 +5597,8 @@ extern "C" void APIENTRY glVertexArrayVertexBuffers(GLuint vaobj, GLuint first, 
 }
 
 extern "C" void APIENTRY glVertexArrayAttribBinding(GLuint vaobj, GLuint attribindex, GLuint bindingindex) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayAttribBinding, "glVertexArrayAttribBinding");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayAttribBinding) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayAttribBinding, "glVertexArrayAttribBinding");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayAttribBinding) {
         fn(vaobj, attribindex, bindingindex);
         return;
     }
@@ -5606,8 +5606,8 @@ extern "C" void APIENTRY glVertexArrayAttribBinding(GLuint vaobj, GLuint attribi
 }
 
 extern "C" void APIENTRY glVertexArrayAttribFormat(GLuint vaobj, GLuint attribindex, GLint size, GLenum type, GLboolean normalized, GLuint relativeoffset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayAttribFormat, "glVertexArrayAttribFormat");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayAttribFormat) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayAttribFormat, "glVertexArrayAttribFormat");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayAttribFormat) {
         fn(vaobj, attribindex, size, type, normalized, relativeoffset);
         return;
     }
@@ -5615,8 +5615,8 @@ extern "C" void APIENTRY glVertexArrayAttribFormat(GLuint vaobj, GLuint attribin
 }
 
 extern "C" void APIENTRY glVertexArrayAttribIFormat(GLuint vaobj, GLuint attribindex, GLint size, GLenum type, GLuint relativeoffset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayAttribIFormat, "glVertexArrayAttribIFormat");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayAttribIFormat) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayAttribIFormat, "glVertexArrayAttribIFormat");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayAttribIFormat) {
         fn(vaobj, attribindex, size, type, relativeoffset);
         return;
     }
@@ -5624,8 +5624,8 @@ extern "C" void APIENTRY glVertexArrayAttribIFormat(GLuint vaobj, GLuint attribi
 }
 
 extern "C" void APIENTRY glVertexArrayAttribLFormat(GLuint vaobj, GLuint attribindex, GLint size, GLenum type, GLuint relativeoffset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayAttribLFormat, "glVertexArrayAttribLFormat");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayAttribLFormat) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayAttribLFormat, "glVertexArrayAttribLFormat");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayAttribLFormat) {
         fn(vaobj, attribindex, size, type, relativeoffset);
         return;
     }
@@ -5633,8 +5633,8 @@ extern "C" void APIENTRY glVertexArrayAttribLFormat(GLuint vaobj, GLuint attribi
 }
 
 extern "C" void APIENTRY glVertexArrayBindingDivisor(GLuint vaobj, GLuint bindingindex, GLuint divisor) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayBindingDivisor, "glVertexArrayBindingDivisor");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayBindingDivisor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayBindingDivisor, "glVertexArrayBindingDivisor");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayBindingDivisor) {
         fn(vaobj, bindingindex, divisor);
         return;
     }
@@ -5642,8 +5642,8 @@ extern "C" void APIENTRY glVertexArrayBindingDivisor(GLuint vaobj, GLuint bindin
 }
 
 extern "C" void APIENTRY glGetVertexArrayiv(GLuint vaobj, GLenum pname, GLint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexArrayiv, "glGetVertexArrayiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexArrayiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexArrayiv, "glGetVertexArrayiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexArrayiv) {
         fn(vaobj, pname, param);
         return;
     }
@@ -5651,8 +5651,8 @@ extern "C" void APIENTRY glGetVertexArrayiv(GLuint vaobj, GLenum pname, GLint *p
 }
 
 extern "C" void APIENTRY glGetVertexArrayIndexediv(GLuint vaobj, GLuint index, GLenum pname, GLint *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexArrayIndexediv, "glGetVertexArrayIndexediv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexArrayIndexediv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexArrayIndexediv, "glGetVertexArrayIndexediv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexArrayIndexediv) {
         fn(vaobj, index, pname, param);
         return;
     }
@@ -5660,8 +5660,8 @@ extern "C" void APIENTRY glGetVertexArrayIndexediv(GLuint vaobj, GLuint index, G
 }
 
 extern "C" void APIENTRY glGetVertexArrayIndexed64iv(GLuint vaobj, GLuint index, GLenum pname, GLint64 *param) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexArrayIndexed64iv, "glGetVertexArrayIndexed64iv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexArrayIndexed64iv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexArrayIndexed64iv, "glGetVertexArrayIndexed64iv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexArrayIndexed64iv) {
         fn(vaobj, index, pname, param);
         return;
     }
@@ -5669,8 +5669,8 @@ extern "C" void APIENTRY glGetVertexArrayIndexed64iv(GLuint vaobj, GLuint index,
 }
 
 extern "C" void APIENTRY glCreateSamplers(GLsizei n, GLuint *samplers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateSamplers, "glCreateSamplers");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateSamplers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateSamplers, "glCreateSamplers");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateSamplers) {
         fn(n, samplers);
         return;
     }
@@ -5678,8 +5678,8 @@ extern "C" void APIENTRY glCreateSamplers(GLsizei n, GLuint *samplers) {
 }
 
 extern "C" void APIENTRY glCreateProgramPipelines(GLsizei n, GLuint *pipelines) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateProgramPipelines, "glCreateProgramPipelines");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateProgramPipelines) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateProgramPipelines, "glCreateProgramPipelines");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateProgramPipelines) {
         fn(n, pipelines);
         return;
     }
@@ -5687,8 +5687,8 @@ extern "C" void APIENTRY glCreateProgramPipelines(GLsizei n, GLuint *pipelines) 
 }
 
 extern "C" void APIENTRY glCreateQueries(GLenum target, GLsizei n, GLuint *ids) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateQueries, "glCreateQueries");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateQueries) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateQueries, "glCreateQueries");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateQueries) {
         fn(target, n, ids);
         return;
     }
@@ -5696,8 +5696,8 @@ extern "C" void APIENTRY glCreateQueries(GLenum target, GLsizei n, GLuint *ids) 
 }
 
 extern "C" void APIENTRY glGetQueryBufferObjecti64v(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryBufferObjecti64v, "glGetQueryBufferObjecti64v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryBufferObjecti64v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryBufferObjecti64v, "glGetQueryBufferObjecti64v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryBufferObjecti64v) {
         fn(id, buffer, pname, offset);
         return;
     }
@@ -5705,8 +5705,8 @@ extern "C" void APIENTRY glGetQueryBufferObjecti64v(GLuint id, GLuint buffer, GL
 }
 
 extern "C" void APIENTRY glGetQueryBufferObjectiv(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryBufferObjectiv, "glGetQueryBufferObjectiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryBufferObjectiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryBufferObjectiv, "glGetQueryBufferObjectiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryBufferObjectiv) {
         fn(id, buffer, pname, offset);
         return;
     }
@@ -5714,8 +5714,8 @@ extern "C" void APIENTRY glGetQueryBufferObjectiv(GLuint id, GLuint buffer, GLen
 }
 
 extern "C" void APIENTRY glGetQueryBufferObjectui64v(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryBufferObjectui64v, "glGetQueryBufferObjectui64v");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryBufferObjectui64v) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryBufferObjectui64v, "glGetQueryBufferObjectui64v");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryBufferObjectui64v) {
         fn(id, buffer, pname, offset);
         return;
     }
@@ -5723,8 +5723,8 @@ extern "C" void APIENTRY glGetQueryBufferObjectui64v(GLuint id, GLuint buffer, G
 }
 
 extern "C" void APIENTRY glGetQueryBufferObjectuiv(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryBufferObjectuiv, "glGetQueryBufferObjectuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetQueryBufferObjectuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetQueryBufferObjectuiv, "glGetQueryBufferObjectuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetQueryBufferObjectuiv) {
         fn(id, buffer, pname, offset);
         return;
     }
@@ -5732,8 +5732,8 @@ extern "C" void APIENTRY glGetQueryBufferObjectuiv(GLuint id, GLuint buffer, GLe
 }
 
 extern "C" void APIENTRY glMemoryBarrierByRegion(GLbitfield barriers) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMemoryBarrierByRegion, "glMemoryBarrierByRegion");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMemoryBarrierByRegion) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMemoryBarrierByRegion, "glMemoryBarrierByRegion");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMemoryBarrierByRegion) {
         fn(barriers);
         return;
     }
@@ -5741,8 +5741,8 @@ extern "C" void APIENTRY glMemoryBarrierByRegion(GLbitfield barriers) {
 }
 
 extern "C" void APIENTRY glGetTextureSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, GLsizei bufSize, void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureSubImage, "glGetTextureSubImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureSubImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureSubImage, "glGetTextureSubImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureSubImage) {
         fn(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, bufSize, pixels);
         return;
     }
@@ -5750,8 +5750,8 @@ extern "C" void APIENTRY glGetTextureSubImage(GLuint texture, GLint level, GLint
 }
 
 extern "C" void APIENTRY glGetCompressedTextureSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLsizei bufSize, void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetCompressedTextureSubImage, "glGetCompressedTextureSubImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetCompressedTextureSubImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetCompressedTextureSubImage, "glGetCompressedTextureSubImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetCompressedTextureSubImage) {
         fn(texture, level, xoffset, yoffset, zoffset, width, height, depth, bufSize, pixels);
         return;
     }
@@ -5759,16 +5759,16 @@ extern "C" void APIENTRY glGetCompressedTextureSubImage(GLuint texture, GLint le
 }
 
 extern "C" GLenum APIENTRY glGetGraphicsResetStatus(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetGraphicsResetStatus, "glGetGraphicsResetStatus");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetGraphicsResetStatus) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetGraphicsResetStatus, "glGetGraphicsResetStatus");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetGraphicsResetStatus) {
         return fn();
     }
     return appgl::unimplementedReturn<GLenum>(appgl::FunctionId::glGetGraphicsResetStatus, "glGetGraphicsResetStatus");
 }
 
 extern "C" void APIENTRY glGetnCompressedTexImage(GLenum target, GLint lod, GLsizei bufSize, void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnCompressedTexImage, "glGetnCompressedTexImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetnCompressedTexImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnCompressedTexImage, "glGetnCompressedTexImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetnCompressedTexImage) {
         fn(target, lod, bufSize, pixels);
         return;
     }
@@ -5776,8 +5776,8 @@ extern "C" void APIENTRY glGetnCompressedTexImage(GLenum target, GLint lod, GLsi
 }
 
 extern "C" void APIENTRY glGetnTexImage(GLenum target, GLint level, GLenum format, GLenum type, GLsizei bufSize, void *pixels) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnTexImage, "glGetnTexImage");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetnTexImage) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnTexImage, "glGetnTexImage");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetnTexImage) {
         fn(target, level, format, type, bufSize, pixels);
         return;
     }
@@ -5785,8 +5785,8 @@ extern "C" void APIENTRY glGetnTexImage(GLenum target, GLint level, GLenum forma
 }
 
 extern "C" void APIENTRY glGetnUniformdv(GLuint program, GLint location, GLsizei bufSize, GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformdv, "glGetnUniformdv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetnUniformdv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformdv, "glGetnUniformdv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetnUniformdv) {
         fn(program, location, bufSize, params);
         return;
     }
@@ -5794,8 +5794,8 @@ extern "C" void APIENTRY glGetnUniformdv(GLuint program, GLint location, GLsizei
 }
 
 extern "C" void APIENTRY glGetnUniformfv(GLuint program, GLint location, GLsizei bufSize, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformfv, "glGetnUniformfv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetnUniformfv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformfv, "glGetnUniformfv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetnUniformfv) {
         fn(program, location, bufSize, params);
         return;
     }
@@ -5803,8 +5803,8 @@ extern "C" void APIENTRY glGetnUniformfv(GLuint program, GLint location, GLsizei
 }
 
 extern "C" void APIENTRY glGetnUniformiv(GLuint program, GLint location, GLsizei bufSize, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformiv, "glGetnUniformiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetnUniformiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformiv, "glGetnUniformiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetnUniformiv) {
         fn(program, location, bufSize, params);
         return;
     }
@@ -5812,8 +5812,8 @@ extern "C" void APIENTRY glGetnUniformiv(GLuint program, GLint location, GLsizei
 }
 
 extern "C" void APIENTRY glGetnUniformuiv(GLuint program, GLint location, GLsizei bufSize, GLuint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformuiv, "glGetnUniformuiv");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetnUniformuiv) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformuiv, "glGetnUniformuiv");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetnUniformuiv) {
         fn(program, location, bufSize, params);
         return;
     }
@@ -5821,8 +5821,8 @@ extern "C" void APIENTRY glGetnUniformuiv(GLuint program, GLint location, GLsize
 }
 
 extern "C" void APIENTRY glReadnPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLsizei bufSize, void *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glReadnPixels, "glReadnPixels");
-    if (auto fn = appgl::Runtime::shared().dispatch().glReadnPixels) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glReadnPixels, "glReadnPixels");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glReadnPixels) {
         fn(x, y, width, height, format, type, bufSize, data);
         return;
     }
@@ -5830,8 +5830,8 @@ extern "C" void APIENTRY glReadnPixels(GLint x, GLint y, GLsizei width, GLsizei 
 }
 
 extern "C" void APIENTRY glTextureBarrier(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureBarrier, "glTextureBarrier");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureBarrier) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureBarrier, "glTextureBarrier");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureBarrier) {
         fn();
         return;
     }
@@ -5839,8 +5839,8 @@ extern "C" void APIENTRY glTextureBarrier(void) {
 }
 
 extern "C" void APIENTRY glSpecializeShader(GLuint shader, const GLchar *pEntryPoint, GLuint numSpecializationConstants, const GLuint *pConstantIndex, const GLuint *pConstantValue) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSpecializeShader, "glSpecializeShader");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSpecializeShader) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSpecializeShader, "glSpecializeShader");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSpecializeShader) {
         fn(shader, pEntryPoint, numSpecializationConstants, pConstantIndex, pConstantValue);
         return;
     }
@@ -5848,8 +5848,8 @@ extern "C" void APIENTRY glSpecializeShader(GLuint shader, const GLchar *pEntryP
 }
 
 extern "C" void APIENTRY glMultiDrawArraysIndirectCount(GLenum mode, const void *indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawArraysIndirectCount, "glMultiDrawArraysIndirectCount");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawArraysIndirectCount) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawArraysIndirectCount, "glMultiDrawArraysIndirectCount");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawArraysIndirectCount) {
         fn(mode, indirect, drawcount, maxdrawcount, stride);
         return;
     }
@@ -5857,8 +5857,8 @@ extern "C" void APIENTRY glMultiDrawArraysIndirectCount(GLenum mode, const void 
 }
 
 extern "C" void APIENTRY glMultiDrawElementsIndirectCount(GLenum mode, GLenum type, const void *indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawElementsIndirectCount, "glMultiDrawElementsIndirectCount");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawElementsIndirectCount) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawElementsIndirectCount, "glMultiDrawElementsIndirectCount");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawElementsIndirectCount) {
         fn(mode, type, indirect, drawcount, maxdrawcount, stride);
         return;
     }
@@ -5866,8 +5866,8 @@ extern "C" void APIENTRY glMultiDrawElementsIndirectCount(GLenum mode, GLenum ty
 }
 
 extern "C" void APIENTRY glPolygonOffsetClamp(GLfloat factor, GLfloat units, GLfloat clamp) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPolygonOffsetClamp, "glPolygonOffsetClamp");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPolygonOffsetClamp) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPolygonOffsetClamp, "glPolygonOffsetClamp");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPolygonOffsetClamp) {
         fn(factor, units, clamp);
         return;
     }
@@ -5875,8 +5875,8 @@ extern "C" void APIENTRY glPolygonOffsetClamp(GLfloat factor, GLfloat units, GLf
 }
 
 extern "C" void APIENTRY glClearColorIiEXT(GLint red, GLint green, GLint blue, GLint alpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearColorIiEXT, "glClearColorIiEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearColorIiEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearColorIiEXT, "glClearColorIiEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearColorIiEXT) {
         fn(red, green, blue, alpha);
         return;
     }
@@ -5884,8 +5884,8 @@ extern "C" void APIENTRY glClearColorIiEXT(GLint red, GLint green, GLint blue, G
 }
 
 extern "C" void APIENTRY glClearColorIuiEXT(GLuint red, GLuint green, GLuint blue, GLuint alpha) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearColorIuiEXT, "glClearColorIuiEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glClearColorIuiEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearColorIuiEXT, "glClearColorIuiEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glClearColorIuiEXT) {
         fn(red, green, blue, alpha);
         return;
     }
@@ -5893,8 +5893,8 @@ extern "C" void APIENTRY glClearColorIuiEXT(GLuint red, GLuint green, GLuint blu
 }
 
 extern "C" void APIENTRY glBindBufferOffsetEXT(GLenum target, GLuint index, GLuint buffer, GLintptr offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBufferOffsetEXT, "glBindBufferOffsetEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindBufferOffsetEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBufferOffsetEXT, "glBindBufferOffsetEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindBufferOffsetEXT) {
         fn(target, index, buffer, offset);
         return;
     }
@@ -5902,8 +5902,8 @@ extern "C" void APIENTRY glBindBufferOffsetEXT(GLenum target, GLuint index, GLui
 }
 
 extern "C" void APIENTRY glBufferPageCommitmentARB(GLenum target, GLintptr offset, GLsizeiptr size, GLboolean commit) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferPageCommitmentARB, "glBufferPageCommitmentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBufferPageCommitmentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferPageCommitmentARB, "glBufferPageCommitmentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBufferPageCommitmentARB) {
         fn(target, offset, size, commit);
         return;
     }
@@ -5911,8 +5911,8 @@ extern "C" void APIENTRY glBufferPageCommitmentARB(GLenum target, GLintptr offse
 }
 
 extern "C" void APIENTRY glNamedBufferPageCommitmentARB(GLuint buffer, GLintptr offset, GLsizeiptr size, GLboolean commit) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferPageCommitmentARB, "glNamedBufferPageCommitmentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedBufferPageCommitmentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferPageCommitmentARB, "glNamedBufferPageCommitmentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedBufferPageCommitmentARB) {
         fn(buffer, offset, size, commit);
         return;
     }
@@ -5920,8 +5920,8 @@ extern "C" void APIENTRY glNamedBufferPageCommitmentARB(GLuint buffer, GLintptr 
 }
 
 extern "C" void APIENTRY glNamedBufferPageCommitmentEXT(GLuint buffer, GLintptr offset, GLsizeiptr size, GLboolean commit) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferPageCommitmentEXT, "glNamedBufferPageCommitmentEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedBufferPageCommitmentEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferPageCommitmentEXT, "glNamedBufferPageCommitmentEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedBufferPageCommitmentEXT) {
         fn(buffer, offset, size, commit);
         return;
     }
@@ -5929,8 +5929,8 @@ extern "C" void APIENTRY glNamedBufferPageCommitmentEXT(GLuint buffer, GLintptr 
 }
 
 extern "C" void APIENTRY glTexPageCommitmentARB(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLboolean commit) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexPageCommitmentARB, "glTexPageCommitmentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexPageCommitmentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexPageCommitmentARB, "glTexPageCommitmentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexPageCommitmentARB) {
         fn(target, level, xoffset, yoffset, zoffset, width, height, depth, commit);
         return;
     }
@@ -5938,8 +5938,8 @@ extern "C" void APIENTRY glTexPageCommitmentARB(GLenum target, GLint level, GLin
 }
 
 extern "C" void APIENTRY glTexturePageCommitmentEXT(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLboolean commit) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexturePageCommitmentEXT, "glTexturePageCommitmentEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexturePageCommitmentEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexturePageCommitmentEXT, "glTexturePageCommitmentEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexturePageCommitmentEXT) {
         fn(texture, level, xoffset, yoffset, zoffset, width, height, depth, commit);
         return;
     }
@@ -5947,8 +5947,8 @@ extern "C" void APIENTRY glTexturePageCommitmentEXT(GLuint texture, GLint level,
 }
 
 extern "C" void APIENTRY glGetFragmentShadingRatesEXT(GLsizei samples, GLsizei maxCount, GLsizei *count, GLenum *shadingRates) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFragmentShadingRatesEXT, "glGetFragmentShadingRatesEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetFragmentShadingRatesEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetFragmentShadingRatesEXT, "glGetFragmentShadingRatesEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetFragmentShadingRatesEXT) {
         fn(samples, maxCount, count, shadingRates);
         return;
     }
@@ -5956,8 +5956,8 @@ extern "C" void APIENTRY glGetFragmentShadingRatesEXT(GLsizei samples, GLsizei m
 }
 
 extern "C" void APIENTRY glShadingRateEXT(GLenum rate) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShadingRateEXT, "glShadingRateEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glShadingRateEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShadingRateEXT, "glShadingRateEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glShadingRateEXT) {
         fn(rate);
         return;
     }
@@ -5965,8 +5965,8 @@ extern "C" void APIENTRY glShadingRateEXT(GLenum rate) {
 }
 
 extern "C" void APIENTRY glShadingRateCombinerOpsEXT(GLenum combinerOp0, GLenum combinerOp1) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShadingRateCombinerOpsEXT, "glShadingRateCombinerOpsEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glShadingRateCombinerOpsEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glShadingRateCombinerOpsEXT, "glShadingRateCombinerOpsEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glShadingRateCombinerOpsEXT) {
         fn(combinerOp0, combinerOp1);
         return;
     }
@@ -5974,8 +5974,8 @@ extern "C" void APIENTRY glShadingRateCombinerOpsEXT(GLenum combinerOp0, GLenum 
 }
 
 extern "C" void APIENTRY glFramebufferShadingRateEXT(GLenum target, GLenum attachment, GLuint texture, GLint baseLayer, GLsizei numLayers, GLsizei texelWidth, GLsizei texelHeight) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferShadingRateEXT, "glFramebufferShadingRateEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferShadingRateEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferShadingRateEXT, "glFramebufferShadingRateEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferShadingRateEXT) {
         fn(target, attachment, texture, baseLayer, numLayers, texelWidth, texelHeight);
         return;
     }
@@ -5983,8 +5983,8 @@ extern "C" void APIENTRY glFramebufferShadingRateEXT(GLenum target, GLenum attac
 }
 
 extern "C" void APIENTRY glBlendBarrier(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendBarrier, "glBlendBarrier");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendBarrier) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendBarrier, "glBlendBarrier");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendBarrier) {
         fn();
         return;
     }
@@ -5992,8 +5992,8 @@ extern "C" void APIENTRY glBlendBarrier(void) {
 }
 
 extern "C" void APIENTRY glBlendBarrierKHR(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendBarrierKHR, "glBlendBarrierKHR");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBlendBarrierKHR) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBlendBarrierKHR, "glBlendBarrierKHR");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBlendBarrierKHR) {
         fn();
         return;
     }
@@ -6001,8 +6001,8 @@ extern "C" void APIENTRY glBlendBarrierKHR(void) {
 }
 
 extern "C" void APIENTRY glFramebufferTextureMultiviewOVR(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint baseViewIndex, GLsizei numViews) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTextureMultiviewOVR, "glFramebufferTextureMultiviewOVR");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferTextureMultiviewOVR) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTextureMultiviewOVR, "glFramebufferTextureMultiviewOVR");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferTextureMultiviewOVR) {
         fn(target, attachment, texture, level, baseViewIndex, numViews);
         return;
     }
@@ -6010,8 +6010,8 @@ extern "C" void APIENTRY glFramebufferTextureMultiviewOVR(GLenum target, GLenum 
 }
 
 extern "C" void APIENTRY glNamedFramebufferTextureMultiviewOVR(GLuint framebuffer, GLenum attachment, GLuint texture, GLint level, GLint baseViewIndex, GLsizei numViews) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTextureMultiviewOVR, "glNamedFramebufferTextureMultiviewOVR");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferTextureMultiviewOVR) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTextureMultiviewOVR, "glNamedFramebufferTextureMultiviewOVR");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferTextureMultiviewOVR) {
         fn(framebuffer, attachment, texture, level, baseViewIndex, numViews);
         return;
     }
@@ -6019,8 +6019,8 @@ extern "C" void APIENTRY glNamedFramebufferTextureMultiviewOVR(GLuint framebuffe
 }
 
 extern "C" void APIENTRY glVertexArrayVertexAttribDivisorEXT(GLuint vaobj, GLuint index, GLuint divisor) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayVertexAttribDivisorEXT, "glVertexArrayVertexAttribDivisorEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexArrayVertexAttribDivisorEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexArrayVertexAttribDivisorEXT, "glVertexArrayVertexAttribDivisorEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexArrayVertexAttribDivisorEXT) {
         fn(vaobj, index, divisor);
         return;
     }
@@ -6028,8 +6028,8 @@ extern "C" void APIENTRY glVertexArrayVertexAttribDivisorEXT(GLuint vaobj, GLuin
 }
 
 extern "C" void APIENTRY glGenerateTextureMipmapEXT(GLuint texture, GLenum target) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenerateTextureMipmapEXT, "glGenerateTextureMipmapEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenerateTextureMipmapEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenerateTextureMipmapEXT, "glGenerateTextureMipmapEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenerateTextureMipmapEXT) {
         fn(texture, target);
         return;
     }
@@ -6037,8 +6037,8 @@ extern "C" void APIENTRY glGenerateTextureMipmapEXT(GLuint texture, GLenum targe
 }
 
 extern "C" void APIENTRY glNamedFramebufferTexture1DEXT(GLuint framebuffer, GLenum attachment, GLenum textarget, GLuint texture, GLint level) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTexture1DEXT, "glNamedFramebufferTexture1DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferTexture1DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTexture1DEXT, "glNamedFramebufferTexture1DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferTexture1DEXT) {
         fn(framebuffer, attachment, textarget, texture, level);
         return;
     }
@@ -6046,8 +6046,8 @@ extern "C" void APIENTRY glNamedFramebufferTexture1DEXT(GLuint framebuffer, GLen
 }
 
 extern "C" void APIENTRY glNamedFramebufferTexture2DEXT(GLuint framebuffer, GLenum attachment, GLenum textarget, GLuint texture, GLint level) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTexture2DEXT, "glNamedFramebufferTexture2DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferTexture2DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTexture2DEXT, "glNamedFramebufferTexture2DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferTexture2DEXT) {
         fn(framebuffer, attachment, textarget, texture, level);
         return;
     }
@@ -6055,8 +6055,8 @@ extern "C" void APIENTRY glNamedFramebufferTexture2DEXT(GLuint framebuffer, GLen
 }
 
 extern "C" void APIENTRY glNamedFramebufferTexture3DEXT(GLuint framebuffer, GLenum attachment, GLenum textarget, GLuint texture, GLint level, GLint zoffset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTexture3DEXT, "glNamedFramebufferTexture3DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferTexture3DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTexture3DEXT, "glNamedFramebufferTexture3DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferTexture3DEXT) {
         fn(framebuffer, attachment, textarget, texture, level, zoffset);
         return;
     }
@@ -6064,8 +6064,8 @@ extern "C" void APIENTRY glNamedFramebufferTexture3DEXT(GLuint framebuffer, GLen
 }
 
 extern "C" void APIENTRY glNamedFramebufferTextureFaceEXT(GLuint framebuffer, GLenum attachment, GLuint texture, GLint level, GLenum face) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTextureFaceEXT, "glNamedFramebufferTextureFaceEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferTextureFaceEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferTextureFaceEXT, "glNamedFramebufferTextureFaceEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferTextureFaceEXT) {
         fn(framebuffer, attachment, texture, level, face);
         return;
     }
@@ -6073,8 +6073,8 @@ extern "C" void APIENTRY glNamedFramebufferTextureFaceEXT(GLuint framebuffer, GL
 }
 
 extern "C" void APIENTRY glNamedRenderbufferStorageMultisampleCoverageEXT(GLuint renderbuffer, GLsizei coverageSamples, GLsizei colorSamples, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorageMultisampleCoverageEXT, "glNamedRenderbufferStorageMultisampleCoverageEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedRenderbufferStorageMultisampleCoverageEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorageMultisampleCoverageEXT, "glNamedRenderbufferStorageMultisampleCoverageEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedRenderbufferStorageMultisampleCoverageEXT) {
         fn(renderbuffer, coverageSamples, colorSamples, internalformat, width, height);
         return;
     }
@@ -6082,8 +6082,8 @@ extern "C" void APIENTRY glNamedRenderbufferStorageMultisampleCoverageEXT(GLuint
 }
 
 extern "C" void APIENTRY glFramebufferTextureLayerARB(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTextureLayerARB, "glFramebufferTextureLayerARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferTextureLayerARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTextureLayerARB, "glFramebufferTextureLayerARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferTextureLayerARB) {
         fn(target, attachment, texture, level, layer);
         return;
     }
@@ -6091,8 +6091,8 @@ extern "C" void APIENTRY glFramebufferTextureLayerARB(GLenum target, GLenum atta
 }
 
 extern "C" void APIENTRY glFramebufferTextureFaceARB(GLenum target, GLenum attachment, GLuint texture, GLint level, GLenum face) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTextureFaceARB, "glFramebufferTextureFaceARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferTextureFaceARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferTextureFaceARB, "glFramebufferTextureFaceARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferTextureFaceARB) {
         fn(target, attachment, texture, level, face);
         return;
     }
@@ -6100,8 +6100,8 @@ extern "C" void APIENTRY glFramebufferTextureFaceARB(GLenum target, GLenum attac
 }
 
 extern "C" void APIENTRY glUniform1i64ARB(GLint location, GLint64 x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1i64ARB, "glUniform1i64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1i64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1i64ARB, "glUniform1i64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1i64ARB) {
         fn(location, x);
         return;
     }
@@ -6109,8 +6109,8 @@ extern "C" void APIENTRY glUniform1i64ARB(GLint location, GLint64 x) {
 }
 
 extern "C" void APIENTRY glUniform1i64vARB(GLint location, GLsizei count, const GLint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1i64vARB, "glUniform1i64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1i64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1i64vARB, "glUniform1i64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1i64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6118,8 +6118,8 @@ extern "C" void APIENTRY glUniform1i64vARB(GLint location, GLsizei count, const 
 }
 
 extern "C" void APIENTRY glUniform2i64ARB(GLint location, GLint64 x, GLint64 y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2i64ARB, "glUniform2i64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2i64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2i64ARB, "glUniform2i64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2i64ARB) {
         fn(location, x, y);
         return;
     }
@@ -6127,8 +6127,8 @@ extern "C" void APIENTRY glUniform2i64ARB(GLint location, GLint64 x, GLint64 y) 
 }
 
 extern "C" void APIENTRY glUniform2i64vARB(GLint location, GLsizei count, const GLint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2i64vARB, "glUniform2i64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2i64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2i64vARB, "glUniform2i64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2i64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6136,8 +6136,8 @@ extern "C" void APIENTRY glUniform2i64vARB(GLint location, GLsizei count, const 
 }
 
 extern "C" void APIENTRY glUniform3i64ARB(GLint location, GLint64 x, GLint64 y, GLint64 z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3i64ARB, "glUniform3i64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3i64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3i64ARB, "glUniform3i64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3i64ARB) {
         fn(location, x, y, z);
         return;
     }
@@ -6145,8 +6145,8 @@ extern "C" void APIENTRY glUniform3i64ARB(GLint location, GLint64 x, GLint64 y, 
 }
 
 extern "C" void APIENTRY glUniform3i64vARB(GLint location, GLsizei count, const GLint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3i64vARB, "glUniform3i64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3i64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3i64vARB, "glUniform3i64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3i64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6154,8 +6154,8 @@ extern "C" void APIENTRY glUniform3i64vARB(GLint location, GLsizei count, const 
 }
 
 extern "C" void APIENTRY glUniform4i64ARB(GLint location, GLint64 x, GLint64 y, GLint64 z, GLint64 w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4i64ARB, "glUniform4i64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4i64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4i64ARB, "glUniform4i64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4i64ARB) {
         fn(location, x, y, z, w);
         return;
     }
@@ -6163,8 +6163,8 @@ extern "C" void APIENTRY glUniform4i64ARB(GLint location, GLint64 x, GLint64 y, 
 }
 
 extern "C" void APIENTRY glUniform4i64vARB(GLint location, GLsizei count, const GLint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4i64vARB, "glUniform4i64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4i64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4i64vARB, "glUniform4i64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4i64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6172,8 +6172,8 @@ extern "C" void APIENTRY glUniform4i64vARB(GLint location, GLsizei count, const 
 }
 
 extern "C" void APIENTRY glUniform1ui64ARB(GLint location, GLuint64 x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1ui64ARB, "glUniform1ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1ui64ARB, "glUniform1ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1ui64ARB) {
         fn(location, x);
         return;
     }
@@ -6181,8 +6181,8 @@ extern "C" void APIENTRY glUniform1ui64ARB(GLint location, GLuint64 x) {
 }
 
 extern "C" void APIENTRY glUniform1ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1ui64vARB, "glUniform1ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1ui64vARB, "glUniform1ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform1ui64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6190,8 +6190,8 @@ extern "C" void APIENTRY glUniform1ui64vARB(GLint location, GLsizei count, const
 }
 
 extern "C" void APIENTRY glUniform2ui64ARB(GLint location, GLuint64 x, GLuint64 y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2ui64ARB, "glUniform2ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2ui64ARB, "glUniform2ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2ui64ARB) {
         fn(location, x, y);
         return;
     }
@@ -6199,8 +6199,8 @@ extern "C" void APIENTRY glUniform2ui64ARB(GLint location, GLuint64 x, GLuint64 
 }
 
 extern "C" void APIENTRY glUniform2ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2ui64vARB, "glUniform2ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2ui64vARB, "glUniform2ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform2ui64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6208,8 +6208,8 @@ extern "C" void APIENTRY glUniform2ui64vARB(GLint location, GLsizei count, const
 }
 
 extern "C" void APIENTRY glUniform3ui64ARB(GLint location, GLuint64 x, GLuint64 y, GLuint64 z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3ui64ARB, "glUniform3ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3ui64ARB, "glUniform3ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3ui64ARB) {
         fn(location, x, y, z);
         return;
     }
@@ -6217,8 +6217,8 @@ extern "C" void APIENTRY glUniform3ui64ARB(GLint location, GLuint64 x, GLuint64 
 }
 
 extern "C" void APIENTRY glUniform3ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3ui64vARB, "glUniform3ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3ui64vARB, "glUniform3ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform3ui64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6226,8 +6226,8 @@ extern "C" void APIENTRY glUniform3ui64vARB(GLint location, GLsizei count, const
 }
 
 extern "C" void APIENTRY glUniform4ui64ARB(GLint location, GLuint64 x, GLuint64 y, GLuint64 z, GLuint64 w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4ui64ARB, "glUniform4ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4ui64ARB, "glUniform4ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4ui64ARB) {
         fn(location, x, y, z, w);
         return;
     }
@@ -6235,8 +6235,8 @@ extern "C" void APIENTRY glUniform4ui64ARB(GLint location, GLuint64 x, GLuint64 
 }
 
 extern "C" void APIENTRY glUniform4ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4ui64vARB, "glUniform4ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4ui64vARB, "glUniform4ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniform4ui64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6244,8 +6244,8 @@ extern "C" void APIENTRY glUniform4ui64vARB(GLint location, GLsizei count, const
 }
 
 extern "C" void APIENTRY glProgramUniform1i64ARB(GLuint program, GLint location, GLint64 x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1i64ARB, "glProgramUniform1i64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1i64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1i64ARB, "glProgramUniform1i64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1i64ARB) {
         fn(program, location, x);
         return;
     }
@@ -6253,8 +6253,8 @@ extern "C" void APIENTRY glProgramUniform1i64ARB(GLuint program, GLint location,
 }
 
 extern "C" void APIENTRY glProgramUniform1i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1i64vARB, "glProgramUniform1i64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1i64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1i64vARB, "glProgramUniform1i64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1i64vARB) {
         fn(program, location, count, value);
         return;
     }
@@ -6262,8 +6262,8 @@ extern "C" void APIENTRY glProgramUniform1i64vARB(GLuint program, GLint location
 }
 
 extern "C" void APIENTRY glProgramUniform2i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2i64ARB, "glProgramUniform2i64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2i64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2i64ARB, "glProgramUniform2i64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2i64ARB) {
         fn(program, location, x, y);
         return;
     }
@@ -6271,8 +6271,8 @@ extern "C" void APIENTRY glProgramUniform2i64ARB(GLuint program, GLint location,
 }
 
 extern "C" void APIENTRY glProgramUniform2i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2i64vARB, "glProgramUniform2i64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2i64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2i64vARB, "glProgramUniform2i64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2i64vARB) {
         fn(program, location, count, value);
         return;
     }
@@ -6280,8 +6280,8 @@ extern "C" void APIENTRY glProgramUniform2i64vARB(GLuint program, GLint location
 }
 
 extern "C" void APIENTRY glProgramUniform3i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y, GLint64 z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3i64ARB, "glProgramUniform3i64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3i64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3i64ARB, "glProgramUniform3i64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3i64ARB) {
         fn(program, location, x, y, z);
         return;
     }
@@ -6289,8 +6289,8 @@ extern "C" void APIENTRY glProgramUniform3i64ARB(GLuint program, GLint location,
 }
 
 extern "C" void APIENTRY glProgramUniform3i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3i64vARB, "glProgramUniform3i64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3i64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3i64vARB, "glProgramUniform3i64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3i64vARB) {
         fn(program, location, count, value);
         return;
     }
@@ -6298,8 +6298,8 @@ extern "C" void APIENTRY glProgramUniform3i64vARB(GLuint program, GLint location
 }
 
 extern "C" void APIENTRY glProgramUniform4i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y, GLint64 z, GLint64 w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4i64ARB, "glProgramUniform4i64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4i64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4i64ARB, "glProgramUniform4i64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4i64ARB) {
         fn(program, location, x, y, z, w);
         return;
     }
@@ -6307,8 +6307,8 @@ extern "C" void APIENTRY glProgramUniform4i64ARB(GLuint program, GLint location,
 }
 
 extern "C" void APIENTRY glProgramUniform4i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4i64vARB, "glProgramUniform4i64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4i64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4i64vARB, "glProgramUniform4i64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4i64vARB) {
         fn(program, location, count, value);
         return;
     }
@@ -6316,8 +6316,8 @@ extern "C" void APIENTRY glProgramUniform4i64vARB(GLuint program, GLint location
 }
 
 extern "C" void APIENTRY glProgramUniform1ui64ARB(GLuint program, GLint location, GLuint64 x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1ui64ARB, "glProgramUniform1ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1ui64ARB, "glProgramUniform1ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1ui64ARB) {
         fn(program, location, x);
         return;
     }
@@ -6325,8 +6325,8 @@ extern "C" void APIENTRY glProgramUniform1ui64ARB(GLuint program, GLint location
 }
 
 extern "C" void APIENTRY glProgramUniform1ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1ui64vARB, "glProgramUniform1ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1ui64vARB, "glProgramUniform1ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform1ui64vARB) {
         fn(program, location, count, value);
         return;
     }
@@ -6334,8 +6334,8 @@ extern "C" void APIENTRY glProgramUniform1ui64vARB(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniform2ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2ui64ARB, "glProgramUniform2ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2ui64ARB, "glProgramUniform2ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2ui64ARB) {
         fn(program, location, x, y);
         return;
     }
@@ -6343,8 +6343,8 @@ extern "C" void APIENTRY glProgramUniform2ui64ARB(GLuint program, GLint location
 }
 
 extern "C" void APIENTRY glProgramUniform2ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2ui64vARB, "glProgramUniform2ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2ui64vARB, "glProgramUniform2ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform2ui64vARB) {
         fn(program, location, count, value);
         return;
     }
@@ -6352,8 +6352,8 @@ extern "C" void APIENTRY glProgramUniform2ui64vARB(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniform3ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y, GLuint64 z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3ui64ARB, "glProgramUniform3ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3ui64ARB, "glProgramUniform3ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3ui64ARB) {
         fn(program, location, x, y, z);
         return;
     }
@@ -6361,8 +6361,8 @@ extern "C" void APIENTRY glProgramUniform3ui64ARB(GLuint program, GLint location
 }
 
 extern "C" void APIENTRY glProgramUniform3ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3ui64vARB, "glProgramUniform3ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3ui64vARB, "glProgramUniform3ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform3ui64vARB) {
         fn(program, location, count, value);
         return;
     }
@@ -6370,8 +6370,8 @@ extern "C" void APIENTRY glProgramUniform3ui64vARB(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glProgramUniform4ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y, GLuint64 z, GLuint64 w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4ui64ARB, "glProgramUniform4ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4ui64ARB, "glProgramUniform4ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4ui64ARB) {
         fn(program, location, x, y, z, w);
         return;
     }
@@ -6379,8 +6379,8 @@ extern "C" void APIENTRY glProgramUniform4ui64ARB(GLuint program, GLint location
 }
 
 extern "C" void APIENTRY glProgramUniform4ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4ui64vARB, "glProgramUniform4ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4ui64vARB, "glProgramUniform4ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniform4ui64vARB) {
         fn(program, location, count, value);
         return;
     }
@@ -6388,8 +6388,8 @@ extern "C" void APIENTRY glProgramUniform4ui64vARB(GLuint program, GLint locatio
 }
 
 extern "C" void APIENTRY glGetUniformi64vARB(GLuint program, GLint location, GLint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformi64vARB, "glGetUniformi64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformi64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformi64vARB, "glGetUniformi64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformi64vARB) {
         fn(program, location, params);
         return;
     }
@@ -6397,8 +6397,8 @@ extern "C" void APIENTRY glGetUniformi64vARB(GLuint program, GLint location, GLi
 }
 
 extern "C" void APIENTRY glGetUniformui64vARB(GLuint program, GLint location, GLuint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformui64vARB, "glGetUniformui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformui64vARB, "glGetUniformui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUniformui64vARB) {
         fn(program, location, params);
         return;
     }
@@ -6406,8 +6406,8 @@ extern "C" void APIENTRY glGetUniformui64vARB(GLuint program, GLint location, GL
 }
 
 extern "C" void APIENTRY glGetnUniformi64vARB(GLuint program, GLint location, GLsizei bufSize, GLint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformi64vARB, "glGetnUniformi64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetnUniformi64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformi64vARB, "glGetnUniformi64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetnUniformi64vARB) {
         fn(program, location, bufSize, params);
         return;
     }
@@ -6415,8 +6415,8 @@ extern "C" void APIENTRY glGetnUniformi64vARB(GLuint program, GLint location, GL
 }
 
 extern "C" void APIENTRY glGetnUniformui64vARB(GLuint program, GLint location, GLsizei bufSize, GLuint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformui64vARB, "glGetnUniformui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetnUniformui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformui64vARB, "glGetnUniformui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetnUniformui64vARB) {
         fn(program, location, bufSize, params);
         return;
     }
@@ -6424,8 +6424,8 @@ extern "C" void APIENTRY glGetnUniformui64vARB(GLuint program, GLint location, G
 }
 
 extern "C" void APIENTRY glDrawMeshTasksEXT(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawMeshTasksEXT, "glDrawMeshTasksEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawMeshTasksEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawMeshTasksEXT, "glDrawMeshTasksEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawMeshTasksEXT) {
         fn(num_groups_x, num_groups_y, num_groups_z);
         return;
     }
@@ -6433,8 +6433,8 @@ extern "C" void APIENTRY glDrawMeshTasksEXT(GLuint num_groups_x, GLuint num_grou
 }
 
 extern "C" void APIENTRY glDrawMeshTasksIndirectEXT(GLintptr indirect) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawMeshTasksIndirectEXT, "glDrawMeshTasksIndirectEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawMeshTasksIndirectEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawMeshTasksIndirectEXT, "glDrawMeshTasksIndirectEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawMeshTasksIndirectEXT) {
         fn(indirect);
         return;
     }
@@ -6442,8 +6442,8 @@ extern "C" void APIENTRY glDrawMeshTasksIndirectEXT(GLintptr indirect) {
 }
 
 extern "C" void APIENTRY glMultiDrawMeshTasksIndirectEXT(GLintptr indirect, GLsizei drawcount, GLsizei stride) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawMeshTasksIndirectEXT, "glMultiDrawMeshTasksIndirectEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawMeshTasksIndirectEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawMeshTasksIndirectEXT, "glMultiDrawMeshTasksIndirectEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawMeshTasksIndirectEXT) {
         fn(indirect, drawcount, stride);
         return;
     }
@@ -6451,8 +6451,8 @@ extern "C" void APIENTRY glMultiDrawMeshTasksIndirectEXT(GLintptr indirect, GLsi
 }
 
 extern "C" void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawMeshTasksIndirectCountEXT, "glMultiDrawMeshTasksIndirectCountEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawMeshTasksIndirectCountEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawMeshTasksIndirectCountEXT, "glMultiDrawMeshTasksIndirectCountEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMultiDrawMeshTasksIndirectCountEXT) {
         fn(indirect, drawcount, maxdrawcount, stride);
         return;
     }
@@ -6460,8 +6460,8 @@ extern "C" void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect,
 }
 
 extern "C" void APIENTRY glUseShaderProgramEXT(GLenum type, GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUseShaderProgramEXT, "glUseShaderProgramEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUseShaderProgramEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUseShaderProgramEXT, "glUseShaderProgramEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUseShaderProgramEXT) {
         fn(type, program);
         return;
     }
@@ -6469,8 +6469,8 @@ extern "C" void APIENTRY glUseShaderProgramEXT(GLenum type, GLuint program) {
 }
 
 extern "C" void APIENTRY glActiveProgramEXT(GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glActiveProgramEXT, "glActiveProgramEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glActiveProgramEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glActiveProgramEXT, "glActiveProgramEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glActiveProgramEXT) {
         fn(program);
         return;
     }
@@ -6478,16 +6478,16 @@ extern "C" void APIENTRY glActiveProgramEXT(GLuint program) {
 }
 
 extern "C" GLuint APIENTRY glCreateShaderProgramEXT(GLenum type, const GLchar *string) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateShaderProgramEXT, "glCreateShaderProgramEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateShaderProgramEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateShaderProgramEXT, "glCreateShaderProgramEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateShaderProgramEXT) {
         return fn(type, string);
     }
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glCreateShaderProgramEXT, "glCreateShaderProgramEXT");
 }
 
 extern "C" void APIENTRY glDeleteObjectARB(GLhandleARB obj) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteObjectARB, "glDeleteObjectARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteObjectARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteObjectARB, "glDeleteObjectARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteObjectARB) {
         fn(obj);
         return;
     }
@@ -6495,16 +6495,16 @@ extern "C" void APIENTRY glDeleteObjectARB(GLhandleARB obj) {
 }
 
 extern "C" GLhandleARB APIENTRY glGetHandleARB(GLenum pname) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetHandleARB, "glGetHandleARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetHandleARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetHandleARB, "glGetHandleARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetHandleARB) {
         return fn(pname);
     }
     return appgl::unimplementedReturn<GLhandleARB>(appgl::FunctionId::glGetHandleARB, "glGetHandleARB");
 }
 
 extern "C" void APIENTRY glGetObjectParameterfvARB(GLhandleARB obj, GLenum pname, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectParameterfvARB, "glGetObjectParameterfvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetObjectParameterfvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectParameterfvARB, "glGetObjectParameterfvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetObjectParameterfvARB) {
         fn(obj, pname, params);
         return;
     }
@@ -6512,8 +6512,8 @@ extern "C" void APIENTRY glGetObjectParameterfvARB(GLhandleARB obj, GLenum pname
 }
 
 extern "C" void APIENTRY glGetObjectParameterivARB(GLhandleARB obj, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectParameterivARB, "glGetObjectParameterivARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetObjectParameterivARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectParameterivARB, "glGetObjectParameterivARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetObjectParameterivARB) {
         fn(obj, pname, params);
         return;
     }
@@ -6521,8 +6521,8 @@ extern "C" void APIENTRY glGetObjectParameterivARB(GLhandleARB obj, GLenum pname
 }
 
 extern "C" void APIENTRY glGetInfoLogARB(GLhandleARB obj, GLsizei maxLength, GLsizei *length, GLcharARB *infoLog) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInfoLogARB, "glGetInfoLogARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetInfoLogARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInfoLogARB, "glGetInfoLogARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetInfoLogARB) {
         fn(obj, maxLength, length, infoLog);
         return;
     }
@@ -6530,8 +6530,8 @@ extern "C" void APIENTRY glGetInfoLogARB(GLhandleARB obj, GLsizei maxLength, GLs
 }
 
 extern "C" void APIENTRY glGetAttachedObjectsARB(GLhandleARB containerObj, GLsizei maxCount, GLsizei *count, GLhandleARB *obj) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetAttachedObjectsARB, "glGetAttachedObjectsARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetAttachedObjectsARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetAttachedObjectsARB, "glGetAttachedObjectsARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetAttachedObjectsARB) {
         fn(containerObj, maxCount, count, obj);
         return;
     }
@@ -6539,24 +6539,24 @@ extern "C" void APIENTRY glGetAttachedObjectsARB(GLhandleARB containerObj, GLsiz
 }
 
 extern "C" GLuint64 APIENTRY glGetTextureHandleARB(GLuint texture) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureHandleARB, "glGetTextureHandleARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureHandleARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureHandleARB, "glGetTextureHandleARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureHandleARB) {
         return fn(texture);
     }
     return appgl::unimplementedReturn<GLuint64>(appgl::FunctionId::glGetTextureHandleARB, "glGetTextureHandleARB");
 }
 
 extern "C" GLuint64 APIENTRY glGetTextureSamplerHandleARB(GLuint texture, GLuint sampler) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureSamplerHandleARB, "glGetTextureSamplerHandleARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureSamplerHandleARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureSamplerHandleARB, "glGetTextureSamplerHandleARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTextureSamplerHandleARB) {
         return fn(texture, sampler);
     }
     return appgl::unimplementedReturn<GLuint64>(appgl::FunctionId::glGetTextureSamplerHandleARB, "glGetTextureSamplerHandleARB");
 }
 
 extern "C" void APIENTRY glMakeTextureHandleResidentARB(GLuint64 handle) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeTextureHandleResidentARB, "glMakeTextureHandleResidentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMakeTextureHandleResidentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeTextureHandleResidentARB, "glMakeTextureHandleResidentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMakeTextureHandleResidentARB) {
         fn(handle);
         return;
     }
@@ -6564,8 +6564,8 @@ extern "C" void APIENTRY glMakeTextureHandleResidentARB(GLuint64 handle) {
 }
 
 extern "C" void APIENTRY glMakeTextureHandleNonResidentARB(GLuint64 handle) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeTextureHandleNonResidentARB, "glMakeTextureHandleNonResidentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMakeTextureHandleNonResidentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeTextureHandleNonResidentARB, "glMakeTextureHandleNonResidentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMakeTextureHandleNonResidentARB) {
         fn(handle);
         return;
     }
@@ -6573,16 +6573,16 @@ extern "C" void APIENTRY glMakeTextureHandleNonResidentARB(GLuint64 handle) {
 }
 
 extern "C" GLuint64 APIENTRY glGetImageHandleARB(GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum format) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetImageHandleARB, "glGetImageHandleARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetImageHandleARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetImageHandleARB, "glGetImageHandleARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetImageHandleARB) {
         return fn(texture, level, layered, layer, format);
     }
     return appgl::unimplementedReturn<GLuint64>(appgl::FunctionId::glGetImageHandleARB, "glGetImageHandleARB");
 }
 
 extern "C" void APIENTRY glMakeImageHandleResidentARB(GLuint64 handle, GLenum access) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeImageHandleResidentARB, "glMakeImageHandleResidentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMakeImageHandleResidentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeImageHandleResidentARB, "glMakeImageHandleResidentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMakeImageHandleResidentARB) {
         fn(handle, access);
         return;
     }
@@ -6590,8 +6590,8 @@ extern "C" void APIENTRY glMakeImageHandleResidentARB(GLuint64 handle, GLenum ac
 }
 
 extern "C" void APIENTRY glMakeImageHandleNonResidentARB(GLuint64 handle) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeImageHandleNonResidentARB, "glMakeImageHandleNonResidentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMakeImageHandleNonResidentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeImageHandleNonResidentARB, "glMakeImageHandleNonResidentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMakeImageHandleNonResidentARB) {
         fn(handle);
         return;
     }
@@ -6599,8 +6599,8 @@ extern "C" void APIENTRY glMakeImageHandleNonResidentARB(GLuint64 handle) {
 }
 
 extern "C" void APIENTRY glUniformHandleui64ARB(GLint location, GLuint64 value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformHandleui64ARB, "glUniformHandleui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformHandleui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformHandleui64ARB, "glUniformHandleui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformHandleui64ARB) {
         fn(location, value);
         return;
     }
@@ -6608,8 +6608,8 @@ extern "C" void APIENTRY glUniformHandleui64ARB(GLint location, GLuint64 value) 
 }
 
 extern "C" void APIENTRY glUniformHandleui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformHandleui64vARB, "glUniformHandleui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glUniformHandleui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformHandleui64vARB, "glUniformHandleui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glUniformHandleui64vARB) {
         fn(location, count, value);
         return;
     }
@@ -6617,8 +6617,8 @@ extern "C" void APIENTRY glUniformHandleui64vARB(GLint location, GLsizei count, 
 }
 
 extern "C" void APIENTRY glProgramUniformHandleui64ARB(GLuint program, GLint location, GLuint64 value) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformHandleui64ARB, "glProgramUniformHandleui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformHandleui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformHandleui64ARB, "glProgramUniformHandleui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformHandleui64ARB) {
         fn(program, location, value);
         return;
     }
@@ -6626,8 +6626,8 @@ extern "C" void APIENTRY glProgramUniformHandleui64ARB(GLuint program, GLint loc
 }
 
 extern "C" void APIENTRY glProgramUniformHandleui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *values) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformHandleui64vARB, "glProgramUniformHandleui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformHandleui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformHandleui64vARB, "glProgramUniformHandleui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramUniformHandleui64vARB) {
         fn(program, location, count, values);
         return;
     }
@@ -6635,24 +6635,24 @@ extern "C" void APIENTRY glProgramUniformHandleui64vARB(GLuint program, GLint lo
 }
 
 extern "C" GLboolean APIENTRY glIsTextureHandleResidentARB(GLuint64 handle) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsTextureHandleResidentARB, "glIsTextureHandleResidentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsTextureHandleResidentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsTextureHandleResidentARB, "glIsTextureHandleResidentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsTextureHandleResidentARB) {
         return fn(handle);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsTextureHandleResidentARB, "glIsTextureHandleResidentARB");
 }
 
 extern "C" GLboolean APIENTRY glIsImageHandleResidentARB(GLuint64 handle) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsImageHandleResidentARB, "glIsImageHandleResidentARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsImageHandleResidentARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsImageHandleResidentARB, "glIsImageHandleResidentARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsImageHandleResidentARB) {
         return fn(handle);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsImageHandleResidentARB, "glIsImageHandleResidentARB");
 }
 
 extern "C" void APIENTRY glVertexAttribL1ui64ARB(GLuint index, GLuint64EXT x) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1ui64ARB, "glVertexAttribL1ui64ARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL1ui64ARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1ui64ARB, "glVertexAttribL1ui64ARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL1ui64ARB) {
         fn(index, x);
         return;
     }
@@ -6660,8 +6660,8 @@ extern "C" void APIENTRY glVertexAttribL1ui64ARB(GLuint index, GLuint64EXT x) {
 }
 
 extern "C" void APIENTRY glVertexAttribL1ui64vARB(GLuint index, const GLuint64EXT *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1ui64vARB, "glVertexAttribL1ui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL1ui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1ui64vARB, "glVertexAttribL1ui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexAttribL1ui64vARB) {
         fn(index, v);
         return;
     }
@@ -6669,8 +6669,8 @@ extern "C" void APIENTRY glVertexAttribL1ui64vARB(GLuint index, const GLuint64EX
 }
 
 extern "C" void APIENTRY glGetVertexAttribLui64vARB(GLuint index, GLenum pname, GLuint64EXT *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribLui64vARB, "glGetVertexAttribLui64vARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribLui64vARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribLui64vARB, "glGetVertexAttribLui64vARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetVertexAttribLui64vARB) {
         fn(index, pname, params);
         return;
     }
@@ -6678,8 +6678,8 @@ extern "C" void APIENTRY glGetVertexAttribLui64vARB(GLuint index, GLenum pname, 
 }
 
 extern "C" void APIENTRY glBindProgramARB(GLenum target, GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindProgramARB, "glBindProgramARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBindProgramARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindProgramARB, "glBindProgramARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindProgramARB) {
         fn(target, program);
         return;
     }
@@ -6687,8 +6687,8 @@ extern "C" void APIENTRY glBindProgramARB(GLenum target, GLuint program) {
 }
 
 extern "C" void APIENTRY glDeleteProgramsARB(GLsizei n, const GLuint *programs) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteProgramsARB, "glDeleteProgramsARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteProgramsARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteProgramsARB, "glDeleteProgramsARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteProgramsARB) {
         fn(n, programs);
         return;
     }
@@ -6696,8 +6696,8 @@ extern "C" void APIENTRY glDeleteProgramsARB(GLsizei n, const GLuint *programs) 
 }
 
 extern "C" void APIENTRY glGenProgramsARB(GLsizei n, GLuint *programs) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenProgramsARB, "glGenProgramsARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenProgramsARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenProgramsARB, "glGenProgramsARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenProgramsARB) {
         fn(n, programs);
         return;
     }
@@ -6705,8 +6705,8 @@ extern "C" void APIENTRY glGenProgramsARB(GLsizei n, GLuint *programs) {
 }
 
 extern "C" void APIENTRY glGetProgramEnvParameterdvARB(GLenum target, GLuint index, GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramEnvParameterdvARB, "glGetProgramEnvParameterdvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramEnvParameterdvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramEnvParameterdvARB, "glGetProgramEnvParameterdvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramEnvParameterdvARB) {
         fn(target, index, params);
         return;
     }
@@ -6714,8 +6714,8 @@ extern "C" void APIENTRY glGetProgramEnvParameterdvARB(GLenum target, GLuint ind
 }
 
 extern "C" void APIENTRY glGetProgramEnvParameterfvARB(GLenum target, GLuint index, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramEnvParameterfvARB, "glGetProgramEnvParameterfvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramEnvParameterfvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramEnvParameterfvARB, "glGetProgramEnvParameterfvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramEnvParameterfvARB) {
         fn(target, index, params);
         return;
     }
@@ -6723,8 +6723,8 @@ extern "C" void APIENTRY glGetProgramEnvParameterfvARB(GLenum target, GLuint ind
 }
 
 extern "C" void APIENTRY glGetProgramLocalParameterdvARB(GLenum target, GLuint index, GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramLocalParameterdvARB, "glGetProgramLocalParameterdvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramLocalParameterdvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramLocalParameterdvARB, "glGetProgramLocalParameterdvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramLocalParameterdvARB) {
         fn(target, index, params);
         return;
     }
@@ -6732,8 +6732,8 @@ extern "C" void APIENTRY glGetProgramLocalParameterdvARB(GLenum target, GLuint i
 }
 
 extern "C" void APIENTRY glGetProgramLocalParameterfvARB(GLenum target, GLuint index, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramLocalParameterfvARB, "glGetProgramLocalParameterfvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramLocalParameterfvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramLocalParameterfvARB, "glGetProgramLocalParameterfvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramLocalParameterfvARB) {
         fn(target, index, params);
         return;
     }
@@ -6741,8 +6741,8 @@ extern "C" void APIENTRY glGetProgramLocalParameterfvARB(GLenum target, GLuint i
 }
 
 extern "C" void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void *string) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramStringARB, "glGetProgramStringARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramStringARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramStringARB, "glGetProgramStringARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramStringARB) {
         fn(target, pname, string);
         return;
     }
@@ -6750,8 +6750,8 @@ extern "C" void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void
 }
 
 extern "C" void APIENTRY glGetProgramivARB(GLenum target, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramivARB, "glGetProgramivARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramivARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramivARB, "glGetProgramivARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetProgramivARB) {
         fn(target, pname, params);
         return;
     }
@@ -6759,16 +6759,16 @@ extern "C" void APIENTRY glGetProgramivARB(GLenum target, GLenum pname, GLint *p
 }
 
 extern "C" GLboolean APIENTRY glIsProgramARB(GLuint program) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsProgramARB, "glIsProgramARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsProgramARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsProgramARB, "glIsProgramARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsProgramARB) {
         return fn(program);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsProgramARB, "glIsProgramARB");
 }
 
 extern "C" void APIENTRY glProgramEnvParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4dARB, "glProgramEnvParameter4dARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramEnvParameter4dARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4dARB, "glProgramEnvParameter4dARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramEnvParameter4dARB) {
         fn(target, index, x, y, z, w);
         return;
     }
@@ -6776,8 +6776,8 @@ extern "C" void APIENTRY glProgramEnvParameter4dARB(GLenum target, GLuint index,
 }
 
 extern "C" void APIENTRY glProgramEnvParameter4dvARB(GLenum target, GLuint index, const GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4dvARB, "glProgramEnvParameter4dvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramEnvParameter4dvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4dvARB, "glProgramEnvParameter4dvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramEnvParameter4dvARB) {
         fn(target, index, params);
         return;
     }
@@ -6785,8 +6785,8 @@ extern "C" void APIENTRY glProgramEnvParameter4dvARB(GLenum target, GLuint index
 }
 
 extern "C" void APIENTRY glProgramEnvParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4fARB, "glProgramEnvParameter4fARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramEnvParameter4fARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4fARB, "glProgramEnvParameter4fARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramEnvParameter4fARB) {
         fn(target, index, x, y, z, w);
         return;
     }
@@ -6794,8 +6794,8 @@ extern "C" void APIENTRY glProgramEnvParameter4fARB(GLenum target, GLuint index,
 }
 
 extern "C" void APIENTRY glProgramEnvParameter4fvARB(GLenum target, GLuint index, const GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4fvARB, "glProgramEnvParameter4fvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramEnvParameter4fvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4fvARB, "glProgramEnvParameter4fvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramEnvParameter4fvARB) {
         fn(target, index, params);
         return;
     }
@@ -6803,8 +6803,8 @@ extern "C" void APIENTRY glProgramEnvParameter4fvARB(GLenum target, GLuint index
 }
 
 extern "C" void APIENTRY glProgramLocalParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4dARB, "glProgramLocalParameter4dARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramLocalParameter4dARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4dARB, "glProgramLocalParameter4dARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramLocalParameter4dARB) {
         fn(target, index, x, y, z, w);
         return;
     }
@@ -6812,8 +6812,8 @@ extern "C" void APIENTRY glProgramLocalParameter4dARB(GLenum target, GLuint inde
 }
 
 extern "C" void APIENTRY glProgramLocalParameter4dvARB(GLenum target, GLuint index, const GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4dvARB, "glProgramLocalParameter4dvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramLocalParameter4dvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4dvARB, "glProgramLocalParameter4dvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramLocalParameter4dvARB) {
         fn(target, index, params);
         return;
     }
@@ -6821,8 +6821,8 @@ extern "C" void APIENTRY glProgramLocalParameter4dvARB(GLenum target, GLuint ind
 }
 
 extern "C" void APIENTRY glProgramLocalParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4fARB, "glProgramLocalParameter4fARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramLocalParameter4fARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4fARB, "glProgramLocalParameter4fARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramLocalParameter4fARB) {
         fn(target, index, x, y, z, w);
         return;
     }
@@ -6830,8 +6830,8 @@ extern "C" void APIENTRY glProgramLocalParameter4fARB(GLenum target, GLuint inde
 }
 
 extern "C" void APIENTRY glProgramLocalParameter4fvARB(GLenum target, GLuint index, const GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4fvARB, "glProgramLocalParameter4fvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramLocalParameter4fvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4fvARB, "glProgramLocalParameter4fvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramLocalParameter4fvARB) {
         fn(target, index, params);
         return;
     }
@@ -6839,8 +6839,8 @@ extern "C" void APIENTRY glProgramLocalParameter4fvARB(GLenum target, GLuint ind
 }
 
 extern "C" void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, const void *string) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramStringARB, "glProgramStringARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glProgramStringARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramStringARB, "glProgramStringARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glProgramStringARB) {
         fn(target, format, len, string);
         return;
     }
@@ -6848,8 +6848,8 @@ extern "C" void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsize
 }
 
 extern "C" void APIENTRY glNamedProgramStringEXT(GLuint program, GLenum target, GLenum format, GLsizei len, const void *string) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramStringEXT, "glNamedProgramStringEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramStringEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramStringEXT, "glNamedProgramStringEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedProgramStringEXT) {
         fn(program, target, format, len, string);
         return;
     }
@@ -6857,8 +6857,8 @@ extern "C" void APIENTRY glNamedProgramStringEXT(GLuint program, GLenum target, 
 }
 
 extern "C" void APIENTRY glNamedProgramLocalParameter4dEXT(GLuint program, GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4dEXT, "glNamedProgramLocalParameter4dEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4dEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4dEXT, "glNamedProgramLocalParameter4dEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4dEXT) {
         fn(program, target, index, x, y, z, w);
         return;
     }
@@ -6866,8 +6866,8 @@ extern "C" void APIENTRY glNamedProgramLocalParameter4dEXT(GLuint program, GLenu
 }
 
 extern "C" void APIENTRY glNamedProgramLocalParameter4dvEXT(GLuint program, GLenum target, GLuint index, const GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4dvEXT, "glNamedProgramLocalParameter4dvEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4dvEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4dvEXT, "glNamedProgramLocalParameter4dvEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4dvEXT) {
         fn(program, target, index, params);
         return;
     }
@@ -6875,8 +6875,8 @@ extern "C" void APIENTRY glNamedProgramLocalParameter4dvEXT(GLuint program, GLen
 }
 
 extern "C" void APIENTRY glNamedProgramLocalParameter4fEXT(GLuint program, GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4fEXT, "glNamedProgramLocalParameter4fEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4fEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4fEXT, "glNamedProgramLocalParameter4fEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4fEXT) {
         fn(program, target, index, x, y, z, w);
         return;
     }
@@ -6884,8 +6884,8 @@ extern "C" void APIENTRY glNamedProgramLocalParameter4fEXT(GLuint program, GLenu
 }
 
 extern "C" void APIENTRY glNamedProgramLocalParameter4fvEXT(GLuint program, GLenum target, GLuint index, const GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4fvEXT, "glNamedProgramLocalParameter4fvEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4fvEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4fvEXT, "glNamedProgramLocalParameter4fvEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4fvEXT) {
         fn(program, target, index, params);
         return;
     }
@@ -6893,8 +6893,8 @@ extern "C" void APIENTRY glNamedProgramLocalParameter4fvEXT(GLuint program, GLen
 }
 
 extern "C" void APIENTRY glGetNamedProgramLocalParameterdvEXT(GLuint program, GLenum target, GLuint index, GLdouble *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramLocalParameterdvEXT, "glGetNamedProgramLocalParameterdvEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedProgramLocalParameterdvEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramLocalParameterdvEXT, "glGetNamedProgramLocalParameterdvEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedProgramLocalParameterdvEXT) {
         fn(program, target, index, params);
         return;
     }
@@ -6902,8 +6902,8 @@ extern "C" void APIENTRY glGetNamedProgramLocalParameterdvEXT(GLuint program, GL
 }
 
 extern "C" void APIENTRY glGetNamedProgramLocalParameterfvEXT(GLuint program, GLenum target, GLuint index, GLfloat *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramLocalParameterfvEXT, "glGetNamedProgramLocalParameterfvEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedProgramLocalParameterfvEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramLocalParameterfvEXT, "glGetNamedProgramLocalParameterfvEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedProgramLocalParameterfvEXT) {
         fn(program, target, index, params);
         return;
     }
@@ -6911,8 +6911,8 @@ extern "C" void APIENTRY glGetNamedProgramLocalParameterfvEXT(GLuint program, GL
 }
 
 extern "C" void APIENTRY glGetNamedProgramivEXT(GLuint program, GLenum target, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramivEXT, "glGetNamedProgramivEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedProgramivEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramivEXT, "glGetNamedProgramivEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedProgramivEXT) {
         fn(program, target, pname, params);
         return;
     }
@@ -6920,8 +6920,8 @@ extern "C" void APIENTRY glGetNamedProgramivEXT(GLuint program, GLenum target, G
 }
 
 extern "C" void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum target, GLenum pname, void *string) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramStringEXT, "glGetNamedProgramStringEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedProgramStringEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramStringEXT, "glGetNamedProgramStringEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetNamedProgramStringEXT) {
         fn(program, target, pname, string);
         return;
     }
@@ -6929,8 +6929,8 @@ extern "C" void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum targe
 }
 
 extern "C" void APIENTRY glFramebufferFetchBarrierEXT(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferFetchBarrierEXT, "glFramebufferFetchBarrierEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferFetchBarrierEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferFetchBarrierEXT, "glFramebufferFetchBarrierEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferFetchBarrierEXT) {
         fn();
         return;
     }
@@ -6938,8 +6938,8 @@ extern "C" void APIENTRY glFramebufferFetchBarrierEXT(void) {
 }
 
 extern "C" void APIENTRY glPrimitiveRestartNV(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPrimitiveRestartNV, "glPrimitiveRestartNV");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPrimitiveRestartNV) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPrimitiveRestartNV, "glPrimitiveRestartNV");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPrimitiveRestartNV) {
         fn();
         return;
     }
@@ -6947,8 +6947,8 @@ extern "C" void APIENTRY glPrimitiveRestartNV(void) {
 }
 
 extern "C" void APIENTRY glPrimitiveRestartIndexNV(GLuint index) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPrimitiveRestartIndexNV, "glPrimitiveRestartIndexNV");
-    if (auto fn = appgl::Runtime::shared().dispatch().glPrimitiveRestartIndexNV) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPrimitiveRestartIndexNV, "glPrimitiveRestartIndexNV");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPrimitiveRestartIndexNV) {
         fn(index);
         return;
     }
@@ -6956,8 +6956,8 @@ extern "C" void APIENTRY glPrimitiveRestartIndexNV(GLuint index) {
 }
 
 extern "C" void APIENTRY glArrayElementEXT(GLint i) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glArrayElementEXT, "glArrayElementEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glArrayElementEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glArrayElementEXT, "glArrayElementEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glArrayElementEXT) {
         fn(i);
         return;
     }
@@ -6965,8 +6965,8 @@ extern "C" void APIENTRY glArrayElementEXT(GLint i) {
 }
 
 extern "C" void APIENTRY glDrawArraysEXT(GLenum mode, GLint first, GLsizei count) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysEXT, "glDrawArraysEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDrawArraysEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawArraysEXT, "glDrawArraysEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDrawArraysEXT) {
         fn(mode, first, count);
         return;
     }
@@ -6974,8 +6974,8 @@ extern "C" void APIENTRY glDrawArraysEXT(GLenum mode, GLint first, GLsizei count
 }
 
 extern "C" void APIENTRY glVertexPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexPointerEXT, "glVertexPointerEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glVertexPointerEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexPointerEXT, "glVertexPointerEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glVertexPointerEXT) {
         fn(size, type, stride, count, pointer);
         return;
     }
@@ -6983,8 +6983,8 @@ extern "C" void APIENTRY glVertexPointerEXT(GLint size, GLenum type, GLsizei str
 }
 
 extern "C" void APIENTRY glNormalPointerEXT(GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNormalPointerEXT, "glNormalPointerEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNormalPointerEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNormalPointerEXT, "glNormalPointerEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNormalPointerEXT) {
         fn(type, stride, count, pointer);
         return;
     }
@@ -6992,8 +6992,8 @@ extern "C" void APIENTRY glNormalPointerEXT(GLenum type, GLsizei stride, GLsizei
 }
 
 extern "C" void APIENTRY glColorPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorPointerEXT, "glColorPointerEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glColorPointerEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorPointerEXT, "glColorPointerEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glColorPointerEXT) {
         fn(size, type, stride, count, pointer);
         return;
     }
@@ -7001,8 +7001,8 @@ extern "C" void APIENTRY glColorPointerEXT(GLint size, GLenum type, GLsizei stri
 }
 
 extern "C" void APIENTRY glIndexPointerEXT(GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIndexPointerEXT, "glIndexPointerEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIndexPointerEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIndexPointerEXT, "glIndexPointerEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIndexPointerEXT) {
         fn(type, stride, count, pointer);
         return;
     }
@@ -7010,8 +7010,8 @@ extern "C" void APIENTRY glIndexPointerEXT(GLenum type, GLsizei stride, GLsizei 
 }
 
 extern "C" void APIENTRY glTexCoordPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexCoordPointerEXT, "glTexCoordPointerEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexCoordPointerEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexCoordPointerEXT, "glTexCoordPointerEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexCoordPointerEXT) {
         fn(size, type, stride, count, pointer);
         return;
     }
@@ -7019,8 +7019,8 @@ extern "C" void APIENTRY glTexCoordPointerEXT(GLint size, GLenum type, GLsizei s
 }
 
 extern "C" void APIENTRY glEdgeFlagPointerEXT(GLsizei stride, GLsizei count, const GLboolean *pointer) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEdgeFlagPointerEXT, "glEdgeFlagPointerEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEdgeFlagPointerEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEdgeFlagPointerEXT, "glEdgeFlagPointerEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEdgeFlagPointerEXT) {
         fn(stride, count, pointer);
         return;
     }
@@ -7028,8 +7028,8 @@ extern "C" void APIENTRY glEdgeFlagPointerEXT(GLsizei stride, GLsizei count, con
 }
 
 extern "C" void APIENTRY glGetPointervEXT(GLenum pname, void **params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPointervEXT, "glGetPointervEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetPointervEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPointervEXT, "glGetPointervEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetPointervEXT) {
         fn(pname, params);
         return;
     }
@@ -7037,8 +7037,8 @@ extern "C" void APIENTRY glGetPointervEXT(GLenum pname, void **params) {
 }
 
 extern "C" void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaToCoverageDitherControlNV, "glAlphaToCoverageDitherControlNV");
-    if (auto fn = appgl::Runtime::shared().dispatch().glAlphaToCoverageDitherControlNV) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaToCoverageDitherControlNV, "glAlphaToCoverageDitherControlNV");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glAlphaToCoverageDitherControlNV) {
         fn(mode);
         return;
     }
@@ -7046,8 +7046,8 @@ extern "C" void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode) {
 }
 
 extern "C" void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferSampleLocationsfvARB, "glFramebufferSampleLocationsfvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferSampleLocationsfvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferSampleLocationsfvARB, "glFramebufferSampleLocationsfvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glFramebufferSampleLocationsfvARB) {
         fn(target, start, count, v);
         return;
     }
@@ -7055,8 +7055,8 @@ extern "C" void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint
 }
 
 extern "C" void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferSampleLocationsfvARB, "glNamedFramebufferSampleLocationsfvARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferSampleLocationsfvARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferSampleLocationsfvARB, "glNamedFramebufferSampleLocationsfvARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedFramebufferSampleLocationsfvARB) {
         fn(framebuffer, start, count, v);
         return;
     }
@@ -7064,8 +7064,8 @@ extern "C" void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuff
 }
 
 extern "C" void APIENTRY glEvaluateDepthValuesARB(void) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB");
-    if (auto fn = appgl::Runtime::shared().dispatch().glEvaluateDepthValuesARB) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEvaluateDepthValuesARB) {
         fn();
         return;
     }
@@ -7073,8 +7073,8 @@ extern "C" void APIENTRY glEvaluateDepthValuesARB(void) {
 }
 
 extern "C" void APIENTRY glRenderbufferStorageMultisampleAdvancedAMD(GLenum target, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glRenderbufferStorageMultisampleAdvancedAMD, "glRenderbufferStorageMultisampleAdvancedAMD");
-    if (auto fn = appgl::Runtime::shared().dispatch().glRenderbufferStorageMultisampleAdvancedAMD) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glRenderbufferStorageMultisampleAdvancedAMD, "glRenderbufferStorageMultisampleAdvancedAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glRenderbufferStorageMultisampleAdvancedAMD) {
         fn(target, samples, storageSamples, internalformat, width, height);
         return;
     }
@@ -7082,8 +7082,8 @@ extern "C" void APIENTRY glRenderbufferStorageMultisampleAdvancedAMD(GLenum targ
 }
 
 extern "C" void APIENTRY glNamedRenderbufferStorageMultisampleAdvancedAMD(GLuint renderbuffer, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorageMultisampleAdvancedAMD, "glNamedRenderbufferStorageMultisampleAdvancedAMD");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedRenderbufferStorageMultisampleAdvancedAMD) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedRenderbufferStorageMultisampleAdvancedAMD, "glNamedRenderbufferStorageMultisampleAdvancedAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedRenderbufferStorageMultisampleAdvancedAMD) {
         fn(renderbuffer, samples, storageSamples, internalformat, width, height);
         return;
     }
@@ -7091,8 +7091,8 @@ extern "C" void APIENTRY glNamedRenderbufferStorageMultisampleAdvancedAMD(GLuint
 }
 
 extern "C" void APIENTRY glGetUnsignedBytevEXT(GLenum pname, GLubyte *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUnsignedBytevEXT, "glGetUnsignedBytevEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUnsignedBytevEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUnsignedBytevEXT, "glGetUnsignedBytevEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUnsignedBytevEXT) {
         fn(pname, data);
         return;
     }
@@ -7100,8 +7100,8 @@ extern "C" void APIENTRY glGetUnsignedBytevEXT(GLenum pname, GLubyte *data) {
 }
 
 extern "C" void APIENTRY glGetUnsignedBytei_vEXT(GLenum target, GLuint index, GLubyte *data) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUnsignedBytei_vEXT, "glGetUnsignedBytei_vEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetUnsignedBytei_vEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUnsignedBytei_vEXT, "glGetUnsignedBytei_vEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUnsignedBytei_vEXT) {
         fn(target, index, data);
         return;
     }
@@ -7109,8 +7109,8 @@ extern "C" void APIENTRY glGetUnsignedBytei_vEXT(GLenum target, GLuint index, GL
 }
 
 extern "C" void APIENTRY glCreateMemoryObjectsEXT(GLsizei n, GLuint *memoryObjects) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateMemoryObjectsEXT, "glCreateMemoryObjectsEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glCreateMemoryObjectsEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateMemoryObjectsEXT, "glCreateMemoryObjectsEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glCreateMemoryObjectsEXT) {
         fn(n, memoryObjects);
         return;
     }
@@ -7118,8 +7118,8 @@ extern "C" void APIENTRY glCreateMemoryObjectsEXT(GLsizei n, GLuint *memoryObjec
 }
 
 extern "C" void APIENTRY glDeleteMemoryObjectsEXT(GLsizei n, const GLuint *memoryObjects) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteMemoryObjectsEXT, "glDeleteMemoryObjectsEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteMemoryObjectsEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteMemoryObjectsEXT, "glDeleteMemoryObjectsEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteMemoryObjectsEXT) {
         fn(n, memoryObjects);
         return;
     }
@@ -7127,16 +7127,16 @@ extern "C" void APIENTRY glDeleteMemoryObjectsEXT(GLsizei n, const GLuint *memor
 }
 
 extern "C" GLboolean APIENTRY glIsMemoryObjectEXT(GLuint memoryObject) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsMemoryObjectEXT, "glIsMemoryObjectEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsMemoryObjectEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsMemoryObjectEXT, "glIsMemoryObjectEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsMemoryObjectEXT) {
         return fn(memoryObject);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsMemoryObjectEXT, "glIsMemoryObjectEXT");
 }
 
 extern "C" void APIENTRY glMemoryObjectParameterivEXT(GLuint memoryObject, GLenum pname, const GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMemoryObjectParameterivEXT, "glMemoryObjectParameterivEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glMemoryObjectParameterivEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMemoryObjectParameterivEXT, "glMemoryObjectParameterivEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMemoryObjectParameterivEXT) {
         fn(memoryObject, pname, params);
         return;
     }
@@ -7144,8 +7144,8 @@ extern "C" void APIENTRY glMemoryObjectParameterivEXT(GLuint memoryObject, GLenu
 }
 
 extern "C" void APIENTRY glGetMemoryObjectParameterivEXT(GLuint memoryObject, GLenum pname, GLint *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetMemoryObjectParameterivEXT, "glGetMemoryObjectParameterivEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetMemoryObjectParameterivEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetMemoryObjectParameterivEXT, "glGetMemoryObjectParameterivEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetMemoryObjectParameterivEXT) {
         fn(memoryObject, pname, params);
         return;
     }
@@ -7153,8 +7153,8 @@ extern "C" void APIENTRY glGetMemoryObjectParameterivEXT(GLuint memoryObject, GL
 }
 
 extern "C" void APIENTRY glTexStorageMem1DEXT(GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem1DEXT, "glTexStorageMem1DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem1DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem1DEXT, "glTexStorageMem1DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorageMem1DEXT) {
         fn(target, levels, internalFormat, width, memory, offset);
         return;
     }
@@ -7162,8 +7162,8 @@ extern "C" void APIENTRY glTexStorageMem1DEXT(GLenum target, GLsizei levels, GLe
 }
 
 extern "C" void APIENTRY glTexStorageMem2DEXT(GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem2DEXT, "glTexStorageMem2DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem2DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem2DEXT, "glTexStorageMem2DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorageMem2DEXT) {
         fn(target, levels, internalFormat, width, height, memory, offset);
         return;
     }
@@ -7171,8 +7171,8 @@ extern "C" void APIENTRY glTexStorageMem2DEXT(GLenum target, GLsizei levels, GLe
 }
 
 extern "C" void APIENTRY glTexStorageMem2DMultisampleEXT(GLenum target, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem2DMultisampleEXT, "glTexStorageMem2DMultisampleEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem2DMultisampleEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem2DMultisampleEXT, "glTexStorageMem2DMultisampleEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorageMem2DMultisampleEXT) {
         fn(target, samples, internalFormat, width, height, fixedSampleLocations, memory, offset);
         return;
     }
@@ -7180,8 +7180,8 @@ extern "C" void APIENTRY glTexStorageMem2DMultisampleEXT(GLenum target, GLsizei 
 }
 
 extern "C" void APIENTRY glTexStorageMem3DEXT(GLenum target, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem3DEXT, "glTexStorageMem3DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem3DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem3DEXT, "glTexStorageMem3DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorageMem3DEXT) {
         fn(target, levels, internalFormat, width, height, depth, memory, offset);
         return;
     }
@@ -7189,8 +7189,8 @@ extern "C" void APIENTRY glTexStorageMem3DEXT(GLenum target, GLsizei levels, GLe
 }
 
 extern "C" void APIENTRY glTexStorageMem3DMultisampleEXT(GLenum target, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem3DMultisampleEXT, "glTexStorageMem3DMultisampleEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTexStorageMem3DMultisampleEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexStorageMem3DMultisampleEXT, "glTexStorageMem3DMultisampleEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexStorageMem3DMultisampleEXT) {
         fn(target, samples, internalFormat, width, height, depth, fixedSampleLocations, memory, offset);
         return;
     }
@@ -7198,8 +7198,8 @@ extern "C" void APIENTRY glTexStorageMem3DMultisampleEXT(GLenum target, GLsizei 
 }
 
 extern "C" void APIENTRY glBufferStorageMemEXT(GLenum target, GLsizeiptr size, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferStorageMemEXT, "glBufferStorageMemEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glBufferStorageMemEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBufferStorageMemEXT, "glBufferStorageMemEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBufferStorageMemEXT) {
         fn(target, size, memory, offset);
         return;
     }
@@ -7207,8 +7207,8 @@ extern "C" void APIENTRY glBufferStorageMemEXT(GLenum target, GLsizeiptr size, G
 }
 
 extern "C" void APIENTRY glTextureStorageMem1DEXT(GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem1DEXT, "glTextureStorageMem1DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem1DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem1DEXT, "glTextureStorageMem1DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorageMem1DEXT) {
         fn(texture, levels, internalFormat, width, memory, offset);
         return;
     }
@@ -7216,8 +7216,8 @@ extern "C" void APIENTRY glTextureStorageMem1DEXT(GLuint texture, GLsizei levels
 }
 
 extern "C" void APIENTRY glTextureStorageMem2DEXT(GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem2DEXT, "glTextureStorageMem2DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem2DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem2DEXT, "glTextureStorageMem2DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorageMem2DEXT) {
         fn(texture, levels, internalFormat, width, height, memory, offset);
         return;
     }
@@ -7225,8 +7225,8 @@ extern "C" void APIENTRY glTextureStorageMem2DEXT(GLuint texture, GLsizei levels
 }
 
 extern "C" void APIENTRY glTextureStorageMem2DMultisampleEXT(GLuint texture, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem2DMultisampleEXT, "glTextureStorageMem2DMultisampleEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem2DMultisampleEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem2DMultisampleEXT, "glTextureStorageMem2DMultisampleEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorageMem2DMultisampleEXT) {
         fn(texture, samples, internalFormat, width, height, fixedSampleLocations, memory, offset);
         return;
     }
@@ -7234,8 +7234,8 @@ extern "C" void APIENTRY glTextureStorageMem2DMultisampleEXT(GLuint texture, GLs
 }
 
 extern "C" void APIENTRY glTextureStorageMem3DEXT(GLuint texture, GLsizei levels, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem3DEXT, "glTextureStorageMem3DEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem3DEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem3DEXT, "glTextureStorageMem3DEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorageMem3DEXT) {
         fn(texture, levels, internalFormat, width, height, depth, memory, offset);
         return;
     }
@@ -7243,8 +7243,8 @@ extern "C" void APIENTRY glTextureStorageMem3DEXT(GLuint texture, GLsizei levels
 }
 
 extern "C" void APIENTRY glTextureStorageMem3DMultisampleEXT(GLuint texture, GLsizei samples, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei depth, GLboolean fixedSampleLocations, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem3DMultisampleEXT, "glTextureStorageMem3DMultisampleEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glTextureStorageMem3DMultisampleEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTextureStorageMem3DMultisampleEXT, "glTextureStorageMem3DMultisampleEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTextureStorageMem3DMultisampleEXT) {
         fn(texture, samples, internalFormat, width, height, depth, fixedSampleLocations, memory, offset);
         return;
     }
@@ -7252,8 +7252,8 @@ extern "C" void APIENTRY glTextureStorageMem3DMultisampleEXT(GLuint texture, GLs
 }
 
 extern "C" void APIENTRY glNamedBufferStorageMemEXT(GLuint buffer, GLsizeiptr size, GLuint memory, GLuint64 offset) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferStorageMemEXT, "glNamedBufferStorageMemEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glNamedBufferStorageMemEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedBufferStorageMemEXT, "glNamedBufferStorageMemEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glNamedBufferStorageMemEXT) {
         fn(buffer, size, memory, offset);
         return;
     }
@@ -7261,8 +7261,8 @@ extern "C" void APIENTRY glNamedBufferStorageMemEXT(GLuint buffer, GLsizeiptr si
 }
 
 extern "C" void APIENTRY glGenSemaphoresEXT(GLsizei n, GLuint *semaphores) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenSemaphoresEXT, "glGenSemaphoresEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGenSemaphoresEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenSemaphoresEXT, "glGenSemaphoresEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenSemaphoresEXT) {
         fn(n, semaphores);
         return;
     }
@@ -7270,8 +7270,8 @@ extern "C" void APIENTRY glGenSemaphoresEXT(GLsizei n, GLuint *semaphores) {
 }
 
 extern "C" void APIENTRY glDeleteSemaphoresEXT(GLsizei n, const GLuint *semaphores) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteSemaphoresEXT, "glDeleteSemaphoresEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteSemaphoresEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteSemaphoresEXT, "glDeleteSemaphoresEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteSemaphoresEXT) {
         fn(n, semaphores);
         return;
     }
@@ -7279,16 +7279,16 @@ extern "C" void APIENTRY glDeleteSemaphoresEXT(GLsizei n, const GLuint *semaphor
 }
 
 extern "C" GLboolean APIENTRY glIsSemaphoreEXT(GLuint semaphore) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsSemaphoreEXT, "glIsSemaphoreEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glIsSemaphoreEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsSemaphoreEXT, "glIsSemaphoreEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glIsSemaphoreEXT) {
         return fn(semaphore);
     }
     return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsSemaphoreEXT, "glIsSemaphoreEXT");
 }
 
 extern "C" void APIENTRY glSemaphoreParameterui64vEXT(GLuint semaphore, GLenum pname, const GLuint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSemaphoreParameterui64vEXT, "glSemaphoreParameterui64vEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSemaphoreParameterui64vEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSemaphoreParameterui64vEXT, "glSemaphoreParameterui64vEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSemaphoreParameterui64vEXT) {
         fn(semaphore, pname, params);
         return;
     }
@@ -7296,8 +7296,8 @@ extern "C" void APIENTRY glSemaphoreParameterui64vEXT(GLuint semaphore, GLenum p
 }
 
 extern "C" void APIENTRY glGetSemaphoreParameterui64vEXT(GLuint semaphore, GLenum pname, GLuint64 *params) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSemaphoreParameterui64vEXT, "glGetSemaphoreParameterui64vEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glGetSemaphoreParameterui64vEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetSemaphoreParameterui64vEXT, "glGetSemaphoreParameterui64vEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetSemaphoreParameterui64vEXT) {
         fn(semaphore, pname, params);
         return;
     }
@@ -7305,8 +7305,8 @@ extern "C" void APIENTRY glGetSemaphoreParameterui64vEXT(GLuint semaphore, GLenu
 }
 
 extern "C" void APIENTRY glWaitSemaphoreEXT(GLuint semaphore, GLuint numBufferBarriers, const GLuint *buffers, GLuint numTextureBarriers, const GLuint *textures, const GLenum *srcLayouts) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWaitSemaphoreEXT, "glWaitSemaphoreEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glWaitSemaphoreEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWaitSemaphoreEXT, "glWaitSemaphoreEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glWaitSemaphoreEXT) {
         fn(semaphore, numBufferBarriers, buffers, numTextureBarriers, textures, srcLayouts);
         return;
     }
@@ -7314,8 +7314,8 @@ extern "C" void APIENTRY glWaitSemaphoreEXT(GLuint semaphore, GLuint numBufferBa
 }
 
 extern "C" void APIENTRY glSignalSemaphoreEXT(GLuint semaphore, GLuint numBufferBarriers, const GLuint *buffers, GLuint numTextureBarriers, const GLuint *textures, const GLenum *dstLayouts) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSignalSemaphoreEXT, "glSignalSemaphoreEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glSignalSemaphoreEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSignalSemaphoreEXT, "glSignalSemaphoreEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSignalSemaphoreEXT) {
         fn(semaphore, numBufferBarriers, buffers, numTextureBarriers, textures, dstLayouts);
         return;
     }
@@ -7323,8 +7323,8 @@ extern "C" void APIENTRY glSignalSemaphoreEXT(GLuint semaphore, GLuint numBuffer
 }
 
 extern "C" void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint *box) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWindowRectanglesEXT, "glWindowRectanglesEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glWindowRectanglesEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glWindowRectanglesEXT, "glWindowRectanglesEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glWindowRectanglesEXT) {
         fn(mode, count, box);
         return;
     }
@@ -7332,8 +7332,8 @@ extern "C" void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const
 }
 
 extern "C" void APIENTRY glDepthBoundsEXT(GLclampd zmin, GLclampd zmax) {
-    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthBoundsEXT, "glDepthBoundsEXT");
-    if (auto fn = appgl::Runtime::shared().dispatch().glDepthBoundsEXT) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthBoundsEXT, "glDepthBoundsEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDepthBoundsEXT) {
         fn(zmin, zmax);
         return;
     }

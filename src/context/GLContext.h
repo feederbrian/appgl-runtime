@@ -37,6 +37,7 @@ struct AssemblyProgramTarget;
 struct AssemblyDrawPair;
 struct DrawSampleLocations;
 struct WindowRectangles;
+enum class BeginEndCommandClass : std::uint8_t;  // AppGLBeginEndCommands.h
 namespace assembly {
 struct StateBinding;
 }  // namespace assembly
@@ -199,6 +200,17 @@ public:
     // most commands INVALID_OPERATION there; entry points outside
     // GLContext (AppGLGroup8) need this to enforce it.
     bool immediateModeActiveCompat() const;
+
+    // GL 4.6 compatibility section 10.7.5: between the execution of Begin
+    // and End a command other than those allowed there generates
+    // INVALID_OPERATION and has no other effect. The entry points ask
+    // admitCommand before a command runs (Runtime::admitCommand): false
+    // when the command must not run, with its error recorded.
+    // commandChecksApply() is the cheap test before it: whether the rule
+    // can refuse anything in this context now. APPGL_BEGIN_END_ERRORS=0 in
+    // the environment turns the rule off.
+    bool commandChecksApply() const;
+    bool admitCommand(BeginEndCommandClass commandClass, std::string_view functionName);
 
     // ARB_color_buffer_float: the alpha-test reference clamped iff the draw
     // buffer is fixed-point (GL 4.6 compat §17.3.4). Draw-side readers outside

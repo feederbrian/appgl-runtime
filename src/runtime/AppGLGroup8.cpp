@@ -287,6 +287,20 @@ GLContext* currentContextOrNull() {
     return Runtime::shared().currentContext();
 }
 
+// The lookup of the entry points this file exports itself. A command
+// behind the dispatch table is refused between Begin and End before it is
+// called (GL 4.6 compatibility section 10.7.5); an exported one meets the
+// rule here: its error is recorded and the lookup answers as if no context
+// were current.
+GLContext* exportedEntryContextOrNull(
+    std::source_location entry = std::source_location::current()) {
+    auto& runtime = Runtime::shared();
+    if (runtime.commandChecksActive() && !runtime.admitCommand(entry.function_name())) {
+        return nullptr;
+    }
+    return runtime.currentContext();
+}
+
 void setCurrentFloatAttrib(GLuint index, GLdouble x, GLdouble y,
                            GLdouble z, GLdouble w, GLint count) {
     auto* context = currentContextOrNull();
@@ -2656,7 +2670,7 @@ static void APIENTRY glPrimitiveRestartIndex(GLuint index) {
 // call these + GL_MAX_SHADER_COMPILER_THREADS_KHR query, which is
 // wired through GLStateTracker::maxShaderCompilerThreads.
 extern "C" void APIENTRY glMaxShaderCompilerThreadsARB(GLuint count) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     context->state().setMaxShaderCompilerThreads(count);
 }
@@ -2677,7 +2691,7 @@ extern "C" void APIENTRY glNamedBufferDataEXT(GLuint buffer,
                                               GLsizeiptr size,
                                               const void* data,
                                               GLenum usage) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     if (buffer != 0) {
         // Materialise the name the way a first glBindBuffer would. Both
@@ -2701,7 +2715,7 @@ extern "C" void APIENTRY glNamedBufferDataEXT(GLuint buffer,
 extern "C" void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer,
                                                      GLenum pname,
                                                      void** params) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     if (params == nullptr) {
         context->pushError(GL_INVALID_VALUE, "glGetNamedBufferPointervEXT",
@@ -2744,7 +2758,7 @@ extern "C" void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer,
 // deleted ARB object deleted. Gen, Delete and Is are generated aliases of
 // the core commands, whose semantics agree.
 extern "C" void APIENTRY glBindVertexArrayAPPLE(GLuint array) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     if (array != 0) {
         auto& vertexArrays = context->objects().vertexArrays();
@@ -2764,7 +2778,7 @@ extern "C" void APIENTRY glBindVertexArrayAPPLE(GLuint array) {
 // each of the workgroup size the command gives. The context checks the
 // counts, the program and the sizes (GLContext::dispatchComputeGroupSize).
 extern "C" void APIENTRY glDispatchComputeGroupSizeARB(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z, GLuint group_size_x, GLuint group_size_y, GLuint group_size_z) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     (void)context->dispatchComputeGroupSize(num_groups_x, num_groups_y, num_groups_z,
                                             group_size_x, group_size_y, group_size_z);
@@ -2836,7 +2850,7 @@ bool* applePurgeableState(GLContext* context, const char* command,
 }  // namespace
 
 extern "C" GLenum APIENTRY glObjectPurgeableAPPLE(GLenum objectType, GLuint name, GLenum option) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return 0;
     bool* purgeable = applePurgeableState(context, "glObjectPurgeableAPPLE", objectType, name);
     if (purgeable == nullptr) return 0;
@@ -2855,7 +2869,7 @@ extern "C" GLenum APIENTRY glObjectPurgeableAPPLE(GLenum objectType, GLuint name
 }
 
 extern "C" GLenum APIENTRY glObjectUnpurgeableAPPLE(GLenum objectType, GLuint name, GLenum option) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return 0;
     bool* purgeable = applePurgeableState(context, "glObjectUnpurgeableAPPLE", objectType, name);
     if (purgeable == nullptr) return 0;
@@ -2874,7 +2888,7 @@ extern "C" GLenum APIENTRY glObjectUnpurgeableAPPLE(GLenum objectType, GLuint na
 }
 
 extern "C" void APIENTRY glGetObjectParameterivAPPLE(GLenum objectType, GLuint name, GLenum pname, GLint* params) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     bool* purgeable = applePurgeableState(context, "glGetObjectParameterivAPPLE", objectType, name);
     if (purgeable == nullptr) return;
@@ -2918,7 +2932,7 @@ static bool extDirectStateAccessFramebufferName(GLContext* context,
 extern "C" void APIENTRY glNamedFramebufferParameteriEXT(GLuint framebuffer,
                                                          GLenum pname,
                                                          GLint param) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     if (!extDirectStateAccessFramebufferName(
             context, framebuffer, "glNamedFramebufferParameteriEXT")) {
@@ -2930,7 +2944,7 @@ extern "C" void APIENTRY glNamedFramebufferParameteriEXT(GLuint framebuffer,
 extern "C" void APIENTRY glGetNamedFramebufferParameterivEXT(GLuint framebuffer,
                                                              GLenum pname,
                                                              GLint* params) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     if (!extDirectStateAccessFramebufferName(
             context, framebuffer, "glGetNamedFramebufferParameterivEXT")) {
@@ -2949,7 +2963,7 @@ extern "C" void APIENTRY glCopyImageSubDataNV(GLuint srcName, GLenum srcTarget, 
                                               GLuint dstName, GLenum dstTarget, GLint dstLevel,
                                               GLint dstX, GLint dstY, GLint dstZ,
                                               GLsizei width, GLsizei height, GLsizei depth) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     (void)context->copyImageSubData(srcName, srcTarget, srcLevel, srcX, srcY, srcZ,
                                     dstName, dstTarget, dstLevel, dstX, dstY, dstZ,
@@ -3019,7 +3033,7 @@ GLenum debugLabelIdentifierFromEXT(GLenum type) {
 // INVALID_VALUE, a null label removes it, and a name that is not an object
 // of the type (a name reserved by glGen* is one) is INVALID_OPERATION.
 extern "C" void APIENTRY glLabelObjectEXT(GLenum type, GLuint object, GLsizei length, const GLchar* label) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     const GLenum identifier = debugLabelIdentifierFromEXT(type);
     if (identifier == 0) {
@@ -3040,7 +3054,7 @@ extern "C" void APIENTRY glLabelObjectEXT(GLenum type, GLuint object, GLsizei le
 
 extern "C" void APIENTRY glGetObjectLabelEXT(GLenum type, GLuint object, GLsizei bufSize,
                                              GLsizei* length, GLchar* label) {
-    auto* context = currentContextOrNull();
+    auto* context = exportedEntryContextOrNull();
     if (context == nullptr) return;
     const GLenum identifier = debugLabelIdentifierFromEXT(type);
     if (identifier == 0) {
@@ -5026,40 +5040,40 @@ void markGroup8SurfaceSmoke() {
 // named-string tree and hands the translator an includer over it.
 extern "C" void APIENTRY glNamedStringARB(GLenum type, GLint namelen, const GLchar* name,
                                           GLint stringlen, const GLchar* string) {
-    auto* context = appgl::currentContextOrNull();
+    auto* context = appgl::exportedEntryContextOrNull();
     if (context == nullptr) return;
     context->namedStringARB(type, namelen, name, stringlen, string);
 }
 
 extern "C" void APIENTRY glDeleteNamedStringARB(GLint namelen, const GLchar* name) {
-    auto* context = appgl::currentContextOrNull();
+    auto* context = appgl::exportedEntryContextOrNull();
     if (context == nullptr) return;
     context->deleteNamedStringARB(namelen, name);
 }
 
 extern "C" void APIENTRY glCompileShaderIncludeARB(GLuint shader, GLsizei count,
                                                    const GLchar* const* path, const GLint* length) {
-    auto* context = appgl::currentContextOrNull();
+    auto* context = appgl::exportedEntryContextOrNull();
     if (context == nullptr) return;
     context->compileShaderIncludeARB(shader, count, path, length);
 }
 
 extern "C" GLboolean APIENTRY glIsNamedStringARB(GLint namelen, const GLchar* name) {
-    auto* context = appgl::currentContextOrNull();
+    auto* context = appgl::exportedEntryContextOrNull();
     if (context == nullptr) return GL_FALSE;
     return context->isNamedStringARB(namelen, name);
 }
 
 extern "C" void APIENTRY glGetNamedStringARB(GLint namelen, const GLchar* name, GLsizei bufSize,
                                              GLint* stringlen, GLchar* string) {
-    auto* context = appgl::currentContextOrNull();
+    auto* context = appgl::exportedEntryContextOrNull();
     if (context == nullptr) return;
     context->getNamedStringARB(namelen, name, bufSize, stringlen, string);
 }
 
 extern "C" void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar* name, GLenum pname,
                                                GLint* params) {
-    auto* context = appgl::currentContextOrNull();
+    auto* context = appgl::exportedEntryContextOrNull();
     if (context == nullptr) return;
     context->getNamedStringivARB(namelen, name, pname, params);
 }
@@ -5071,7 +5085,7 @@ extern "C" void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar* name
 // clearNamedBuffer*Data keep their core semantics. (EXT SubData takes a sizeiptr offset.)
 extern "C" void APIENTRY glClearNamedBufferDataEXT(GLuint buffer, GLenum internalformat, GLenum format,
                                                     GLenum type, const void* data) {
-    auto* context = appgl::currentContextOrNull();
+    auto* context = appgl::exportedEntryContextOrNull();
     if (context == nullptr) return;
     context->extEnsureBufferObject(buffer);
     context->clearNamedBufferData(buffer, internalformat, format, type, data);
@@ -5080,7 +5094,7 @@ extern "C" void APIENTRY glClearNamedBufferDataEXT(GLuint buffer, GLenum interna
 extern "C" void APIENTRY glClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat, GLsizeiptr offset,
                                                        GLsizeiptr size, GLenum format, GLenum type,
                                                        const void* data) {
-    auto* context = appgl::currentContextOrNull();
+    auto* context = appgl::exportedEntryContextOrNull();
     if (context == nullptr) return;
     context->extEnsureBufferObject(buffer);
     context->clearNamedBufferSubData(buffer, internalformat, static_cast<GLintptr>(offset), size, format, type, data);

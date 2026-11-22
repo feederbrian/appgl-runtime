@@ -2339,6 +2339,34 @@ bool GLContext::immediateModeActiveCompat() const {
     return impl_->immediate.active;
 }
 
+bool GLContext::commandChecksApply() const {
+    return impl_->betweenBeginAndEnd;
+}
+
+// GL 4.6 compatibility section 10.7.5: between the execution of Begin and
+// End a command the section does not allow generates INVALID_OPERATION and
+// has no other effect. When that command is executed in a display list
+// compiled in COMPILE_AND_EXECUTE mode it is still placed in the list
+// (section 21.4); the list keeps a mark in its place, and calling the list
+// generates the same error where the command would run again.
+bool GLContext::admitCommand(BeginEndCommandClass commandClass,
+                             std::string_view functionName) {
+    if (commandClass == BeginEndCommandClass::Allowed ||
+        !impl_->betweenBeginAndEnd) {
+        return true;
+    }
+    auto& lists = impl_->displayLists;
+    if (lists.compiling && !lists.replaying &&
+        commandClass != BeginEndCommandClass::ExecutedAtOnce) {
+        Impl::DisplayListCommand command;
+        command.kind = Impl::DisplayListCommand::Kind::NotAllowedBetweenBeginAndEnd;
+        lists.compileCommands.push_back(std::move(command));
+    }
+    pushError(GL_INVALID_OPERATION, functionName,
+              "the command is not allowed between glBegin and glEnd");
+    return false;
+}
+
 void GLContext::setPixelZoomCompat(GLfloat xfactor, GLfloat yfactor) {
     if (impl_->immediate.active) {
         pushError(GL_INVALID_OPERATION, "glPixelZoom",
@@ -7297,6 +7325,12 @@ void GLContext::beginImmediate(GLenum mode) {
         impl_->displayLists.compileCommands.push_back(command);
     }
     impl_->immediate.active = true;
+    // A Begin that a list compiled in GL_COMPILE mode only holds is not
+    // executed, and the commands after it are not between Begin and End
+    // (section 21.4).
+    impl_->setBetweenBeginAndEnd(
+        !(impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+          !impl_->displayLists.compileAndExecute));
     impl_->immediate.suppressNextInvalidEnd = false;
     impl_->immediate.mode = mode;
     impl_->immediate.vertices.clear();
@@ -7731,6 +7765,7 @@ void GLContext::endImmediate() {
         impl_->displayLists.compileCommands.push_back(command);
         if (!impl_->displayLists.compileAndExecute) {
             impl_->immediate.active = false;
+            impl_->setBetweenBeginAndEnd(false);
             impl_->immediate.suppressNextInvalidEnd = false;
             impl_->immediate.vertices.clear();
             impl_->immediate.materialSnapshots.clear();
@@ -7746,6 +7781,7 @@ void GLContext::endImmediate() {
         return;
     }
     impl_->immediate.active = false;
+    impl_->setBetweenBeginAndEnd(false);
     // The primitive's draws below read the material captured at Begin when
     // a vertex shader was current then (beginImmediate); every return of
     // this function clears the flag.
@@ -11695,6 +11731,7 @@ void GLContext::endListCompat() {
     state.currentList = 0;
     state.compileCommands.clear();
     impl_->immediate.active = false;
+    impl_->setBetweenBeginAndEnd(false);
     impl_->immediate.suppressNextInvalidEnd = false;
     impl_->immediate.vertices.clear();
     impl_->immediate.materialSnapshots.clear();
@@ -12061,6 +12098,12 @@ void GLContext::callListCompat(GLuint list) {
             case Impl::DisplayListCommand::Kind::Callback:
                 if (command.callback) {
                     command.callback(*this);
+                }
+                break;
+            case Impl::DisplayListCommand::Kind::NotAllowedBetweenBeginAndEnd:
+                if (impl_->betweenBeginAndEnd) {
+                    pushError(GL_INVALID_OPERATION, "glCallList",
+                              "the list holds a command that is not allowed between glBegin and glEnd");
                 }
                 break;
         }

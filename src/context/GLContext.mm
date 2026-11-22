@@ -44384,6 +44384,37 @@ fragment float4 appgl_scaled_resolve_array_fs(
         std::vector<std::uint8_t> edgeFlags;
     };
     ImmediateModeCapture immediate;
+    // True between an executed Begin and its End: GL 4.6 compatibility
+    // section 10.7.5 refuses there every command it does not allow.
+    // immediate.active is wider: it also covers a Begin that a display list
+    // compiled in GL_COMPILE mode holds without executing it.
+    // APPGL_BEGIN_END_ERRORS=0 keeps the flag false and the rule off.
+    bool betweenBeginAndEnd = false;
+    static bool beginEndRuleEnabled() {
+        static const bool enabled = appglEnvEnabledDefaultOn("APPGL_BEGIN_END_ERRORS");
+        return enabled;
+    }
+    void setBetweenBeginAndEnd(bool inside) {
+        betweenBeginAndEnd = inside && beginEndRuleEnabled();
+        refreshCommandChecks();
+    }
+    // Whether the runtime counts this context among those its entry points
+    // must ask (Runtime::noteContextCommandChecks).
+    bool commandChecksCounted = false;
+    void refreshCommandChecks() {
+        const bool wanted = betweenBeginAndEnd;
+        if (wanted != commandChecksCounted) {
+            commandChecksCounted = wanted;
+            Runtime::shared().noteContextCommandChecks(wanted);
+        }
+    }
+    void releaseCommandChecks() {
+        betweenBeginAndEnd = false;
+        if (commandChecksCounted) {
+            commandChecksCounted = false;
+            Runtime::shared().noteContextCommandChecks(false);
+        }
+    }
     ImmediateModeCapture::GenericAttribSnapshot
     currentImmediateGenericAttribSnapshot() const {
         ImmediateModeCapture::GenericAttribSnapshot snapshot{};
@@ -44700,6 +44731,12 @@ fragment float4 appgl_scaled_resolve_array_fs(
             UniformBlockBinding,
             ClearBuffer,
             Callback,
+            // A command not allowed between Begin and End that the list
+            // holds without its effect: one refused while the list was
+            // compiled in COMPILE_AND_EXECUTE mode. Called between Begin and
+            // End it generates the command's INVALID_OPERATION; elsewhere it
+            // does nothing.
+            NotAllowedBetweenBeginAndEnd,
         };
         Kind kind = Kind::Clear;
         GLenum enumValue = 0;
@@ -46394,6 +46431,11 @@ void waitForCommandQueueIdle(id<MTLCommandQueue> queue) {
 
 GLContext::~GLContext() {
     Runtime::shared().unregisterContext(this);
+    // A context destroyed between Begin and End leaves the runtime's count
+    // of contexts its entry points must ask.
+    if (impl_ != nullptr) {
+        impl_->releaseCommandChecks();
+    }
     // The command queue was made for this context with new, so the context
     // owns it (manual reference counting). The frame graph and the
     // submission state submit through it until their own teardown in

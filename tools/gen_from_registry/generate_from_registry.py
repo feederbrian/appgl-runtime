@@ -3585,10 +3585,10 @@ def generate_entrypoints_cpp(commands: list[dict[str, object]]) -> str:
             f'extern "C" {command["return_type"]} APIENTRY {command["name"]}({command["args_decl"]}) {{'
         )
         lines.append(
-            f'    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::{command["name"]}, "{command["name"]}");'
+            f'    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::{command["name"]}, "{command["name"]}");'
         )
         lines.append(
-            f'    if (auto fn = appgl::Runtime::shared().dispatch().{command["name"]}) {{'
+            f'    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().{command["name"]}) {{'
         )
         if command["return_type"] == "void":
             lines.append(f"        fn({call_args});" if call_args else "        fn();")

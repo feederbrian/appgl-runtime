@@ -2520,7 +2520,7 @@ static bool appglHotpathInvariantHoistSubflagEnabled(const char* name) {
 }
 
 Runtime::Runtime()
-    : recordCallsEnabled_(appglEnvEnabledDefaultOff("APPGL_RECORD_CALLS")),
+    : entryChecks_(appglEnvEnabledDefaultOff("APPGL_RECORD_CALLS") ? kRecordCallsCheck : 0u),
       hotpathInvariantVersionStringEnabled_(
           appglHotpathInvariantHoistSubflagEnabled(
               "APPGL_HOTPATH_INVARIANT_HOIST_VERSION_STRING")) {
@@ -2552,6 +2552,33 @@ void Runtime::initializeDispatch() {
     installBootstrapDispatch(dispatch_, coverageStore_);
 }
 
+namespace {
+
+// Set when recordFunctionInvocation refuses the generated entry point that
+// called it: the entry point then takes its no-implementation exit, which
+// reads and clears the flag to return the zero value of its type without
+// counting the command as unimplemented.
+thread_local bool tCommandRefused = false;
+
+// The class of each generated entry point, from its name.
+BeginEndCommandClass generatedCommandClass(FunctionId id) {
+    static const auto classes = [] {
+        std::array<BeginEndCommandClass, kGLFunctionCount> table{};
+        table.fill(BeginEndCommandClass::ListCommand);
+        for (const GLFunctionMetadata& function : kGLFunctionMetadata) {
+            const auto index = static_cast<std::size_t>(function.id);
+            if (index < table.size()) {
+                table[index] = beginEndCommandClass(function.name);
+            }
+        }
+        return table;
+    }();
+    const auto index = static_cast<std::size_t>(id);
+    return index < classes.size() ? classes[index] : BeginEndCommandClass::ListCommand;
+}
+
+}  // namespace
+
 GLDispatchTable& Runtime::dispatch() {
     return dispatch_;
 }
@@ -2560,12 +2587,53 @@ const GLDispatchTable& Runtime::dispatch() const {
     return dispatch_;
 }
 
-void Runtime::recordFunctionInvocation(FunctionId id, std::string_view functionName) {
-    if (!recordCallsEnabled_) {
-        return;
+bool Runtime::recordFunctionInvocation(FunctionId id, std::string_view functionName) {
+    // Every generated entry point calls this before it reads the dispatch
+    // table, which makes it the one place where the Begin/End rule reaches
+    // all of them. One load answers the common case, and the entry point
+    // tests the result it already holds in a register.
+    const std::uint32_t checks = entryChecks_.load(std::memory_order_relaxed);
+    if (checks == 0) {
+        return false;
     }
-    coverageStore_.recordCall(id);
-    traceLog_.append(std::string(functionName));
+    bool refused = false;
+    if (checks >= kContextCommandChecks) {
+        const BeginEndCommandClass commandClass = generatedCommandClass(id);
+        GLContext* context = gCurrentContext;
+        refused = commandClass != BeginEndCommandClass::Allowed &&
+                  context != nullptr &&
+                  !context->admitCommand(commandClass, functionName);
+        tCommandRefused = refused;
+    }
+    if ((checks & kRecordCallsCheck) != 0) {
+        coverageStore_.recordCall(id);
+        traceLog_.append(std::string(functionName));
+    }
+    return refused;
+}
+
+bool Runtime::admitCommand(std::string_view functionName) {
+    GLContext* context = gCurrentContext;
+    if (context == nullptr || !context->commandChecksApply()) {
+        return true;
+    }
+    const std::string_view name = commandNameOfFunction(functionName);
+    return context->admitCommand(beginEndCommandClass(name),
+                                 name.empty() ? functionName : name);
+}
+
+void Runtime::noteContextCommandChecks(bool active) {
+    if (active) {
+        entryChecks_.fetch_add(kContextCommandChecks, std::memory_order_relaxed);
+    } else {
+        entryChecks_.fetch_sub(kContextCommandChecks, std::memory_order_relaxed);
+    }
+}
+
+bool Runtime::takeCommandRefusal() {
+    const bool refused = tCommandRefused;
+    tCommandRefused = false;
+    return refused;
 }
 
 void Runtime::recordBootstrapTrace(std::string message) {
@@ -2683,6 +2751,12 @@ void Runtime::recordFixedFunctionStub(std::string_view functionName) {
     // Names on the silent-accept allowlist skip the ring push entirely —
     // the bootstrap trace line still fires so the call is observable to
     // coverage tooling, but the steady-state error log stays clean.
+    //
+    // A stub has no effect to withhold between Begin and End; a command
+    // that is not allowed there still generates its INVALID_OPERATION.
+    if (commandChecksActive()) {
+        (void)admitCommand(functionName);
+    }
     if (!isSilentlyAcceptedFixedFunctionStub(functionName)) {
         ErrorRecord record;
         record.function = std::string(functionName);
@@ -14445,6 +14519,11 @@ extern "C" void APIENTRY glAlphaFunc(GLenum func, GLfloat ref) {
     }
     if (!appgl::appglCompatFeatureEnabled(appgl::AppGLCompatFeature::AlphaTest)) {
         appgl::Runtime::shared().recordFixedFunctionStub("glAlphaFunc");
+        return;
+    }
+    // GL 4.6 compatibility section 10.7.5 (the stub above applies it too).
+    if (appgl::Runtime::shared().commandChecksActive() &&
+        !appgl::Runtime::shared().admitCommand("glAlphaFunc")) {
         return;
     }
     if (!appglIsValidAlphaTestFunc(func)) {

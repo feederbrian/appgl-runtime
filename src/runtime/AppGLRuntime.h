@@ -15,6 +15,7 @@
 #include "../debug/CoverageStore.h"
 #include "../debug/TraceLog.h"
 #include "../generated/gl_dispatch.gen.h"
+#include "AppGLBeginEndCommands.h"
 
 namespace appgl {
 
@@ -738,7 +739,32 @@ public:
     GLDispatchTable& dispatch();
     const GLDispatchTable& dispatch() const;
 
-    void recordFunctionInvocation(FunctionId id, std::string_view functionName);
+    // Every generated entry point calls this first. It returns true when
+    // the command may not execute where the calling thread's context is
+    // (the Begin and End rule below); the entry point then takes its
+    // no-implementation exit instead of the dispatch table's function.
+    bool recordFunctionInvocation(FunctionId id, std::string_view functionName);
+
+    // GL 4.6 compatibility section 10.7.5: between the execution of Begin
+    // and End only the commands BeginEndCommandClass names Allowed may
+    // execute; any other generates INVALID_OPERATION and has no other
+    // effect. admitCommand answers whether the command `functionName` (a
+    // command name or the signature std::source_location reports for its
+    // entry point) may execute in the calling thread's current context, and
+    // records the error when it may not. Entry points ask it only while
+    // commandChecksActive() is true: while some context, on any thread, is
+    // between Begin and End. The generated entry points ask through
+    // recordFunctionInvocation.
+    bool commandChecksActive() const {
+        return entryChecks_.load(std::memory_order_relaxed) >= kContextCommandChecks;
+    }
+    bool admitCommand(std::string_view functionName);
+    // A context counts itself here while the rule applies to it (GLContext).
+    void noteContextCommandChecks(bool active);
+    // True, once, for the generated entry point recordFunctionInvocation
+    // refused: it reaches its no-implementation exit with nothing missing.
+    bool takeCommandRefusal();
+
     void recordBootstrapTrace(std::string message);
     void recordUnimplemented(FunctionId id, std::string_view functionName);
 
@@ -964,7 +990,13 @@ private:
     GLDispatchTable dispatch_;
     CoverageStore coverageStore_;
     TraceLog traceLog_;
-    bool recordCallsEnabled_ = true;
+    // What every generated entry point checks before it reads the dispatch
+    // table, in one word so that the common case is one load and one
+    // branch: kRecordCallsCheck while APPGL_RECORD_CALLS records each call,
+    // plus kContextCommandChecks for each context between Begin and End.
+    static constexpr std::uint32_t kRecordCallsCheck = 1;
+    static constexpr std::uint32_t kContextCommandChecks = 2;
+    std::atomic<std::uint32_t> entryChecks_{0};
     bool hotpathInvariantVersionStringEnabled_ = false;
     std::string rendererString_ = "AppGL on Metal";
     mutable std::mutex contextMutex_;
@@ -990,11 +1022,20 @@ private:
 
 template <typename ReturnType>
 inline ReturnType unimplementedReturn(FunctionId id, const char* functionName) {
-    Runtime::shared().recordUnimplemented(id, functionName);
+    // A command refused between Begin and End arrives here without reading
+    // the dispatch table: nothing is missing and its error is recorded. It
+    // returns zero (GL 4.6 section 2.3.1), and a location query -1, which
+    // those queries return when an error occurs (7.3.1.1).
+    const bool refused = Runtime::shared().takeCommandRefusal();
+    if (!refused) {
+        Runtime::shared().recordUnimplemented(id, functionName);
+    }
     if constexpr (std::is_void_v<ReturnType>) {
         return;
     } else if constexpr (std::is_pointer_v<ReturnType>) {
         return nullptr;
+    } else if constexpr (std::is_same_v<ReturnType, GLint>) {
+        return refused ? -1 : 0;
     } else {
         return static_cast<ReturnType>(0);
     }
