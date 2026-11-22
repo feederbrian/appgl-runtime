@@ -2503,6 +2503,16 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
         advanceRasterPosition();
         return true;
     }
+    // GL_EXT_depth_bounds_test: the test applies to a bitmap's fragments (the
+    // extension's issue on bitmap, draw and copy pixels operations), which no
+    // pixel rectangle route tests against the stored depth: a bitmap under
+    // the test is refused by name, nothing is drawn, and the raster position
+    // advances as after every bitmap.
+    if (impl_->depthBoundsTestApplies()) {
+        appglReportDepthBoundsRefusal("pixel-rectangle", "bitmap");
+        advanceRasterPosition();
+        return true;
+    }
     // GL 4.6 compatibility section 14.8: the bitmap's fragments form a
     // w x h array of pixels with its lower left corner at
     // (floor(xrp - xbo), floor(yrp - ybo)), one fragment where the bit is
@@ -3312,6 +3322,13 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         return true;
     }
     if (classicDrawRefusedForMeshPipeline("glDrawPixels")) {
+        return true;
+    }
+    // GL_EXT_depth_bounds_test: the test applies to the fragments of a pixel
+    // rectangle, which no pixel rectangle route tests against the stored
+    // depth: DrawPixels under the test is refused by name and draws nothing.
+    if (impl_->depthBoundsTestApplies()) {
+        appglReportDepthBoundsRefusal("pixel-rectangle", "draw-pixels");
         return true;
     }
     const bool packedRGB =
@@ -5572,6 +5589,12 @@ bool GLContext::copyPixelsCompat(GLint x,
         return true;
     }
     if (classicDrawRefusedForMeshPipeline("glCopyPixels")) {
+        return true;
+    }
+    // GL_EXT_depth_bounds_test: as for DrawPixels, CopyPixels under the test
+    // is refused by name and copies nothing.
+    if (impl_->depthBoundsTestApplies()) {
+        appglReportDepthBoundsRefusal("pixel-rectangle", "copy-pixels");
         return true;
     }
     // A colour copy within the default framebuffer is drawn on the GPU below
@@ -9208,7 +9231,14 @@ void GLContext::endImmediate() {
         return;
     }
 
+    // GL_EXT_depth_bounds_test: the CPU copies below paint every fragment
+    // they cover; a draw under the test is held by the GPU draw alone, whose
+    // fragment functions test the stored depth.
+    const bool depthBoundsTested = impl_->depthBoundsTestApplies();
     auto paintLogicOpLinesToShadow = [&]() -> bool {
+        if (depthBoundsTested) {
+            return false;
+        }
         if (logicOpLineSource.empty() ||
             (logicOpLineMode != GL_LINES && logicOpLineMode != GL_LINE_STRIP) ||
             impl_->frameGraph == nullptr) {
@@ -9375,6 +9405,9 @@ void GLContext::endImmediate() {
     };
     const bool logicOpLineShadowPainted = paintLogicOpLinesToShadow();
     auto paintStippledLinesToShadow = [&]() -> bool {
+        if (depthBoundsTested) {
+            return false;
+        }
         if (lineStippleSource.empty() ||
             impl_->frameGraph == nullptr ||
             impl_->fixedFunctionLineStipplePattern == 0xffffu) {
@@ -9765,7 +9798,7 @@ void GLContext::endImmediate() {
     };
     const bool lineStippleShadowPainted = paintStippledLinesToShadow();
     auto paintImmediateFilledRectToShadow = [&]() -> bool {
-        if (!appglCompatProfileEnabled()) {
+        if (!appglCompatProfileEnabled() || depthBoundsTested) {
             return false;
         }
         // The copy paints every pixel of the rectangle; under window
@@ -11110,6 +11143,12 @@ void GLContext::endImmediate() {
         info.depthClampClippedPlane = appglDepthClampClippedPlane(
             impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
             impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
+        // GL_EXT_depth_bounds_test: the test and its bounds.
+        info.depthBoundsTestEnabled = impl_->depthBoundsTestApplies();
+        info.depthBoundsMin =
+            static_cast<float>(impl_->state->depthBounds().zmin);
+        info.depthBoundsMax =
+            static_cast<float>(impl_->state->depthBounds().zmax);
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
         info.depthWriteMask = (impl_->state->depthState().writeMask != GL_FALSE);
@@ -11194,7 +11233,7 @@ void GLContext::endImmediate() {
     }
 
     auto paintImmediateDepthFilledRectToShadow = [&]() -> bool {
-        if (!appglCompatProfileEnabled() ||
+        if (!appglCompatProfileEnabled() || depthBoundsTested ||
             impl_->state->boundDrawFramebuffer() != 0 ||
             drawMode != GL_TRIANGLES ||
             drawVerts == nullptr ||
@@ -14603,6 +14642,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         info.depthClampClippedPlane = appglDepthClampClippedPlane(
             impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
             impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
+        // GL_EXT_depth_bounds_test: the test and its bounds.
+        info.depthBoundsTestEnabled = impl_->depthBoundsTestApplies();
+        info.depthBoundsMin =
+            static_cast<float>(impl_->state->depthBounds().zmin);
+        info.depthBoundsMax =
+            static_cast<float>(impl_->state->depthBounds().zmax);
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
         info.depthWriteMask = (impl_->state->depthState().writeMask != GL_FALSE);
@@ -14699,6 +14744,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             // sample mask removes a sample (GL 4.6 section 14.9.3) is
             // held by the GPU draw alone.
             if (impl_->fragmentCoverageSampleMaskForDraw() != 0xFFFFFFFFu) {
+                return false;
+            }
+            // So is a draw under the depth bounds test
+            // (GL_EXT_depth_bounds_test), whose fragment functions test the
+            // stored depth.
+            if (impl_->depthBoundsTestApplies()) {
                 return false;
             }
             // So is a draw into a framebuffer object under window

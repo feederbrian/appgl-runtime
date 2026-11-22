@@ -1190,6 +1190,12 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     setup.info.indices = effectivePtr;
     setup.info.indexCount = count;
     setup.info.indexType = effectiveType;
+    // GL_EXT_depth_bounds_test: this route does not test the stored depth; a
+    // draw under the test is refused by name and draws nothing.
+    if (impl_->depthBoundsTestApplies()) {
+        appglReportDepthBoundsRefusal("solid-colour", "route-without-depth-read");
+        return true;
+    }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     const bool solidOk = impl_->frameGraph->encodeSolidColorDraw(setup.info);
@@ -2333,6 +2339,12 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     setup.info.indices = effectivePtr;
     setup.info.indexCount = count;
     setup.info.indexType = effectiveType;
+    // GL_EXT_depth_bounds_test: this route does not test the stored depth; a
+    // draw under the test is refused by name and draws nothing.
+    if (impl_->depthBoundsTestApplies()) {
+        appglReportDepthBoundsRefusal("solid-colour", "route-without-depth-read");
+        return true;
+    }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     const bool solidOk = impl_->frameGraph->encodeSolidColorDraw(setup.info);

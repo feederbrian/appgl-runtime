@@ -13160,6 +13160,10 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(fn);
         }
         releaseOwnedObjCObject(immediateModeLogicOpLibrary);
+        for (auto& fn : immediateModeDepthBoundsFragmentFns) {
+            releaseOwnedObjCObject(fn);
+        }
+        releaseOwnedObjCObject(immediateModeDepthBoundsLibrary);
         releaseOwnedObjCObject(immediateModeColorPipelineState);
         releaseOwnedObjCObject(immediateModeTextured2DPipelineState);
         releaseOwnedObjCObject(immediateModeTextured1DPipelineState);
@@ -27616,6 +27620,9 @@ static float4 appgl_immediate_finish(float4 color,
 #ifndef APPGL_IMMEDIATE_LOGIC_OP
 #define APPGL_IMMEDIATE_LOGIC_OP 0
 #endif
+#ifndef APPGL_IMMEDIATE_DEPTH_BOUNDS
+#define APPGL_IMMEDIATE_DEPTH_BOUNDS 0
+#endif
 #if APPGL_IMMEDIATE_LOGIC_OP
 static float appgl_immediate_logic_op_component(float s,
                                                 float d,
@@ -27673,6 +27680,38 @@ static float4 appgl_immediate_logic_op(float4 src,
     appgl_immediate_logic_op(c, appglLogicOpDst0, appglLogicOp.x, appglLogicOp.y)
 #define APPGL_IMMEDIATE_MRT2_OUT(c) \
     appgl_immediate_logic_op_mrt2(c, appglLogicOpDst0, appglLogicOpDst1, appglLogicOp)
+#elif APPGL_IMMEDIATE_DEPTH_BOUNDS
+// GL_EXT_depth_bounds_test (the extension's section 4.1.X): the library is
+// built a third time with APPGL_IMMEDIATE_DEPTH_BOUNDS set. Its fragment
+// functions, through the hooks the logic-op build takes, read the depth the
+// depth buffer held at the fragment's pixel when the draw began, from a copy
+// in texture 2, and discard a fragment where that depth lies outside the
+// bounds in fragment buffer 4 (zmin, zmax). A pixel outside the copy lies
+// outside the depth buffer, where GL makes no fragment.
+static float4 appgl_immediate_depth_bounds(float4 color,
+                                           float4 position,
+                                           texture2d<float> stored,
+                                           constant float2& bounds) {
+    const uint2 pixel = uint2(position.xy);
+    if (pixel.x >= stored.get_width() || pixel.y >= stored.get_height()) {
+        discard_fragment();
+        return color;
+    }
+    const float z = stored.read(pixel).x;
+    if (!(z >= bounds.x && z <= bounds.y)) {
+        discard_fragment();
+    }
+    return color;
+}
+#define APPGL_IMMEDIATE_LOGIC_OP_PARAMS \
+    , texture2d<float> appglDepthBoundsStored [[texture(2)]], \
+    constant float2& appglDepthBounds [[buffer(4)]]
+#define APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS APPGL_IMMEDIATE_LOGIC_OP_PARAMS
+#define APPGL_IMMEDIATE_OUT(c) \
+    appgl_immediate_depth_bounds(c, in.position, appglDepthBoundsStored, appglDepthBounds)
+#define APPGL_IMMEDIATE_MRT2_OUT(c) \
+    appgl_immediate_mrt2_color(appgl_immediate_depth_bounds( \
+        c, in.position, appglDepthBoundsStored, appglDepthBounds))
 #else
 #define APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 #define APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
@@ -29041,8 +29080,9 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
 // blending): the eight-target forms of the fragment functions above write
 // the colour to colour outputs 0 to 7; an output whose attachment the draw
 // leaves unset is dropped. Only the plain build holds them: the logic-op
-// build reads the two targets it writes.
-#if !APPGL_IMMEDIATE_LOGIC_OP
+// build reads the two targets it writes, and the depth bounds build has its
+// own forms of the single and two-target functions only.
+#if !APPGL_IMMEDIATE_LOGIC_OP && !APPGL_IMMEDIATE_DEPTH_BOUNDS
 struct AppGLImmediateMRT8Out {
     float4 color0 [[color(0)]];
     float4 color1 [[color(1)]];
@@ -29498,6 +29538,119 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
         return all;
     }
 
+    // The immediate-mode library built with APPGL_IMMEDIATE_DEPTH_BOUNDS
+    // (GL_EXT_depth_bounds_test): its fragment functions, named as in the
+    // plain build, discard a fragment where the depth the depth buffer held
+    // at its pixel lies outside the bounds. Built on the first draw that
+    // needs it.
+    bool ensureImmediateModeDepthBoundsLibrary() {
+        if (immediateModeDepthBoundsLibrary != nil) {
+            return immediateModeDepthBoundsFunctionsLoaded;
+        }
+        if (!ensureImmediateModeLibrary() || immediateModeLibrarySource == nil) {
+            return false;
+        }
+        MTLCompileOptions* options = [[MTLCompileOptions alloc] init];
+        ScopedOwnedObjCObject optionsRelease(options);
+        options.preprocessorMacros = @{@"APPGL_IMMEDIATE_DEPTH_BOUNDS": @"1"};
+        options.languageVersion = appgl::metalShaderLanguageVersion();
+        NSError* error = nil;
+        immediateModeDepthBoundsLibrary =
+            [device newLibraryWithSource:immediateModeLibrarySource
+                                 options:options
+                                   error:&error];
+        if (immediateModeDepthBoundsLibrary == nil) {
+            NSLog(@"[AppGL] immediate-mode depth bounds library build failed: %@", error);
+            return false;
+        }
+        static const char* const kNames[kImmediateModeFragmentFunctionCount] = {
+            "appgl_immediate_color_fs", "appgl_immediate_color_mrt2_fs",
+            "appgl_immediate_textured_fs", "appgl_immediate_textured_mrt2_fs",
+            "appgl_immediate_textured_1d_fs", "appgl_immediate_textured_1d_mrt2_fs",
+            "appgl_immediate_textured_3d_fs", "appgl_immediate_textured_3d_mrt2_fs",
+            "appgl_immediate_textured_cube_fs", "appgl_immediate_textured_cube_mrt2_fs",
+        };
+        bool all = true;
+        for (std::size_t i = 0; i < kImmediateModeFragmentFunctionCount; ++i) {
+            immediateModeDepthBoundsFragmentFns[i] = [immediateModeDepthBoundsLibrary
+                newFunctionWithName:[NSString stringWithUTF8String:kNames[i]]];
+            all = all && immediateModeDepthBoundsFragmentFns[i] != nil;
+        }
+        immediateModeDepthBoundsFunctionsLoaded = all;
+        return all;
+    }
+
+    // GL_EXT_depth_bounds_test: a copy, in an R32Float texture of the size of
+    // the depth image's level, of the depth a render pass starts from: the
+    // pass's clear value where it clears the depth buffer, else the stored
+    // values, which a pass encoded here copies at the same pixel, as the
+    // depth mirror of a depth read starts. The pass takes the draw's sample
+    // positions as every pass a draw opens. nil when it cannot be made.
+    id<MTLTexture> depthBoundsStoredDepthCopy(MTLRenderPassDescriptor* pass,
+                                              const PassSampleLocations& sampleLocations,
+                                              bool msRasterizationEnabled) {
+        id<MTLTexture> image = pass.depthAttachment.texture;
+        if (image == nil || currentCommandBuffer == nil) {
+            return nil;
+        }
+        const NSUInteger level = pass.depthAttachment.level;
+        id<MTLTexture> copy = depthStencilMirrorTexture(
+            MTLPixelFormatR32Float,
+            std::max<NSUInteger>(image.width >> level, 1u),
+            std::max<NSUInteger>(image.height >> level, 1u),
+            image.sampleCount);
+        if (copy == nil) {
+            return nil;
+        }
+        const bool cleared = pass.depthAttachment.loadAction == MTLLoadActionClear;
+        double clearValue = pass.depthAttachment.clearDepth;
+        if (image.pixelFormat == MTLPixelFormatDepth16Unorm) {
+            clearValue = std::rint(clearValue * 65535.0) / 65535.0;
+        }
+        id<MTLRenderPipelineState> pso = cleared
+            ? nil
+            : depthStencilMirrorRefreshPipeline(static_cast<int>(image.textureType),
+                                                -1, copy.sampleCount);
+        if (!cleared && pso == nil) {
+            return nil;
+        }
+        @autoreleasepool {
+            MTLRenderPassDescriptor* copyPass = [MTLRenderPassDescriptor renderPassDescriptor];
+            copyPass.colorAttachments[0].texture = copy;
+            copyPass.colorAttachments[0].loadAction =
+                cleared ? MTLLoadActionClear : MTLLoadActionDontCare;
+            copyPass.colorAttachments[0].clearColor =
+                MTLClearColorMake(clearValue, 0.0, 0.0, 1.0);
+            copyPass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            applyPassSampleLocations(copyPass, sampleLocations, msRasterizationEnabled);
+            id<MTLRenderCommandEncoder> encoder =
+                [currentCommandBuffer renderCommandEncoderWithDescriptor:copyPass];
+            if (encoder == nil) {
+                return nil;
+            }
+            if (!cleared) {
+                [encoder setRenderPipelineState:pso];
+                [encoder setViewport:(MTLViewport){
+                    0.0, 0.0,
+                    static_cast<double>(copy.width),
+                    static_cast<double>(copy.height),
+                    0.0, 1.0
+                }];
+                [encoder setCullMode:MTLCullModeNone];
+                [encoder setFragmentTexture:image atIndex:0];
+                const std::uint32_t params[4] = {
+                    static_cast<std::uint32_t>(level),
+                    static_cast<std::uint32_t>(pass.depthAttachment.slice),
+                    0u, 0u
+                };
+                [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            }
+            [encoder endEncoding];
+        }
+        return copy;
+    }
+
     static std::uint64_t computeImmediateModePipelineKey(
         MTLPixelFormat colorFormat0,
         MTLPixelFormat colorFormat1,
@@ -29512,7 +29665,8 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
         bool useMRT8 = false,
         const std::array<MTLPixelFormat, 8>* formats8 = nullptr,
         const std::array<TranslatedDrawInfo::BlendState, 8>* blends8 = nullptr,
-        bool depthClamp = false)
+        bool depthClamp = false,
+        bool depthBounds = false)
     {
         std::uint64_t key = 0;
         key |= static_cast<std::uint64_t>(colorFormat0 & 0xFF) << 56;
@@ -29556,6 +29710,10 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
         if (sampleMasked) {
             mix(0x6d61736b6564ULL);
         }
+        // The depth bounds build's fragment functions make other pipelines.
+        if (depthBounds) {
+            mix(0x44424f554e44ULL);
+        }
         // The depth-clamping fragment functions make other pipelines.
         if (depthClamp) {
             mix(0x44434c414d50ULL);
@@ -29594,12 +29752,13 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
                                       bool useMRT8 = false,
                                       const std::array<MTLPixelFormat, 8>* formats8 = nullptr,
                                       const std::array<TranslatedDrawInfo::BlendState, 8>* blends8 = nullptr,
-                                      bool depthClamp = false) {
+                                      bool depthClamp = false,
+                                      bool depthBounds = false) {
         const std::uint64_t pipelineKey =
             computeImmediateModePipelineKey(
                 colorFormat0, colorFormat1, depthFormat, stencilFormat,
                 sampleCount, blend0, blend1, useMRT2, sampleMasked, logicOp,
-                useMRT8, formats8, blends8, depthClamp);
+                useMRT8, formats8, blends8, depthClamp, depthBounds);
         if (immediateModeColorPipelineState != nil
             && immediateModeTextured2DPipelineState != nil
             && immediateModeTextured1DPipelineState != nil
@@ -29680,6 +29839,13 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
         auto fragmentFunction = [&](id<MTLFunction> single,
                                     id<MTLFunction> twoTargets,
                                     std::size_t maskedIndex) -> id<MTLFunction> {
+            // A draw under the depth bounds test (one or two targets, no
+            // sample mask, no logical operation, no depth clamping) takes
+            // the depth bounds build's form, in the order of the ten.
+            if (depthBounds) {
+                return immediateModeDepthBoundsFragmentFns[
+                    maskedIndex + (useMRT2 ? 1u : 0u)];
+            }
             // A depth-clamping draw (single target, no sample mask, no
             // logical operation) takes the form that returns the clamped
             // depth, in the order colour, 2D, 1D, 3D, cube.
@@ -34366,6 +34532,36 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         const bool immediateDepthClamp =
             immediateDepthClampWanted && immediateDepthClampDeclined == nullptr;
+        // GL_EXT_depth_bounds_test (the extension's section 4.1.X): with a
+        // depth buffer the depth bounds build's fragment functions read the
+        // depth the buffer holds at the fragment's pixel, from a copy made
+        // before the draw's pass, and discard a fragment outside the bounds.
+        // The copy holds the depth from before the draw: of two fragments of
+        // one draw that writes depth at a pixel, the later one is tested
+        // against that depth, not the earlier one's (named once). A draw the
+        // build has no function for is refused by name and nothing is drawn.
+        const bool depthBoundsTested =
+            info.depthBoundsTestEnabled && depthFormat != MTLPixelFormatInvalid;
+        if (depthBoundsTested) {
+            const char* refusal =
+                attachmentSampleCount > 1 ? "multisample"
+                : useMRT8 ? "several-targets"
+                : logicOpActive ? "logic-op"
+                : immediateDepthClamp ? "depth-clamp"
+                : !ensureImmediateModeDepthBoundsLibrary() ? "functions-unavailable"
+                : nullptr;
+            if (refusal != nullptr) {
+                appglReportDepthBoundsRefusal("fixed-function", refusal);
+                return true;
+            }
+            static bool namedWrittenDepth = false;
+            if (info.depthTestEnabled && info.depthWriteMask && !namedWrittenDepth) {
+                namedWrittenDepth = true;
+                std::fprintf(stderr,
+                    "[APPGL] depth bounds test: a fixed-function draw that writes "
+                    "depth tests its fragments against the depth stored before it\n");
+            }
+        }
         if (!ensureImmediateModePipelines(
                 colorFormat,
                 colorFormat1,
@@ -34380,7 +34576,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 useMRT8,
                 useMRT8 ? &drawFormats : nullptr,
                 useMRT8 ? &drawBlends : nullptr,
-                immediateDepthClamp)) {
+                immediateDepthClamp,
+                depthBoundsTested)) {
             return false;
         }
 
@@ -34515,6 +34712,17 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         applyPassSampleLocations(
             pass, PassSampleLocations{info.sampleLocations, false},
             info.multisampleRasterizationEnabled);
+        // The depth the depth bounds test reads, copied before the pass.
+        id<MTLTexture> depthBoundsStored = nil;
+        if (depthBoundsTested) {
+            depthBoundsStored = depthBoundsStoredDepthCopy(
+                pass, PassSampleLocations{info.sampleLocations, false},
+                info.multisampleRasterizationEnabled);
+            if (depthBoundsStored == nil) {
+                appglReportDepthBoundsRefusal("fixed-function", "depth-copy-unavailable");
+                return true;
+            }
+        }
         const NSInteger occlusionOffset = armOcclusionPass(pass);
         id<MTLRenderCommandEncoder> encoder =
             [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -35051,6 +35259,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         [encoder setFragmentBytes:&textureState
                             length:sizeof(textureState)
                            atIndex:0];
+        if (depthBoundsTested) {
+            [encoder setFragmentTexture:depthBoundsStored atIndex:2];
+            const float depthBounds[2] = {info.depthBoundsMin, info.depthBoundsMax};
+            [encoder setFragmentBytes:depthBounds
+                                length:sizeof(depthBounds)
+                               atIndex:4];
+        }
         if (immediateDepthClamp) {
             const float depthBounds[2] = {
                 static_cast<float>(std::min(info.depthRangeNear, info.depthRangeFar)),
@@ -43927,6 +44142,11 @@ private:
     id<MTLFunction> immediateModeLogicOpFragmentFns[kImmediateModeFragmentFunctionCount] = {};
     // The masked forms of the ten (the same order) in the logic-op build.
     id<MTLFunction> immediateModeLogicOpMaskedFragmentFns[kImmediateModeFragmentFunctionCount] = {};
+    // The depth bounds build of the library (ensureImmediateModeDepthBoundsLibrary)
+    // and its ten fragment functions, in the order above.
+    id<MTLLibrary> immediateModeDepthBoundsLibrary = nil;
+    id<MTLFunction> immediateModeDepthBoundsFragmentFns[kImmediateModeFragmentFunctionCount] = {};
+    bool immediateModeDepthBoundsFunctionsLoaded = false;
     id<MTLSamplerState> immediateModeSamplerState = nil;
     id<MTLLibrary> depthStencilUploadLibrary = nil;
     id<MTLFunction> depthStencilUploadVertexFn = nil;

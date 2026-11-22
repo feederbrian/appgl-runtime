@@ -1391,6 +1391,11 @@ struct ImmediateDrawInfo {
     // GL_AMD_depth_clamp_separate: the plane that stays clipped
     // (kDepthClampClips*).
     std::uint8_t depthClampClippedPlane = kDepthClampClipsNoPlane;
+    // GL_EXT_depth_bounds_test: the test's enable and its bounds, zmin and
+    // zmax, in the single precision of the depth buffer.
+    bool depthBoundsTestEnabled = false;
+    float depthBoundsMin = 0.0f;
+    float depthBoundsMax = 1.0f;
     bool alphaTestEnabled = false;
     GLenum alphaTestFunc = GL_ALWAYS;
     GLfloat alphaTestRef = 0.0f;
