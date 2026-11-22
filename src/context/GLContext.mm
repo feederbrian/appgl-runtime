@@ -12360,6 +12360,34 @@ struct GLContext::Impl {
             framebufferReadbackYFlip);
     }
 
+    // GL_EXT_depth_bounds_test: whether the test applies to the fragments of
+    // a draw issued now: it is enabled, primitives are rasterized, and the
+    // draw framebuffer has a depth buffer (without one the test passes, the
+    // extension's section 4.1.X). The default framebuffer has one.
+    bool depthBoundsTestApplies() const {
+        if (state == nullptr || objects == nullptr ||
+            !state->isEnabled(GL_DEPTH_BOUNDS_TEST_EXT) ||
+            state->isEnabled(GL_RASTERIZER_DISCARD)) {
+            return false;
+        }
+        const GLuint drawFboName = state->boundDrawFramebuffer();
+        if (drawFboName == 0) {
+            return true;
+        }
+        const GLFramebufferObject* fbo = objects->framebuffers().get(drawFboName);
+        if (fbo == nullptr) {
+            return false;
+        }
+        for (GLenum attachmentName : {GL_DEPTH_ATTACHMENT, GL_DEPTH_STENCIL_ATTACHMENT}) {
+            auto it = fbo->attachments.find(attachmentName);
+            if (it != fbo->attachments.end() && it->second.object != 0 &&
+                it->second.kind != GLFramebufferAttachment::Kind::None) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static AppGLSubmissionResourceKind submissionResourceKind(
         GpuResourceAccess::Kind kind) {
         switch (kind) {
@@ -58779,6 +58807,10 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.depthClampClippedPlane = appglDepthClampClippedPlane(
         state.isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
         state.isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
+    // GL_EXT_depth_bounds_test: the test and its bounds.
+    tdi.depthBoundsTestEnabled = state.isEnabled(GL_DEPTH_BOUNDS_TEST_EXT);
+    tdi.depthBoundsMin = static_cast<float>(state.depthBounds().zmin);
+    tdi.depthBoundsMax = static_cast<float>(state.depthBounds().zmax);
     tdi.sampleMask = combinedFragmentSampleMask(state);
     tdi.multisampleRasterizationEnabled = state.isEnabled(GL_MULTISAMPLE);
     tdi.sampleLocations = DrawSampleLocations{};

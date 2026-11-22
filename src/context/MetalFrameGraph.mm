@@ -4931,6 +4931,12 @@ static bool translatedDrawParallelStructuralReject(
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
+    // GL_EXT_depth_bounds_test: the serial encoder draws a draw with the test
+    // enabled through the depth mirror, in a pass of its own.
+    if (info.depthBoundsTestEnabled) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
     // GL 4.6 section 17.3.4: the serial encoder draws a depth-tested draw
     // with depth clamping at a depth range other than [0, 1] through a
     // variant of its fragment function that returns the clamped depth; the
@@ -11749,6 +11755,181 @@ static bool rewriteFragmentMSLForDepthStencilReads(
     return true;
 }
 
+// A fragment buffer slot that a function's text names nowhere and that the
+// serial encoder binds nothing else at in a draw (the slots it binds without
+// the text naming them, and those of the runtime's own fragment values), for
+// a value the runtime gives a function it rewrites; -1 when none is free.
+static NSInteger appglFreeFragmentBufferSlot(const std::string& msl)
+{
+    std::array<bool, 31> used{};
+    for (const std::size_t reserved : {0u, 15u, 16u, 21u, 22u, 29u, 30u}) {
+        used[reserved] = true;
+    }
+    const std::string attr = "[[buffer(";
+    for (std::size_t p = msl.find(attr); p != std::string::npos;
+         p = msl.find(attr, p + attr.size())) {
+        const unsigned long index =
+            std::strtoul(msl.c_str() + p + attr.size(), nullptr, 10);
+        if (index < used.size()) {
+            used[index] = true;
+        }
+    }
+    for (std::size_t slot = 20; slot >= 1; --slot) {
+        if (!used[slot]) {
+            return static_cast<NSInteger>(slot);
+        }
+    }
+    return -1;
+}
+
+// GL_EXT_depth_bounds_test (the extension's section 4.1.X): while the test is
+// enabled, a fragment is discarded unless the depth the depth buffer holds at
+// its position lies in [zmin, zmax], and with sample buffers the test is made
+// for each sample (its section 4.10). Metal has no such test, so the fragment
+// function reads that stored depth as a depth read does, through the depth
+// mirror of its pass (DepthStencilReadLayout), and discards the fragment
+// itself. This rewrite gives main0 the depth read where it has none, at the
+// colour index the translator gives one, and the bounds at fragment buffer
+// `slot`, and tests before each return of main0: after the body, so that
+// what the shader writes to images and buffers before the per-fragment
+// operations is written for every fragment, as in GL (core section 15.2). A
+// function without outputs is given the output structure first, empty, so
+// that the depth read's placement can add the mirror to it. A function that
+// asks for the early fragment tests is left as it is. Returns false, the text
+// unchanged, for a form this rewrite does not know.
+static bool rewriteFragmentMSLForDepthBoundsTest(std::string& msl, NSInteger slot)
+{
+    static constexpr const char* kStructEntry = "fragment main0_out main0(";
+    static constexpr const char* kVoidEntry = "fragment void main0(";
+    if (slot < 0 || msl.find("early_fragment_tests") != std::string::npos) {
+        return false;
+    }
+    std::string text = msl;
+    std::size_t entry = text.find(kStructEntry);
+    if (entry == std::string::npos) {
+        // The form without outputs: main0 returns the output structure, which
+        // has no member until the depth read's placement adds the mirror.
+        entry = text.find(kVoidEntry);
+        if (entry == std::string::npos ||
+            text.find(kVoidEntry, entry + 1) != std::string::npos ||
+            text.find("struct main0_out") != std::string::npos) {
+            return false;
+        }
+        std::size_t entryLine = text.rfind('\n', entry);
+        entryLine = entryLine == std::string::npos ? 0 : entryLine + 1;
+        const std::string structText = "struct main0_out\n{\n};\n\n";
+        text.insert(entryLine, structText);
+        entry += structText.size();
+        text.replace(entry, std::strlen(kVoidEntry), kStructEntry);
+        std::size_t open = text.find('(', entry);
+        int parens = 0;
+        std::size_t close = std::string::npos;
+        for (std::size_t p = open; p != std::string::npos && p < text.size(); ++p) {
+            if (text[p] == '(') {
+                ++parens;
+            } else if (text[p] == ')' && --parens == 0) {
+                close = p;
+                break;
+            }
+        }
+        const std::size_t bodyOpen =
+            close == std::string::npos ? std::string::npos : text.find('{', close);
+        const std::size_t bodyClose = appglFindMatchingBrace(text, bodyOpen);
+        if (bodyClose == std::string::npos) {
+            return false;
+        }
+        std::string body = text.substr(bodyOpen + 1, bodyClose - bodyOpen - 1);
+        static constexpr const char* kVoidReturn = "return;";
+        for (std::size_t p = body.find(kVoidReturn); p != std::string::npos;
+             p = body.find(kVoidReturn, p + 1)) {
+            if (p > 0 && appglMslIdentifierChar(body[p - 1])) {
+                continue;
+            }
+            body.replace(p, std::strlen(kVoidReturn), "return out;");
+        }
+        text.replace(bodyOpen + 1, bodyClose - bodyOpen - 1,
+                     "\n    main0_out out = {};" + body + "    return out;\n");
+    } else if (text.find(kStructEntry, entry + 1) != std::string::npos) {
+        return false;
+    }
+    const std::size_t openParen = entry + std::strlen(kStructEntry) - 1;
+    std::size_t closeParen = std::string::npos;
+    int parenDepth = 0;
+    for (std::size_t p = openParen; p < text.size(); ++p) {
+        if (text[p] == '(') {
+            ++parenDepth;
+        } else if (text[p] == ')' && --parenDepth == 0) {
+            closeParen = p;
+            break;
+        }
+    }
+    const std::size_t bodyOpen = closeParen == std::string::npos
+        ? std::string::npos
+        : text.find('{', closeParen);
+    const std::size_t bodyClose = appglFindMatchingBrace(text, bodyOpen);
+    if (bodyClose == std::string::npos ||
+        text.find_first_not_of(" \t\r\n", closeParen + 1) != bodyOpen) {
+        return false;
+    }
+    const std::string depthRead(kFramebufferFetchDepthRead);
+    const std::string params = text.substr(openParen + 1, closeParen - openParen - 1);
+    const bool emptyParams = params.find_first_not_of(" \t\r\n") == std::string::npos;
+    std::string added;
+    if (params.find(depthRead) == std::string::npos) {
+        added += (emptyParams ? "" : ", ") + std::string("float4 ") + depthRead +
+                 " [[color(8)]]";
+    }
+    added += (emptyParams && added.empty() ? "" : ", ") +
+             std::string("constant float2& appgl_DepthBoundsRange [[buffer(") +
+             std::to_string(static_cast<long>(slot)) + ")]]";
+    const std::string test =
+        "if (!(" + depthRead + ".x >= appgl_DepthBoundsRange.x && " + depthRead +
+        ".x <= appgl_DepthBoundsRange.y)) { discard_fragment(); } ";
+    std::string out;
+    out.reserve(text.size() + 512);
+    out.append(text, 0, closeParen);
+    out += added;
+    std::size_t copied = closeParen;
+    static constexpr const char* kReturn = "return out;";
+    std::size_t returns = 0;
+    for (std::size_t p = text.find(kReturn, bodyOpen);
+         p != std::string::npos && p < bodyClose;
+         p = text.find(kReturn, p + std::strlen(kReturn))) {
+        if (p > 0 && appglMslIdentifierChar(text[p - 1])) {
+            continue;
+        }
+        out.append(text, copied, p - copied);
+        out += "{ " + test + kReturn + " }";
+        copied = p + std::strlen(kReturn);
+        ++returns;
+    }
+    if (returns == 0) {
+        return false;
+    }
+    out.append(text, copied, std::string::npos);
+    msl = std::move(out);
+    return true;
+}
+
+// GL_EXT_depth_bounds_test: a draw with the test enabled that a route does
+// not test against the bounds. One stderr line names the route and the
+// reason (the first eight of the process, then every 256th); nothing is
+// drawn, as for a draw each fragment of which fails the test, and it is not a
+// GL error.
+void appglReportDepthBoundsRefusal(const char* route, const char* reason)
+{
+    static std::atomic<std::uint64_t> refusals{0};
+    const std::uint64_t count = refusals.fetch_add(1) + 1;
+    if (count <= 8 || count % 256 == 0) {
+        std::fprintf(stderr,
+                     "[APPGL depth-bounds-refused] route=%s reason=%s count=%llu\n",
+                     route != nullptr ? route : "(none)",
+                     reason != nullptr ? reason : "(none)",
+                     static_cast<unsigned long long>(count));
+        std::fflush(stderr);
+    }
+}
+
 // GL numbers primitives as the application issued them; Metal numbers the
 // primitives the encoder emitted. The expansion of GL_QUADS / GL_QUAD_STRIP
 // emits two triangles per quad and a GL_POLYGON becomes one fan of n-2
@@ -13083,10 +13264,13 @@ struct MetalFrameGraph::Impl {
 
     // GL_ARM_shader_framebuffer_fetch_depth_stencil: while the name is listed
     // a pass reads the default framebuffer's stored depth and stencil, to
-    // start the mirrors of a draw that reads them.
+    // start the mirrors of a draw that reads them. GL_EXT_depth_bounds_test's
+    // draws read the stored depth the same way.
     static void addDefaultDepthStencilReadUsage(MTLTextureDescriptor* descriptor) {
         if (extensions::ExtensionRegistry::isExtensionActive(
-                "GL_ARM_shader_framebuffer_fetch_depth_stencil")) {
+                "GL_ARM_shader_framebuffer_fetch_depth_stencil") ||
+            extensions::ExtensionRegistry::isExtensionActive(
+                "GL_EXT_depth_bounds_test")) {
             descriptor.usage |= MTLTextureUsageShaderRead;
         }
     }
@@ -15800,6 +15984,42 @@ struct MetalFrameGraph::Impl {
             appglTraceDepthClampFragment("translated", declined, clampLow, clampHigh);
         }
 
+        // GL_EXT_depth_bounds_test (the extension's section 4.1.X): with a
+        // depth buffer the function reads the depth the buffer holds through
+        // the depth mirror below and discards a fragment outside the bounds
+        // (rewriteFragmentMSLForDepthBoundsTest), the bounds bound at a slot
+        // of their own; without one the test passes. A draw this route cannot
+        // test is refused by name and nothing is drawn.
+        NSInteger depthBoundsSlot = -1;
+        const bool depthBoundsTested =
+            info.depthBoundsTestEnabled && hasFragmentStage &&
+            !info.rasterizerDiscard &&
+            translatedDrawDepthAttachmentFormat(info) != MTLPixelFormatInvalid;
+        if (depthBoundsTested) {
+            std::string boundsFragmentMSL = *info.fragmentMSL;
+            depthBoundsSlot = appglFreeFragmentBufferSlot(boundsFragmentMSL);
+            const char* refusal = nullptr;
+            if (depthBoundsSlot < 0) {
+                refusal = "no-free-fragment-buffer";
+            } else if (boundsFragmentMSL.find("early_fragment_tests") !=
+                       std::string::npos) {
+                refusal = "early-fragment-tests";
+            } else if (!rewriteFragmentMSLForDepthBoundsTest(boundsFragmentMSL,
+                                                             depthBoundsSlot)) {
+                refusal = "fragment-function-form";
+            }
+            if (refusal != nullptr) {
+                appglReportDepthBoundsRefusal("translated", refusal);
+                return true;
+            }
+            info.fragmentMSL = keepEncodedFragmentVariant(
+                info, std::move(boundsFragmentMSL));
+            info.programMslVolatile = true;
+            info.mslPredicateCacheValid = false;
+            info.metalFragmentFunction = nullptr;
+            info.metalFragmentFunctionOut = nullptr;
+        }
+
         // GL_ARM_shader_framebuffer_fetch_depth_stencil: a function that
         // reads the depth or the stencil buffer reads its mirrors, which the
         // draw's own pass holds (DepthStencilReadLayout). The variant's text
@@ -15874,6 +16094,32 @@ struct MetalFrameGraph::Impl {
                     depthStencilRead.stencilTested ? 1 : 0,
                     depthStencilReadRewritten ? "placed" : "not placed",
                     why != nullptr ? ", zero: " : "", why != nullptr ? why : "");
+            }
+        }
+        // The depth bounds test reads the stored depth only through a placed
+        // depth mirror: a draw whose mirror is not placed (a layered or
+        // multiview draw, two colour sources, every colour index in use, a
+        // depth image the pass cannot read) is refused by name.
+        if (depthBoundsTested && depthStencilRead.depthMirrorIndex < 0) {
+            appglReportDepthBoundsRefusal(
+                "translated",
+                depthStencilRead.depthUnserved != nullptr
+                    ? depthStencilRead.depthUnserved
+                    : "depth-read-not-placed");
+            return true;
+        }
+        if (depthBoundsTested) {
+            static const bool traceBounds =
+                std::getenv("APPGL_TRACE_DEPTH_BOUNDS") != nullptr;
+            if (traceBounds) {
+                std::fprintf(stderr,
+                    "[APPGL_DEPTH_BOUNDS] route=translated mirror=%d written=%d "
+                    "slot=%ld bounds=[%.9g, %.9g]\n",
+                    depthStencilRead.depthMirrorIndex,
+                    depthStencilRead.depthWritten ? 1 : 0,
+                    static_cast<long>(depthBoundsSlot),
+                    static_cast<double>(info.depthBoundsMin),
+                    static_cast<double>(info.depthBoundsMax));
             }
         }
 
@@ -18237,6 +18483,16 @@ struct MetalFrameGraph::Impl {
                 &sampleMask,
                 sizeof(sampleMask),
                 static_cast<NSUInteger>(sampleMaskSlot));
+        }
+        // GL_EXT_depth_bounds_test: the bounds the function tests the stored
+        // depth against, at the slot its text names.
+        if (depthBoundsTested && depthBoundsSlot >= 0) {
+            const float depthBounds[2] = {info.depthBoundsMin, info.depthBoundsMax};
+            bindFragmentBytesIfNeeded(
+                encodeSubtimeSamplePtr,
+                depthBounds,
+                sizeof(depthBounds),
+                static_cast<NSUInteger>(depthBoundsSlot));
         }
 
         // GL 4.6 §14.6.5 / GL_ARB_polygon_offset_clamp — apply depth
@@ -40945,6 +41201,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             return refuse("depth-stencil-read",
                 "a fragment shader that reads gl_LastFragDepthARM or "
                 "gl_LastFragStencilARM is not drawn by mesh draws yet");
+        }
+        // GL_EXT_depth_bounds_test: the stored depth the test reads is read
+        // through the depth mirror of the translated route only.
+        if (rasterize && state.depthBoundsTestEnabled &&
+            translatedDrawDepthAttachmentFormat(state) != MTLPixelFormatInvalid) {
+            return refuse("depth-bounds-test",
+                "the depth bounds test is not applied to mesh draws yet");
         }
         // GL takes a flat per-vertex value from the provoking vertex of each
         // line and triangle, the last one unless glProvokingVertex selects

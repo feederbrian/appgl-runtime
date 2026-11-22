@@ -725,6 +725,18 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for sub-group operations");
         } else if (tessFragmentReadsColorAttachments) {
             APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for a fragment function that reads its colour attachments");
+        } else if (impl_->depthBoundsTestApplies() &&
+                   (tessProgram->tessellationEmulated ||
+                    tessProgram->tessellationInterpreted)) {
+            // GL_EXT_depth_bounds_test: the stored depth the test reads is
+            // read by the routes that place a depth read, which the CPU
+            // route's draws reach and this route's do not.
+            APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for the depth bounds test");
+        } else if (impl_->depthBoundsTestApplies()) {
+            // A program only this route draws is refused by name.
+            appglReportDepthBoundsRefusal("metal-tessellation",
+                                          "program-not-run-on-cpu-route");
+            return true;
         } else {
             if (impl_->tryMetalTessellationDraw(
                     *tessProgram, tessProgramName, mode, count,
@@ -981,7 +993,16 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         emulProgram->metalGSTier == GLProgramObject::MetalGSTier::MeshShader &&
         !impl_->transformFeedbackActive &&
         !(emulProgram->geometryEmulated &&
-          appgl::fragmentMslReadsAttachments(emulProgram->fragmentMSL))) {
+          (appgl::fragmentMslReadsAttachments(emulProgram->fragmentMSL) ||
+           impl_->depthBoundsTestApplies()))) {
+        // GL_EXT_depth_bounds_test: this route does not read the stored depth
+        // the test reads; a program the CPU emulator cannot run is refused by
+        // name.
+        if (impl_->depthBoundsTestApplies()) {
+            appglReportDepthBoundsRefusal("mesh-geometry",
+                                          "program-not-run-on-cpu-route");
+            return true;
+        }
         meshGsNativeAttempted = true;
         if (impl_->tryMetalMeshGSDraw(*emulProgram, emulProgramName,
                                        mode, count, first)) {

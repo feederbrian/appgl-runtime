@@ -254,6 +254,11 @@ inline std::uint8_t appglDepthClampClippedPlane(bool clampNear, bool clampFar) {
     return clampNear ? kDepthClampClipsFarPlane : kDepthClampClipsNearPlane;
 }
 
+// GL_EXT_depth_bounds_test: names, on stderr, a draw with the depth bounds
+// test enabled that a route refuses (route: the route; reason: why), at a
+// limited rate (MetalFrameGraph.mm). Nothing of the draw is drawn.
+void appglReportDepthBoundsRefusal(const char* route, const char* reason);
+
 // Describes a single draw call. Phase A Group 7 delivers a minimal draw path:
 // one vertex attribute (vec3 position at attribute 0) and one fragment uniform
 // (vec4 color). Later groups extend this to cover the full vertex/fragment
@@ -658,6 +663,12 @@ struct TranslatedDrawInfo {
     // GL_AMD_depth_clamp_separate: the plane that stays clipped
     // (kDepthClampClips*).
     std::uint8_t depthClampClippedPlane = kDepthClampClipsNoPlane;
+    // GL_EXT_depth_bounds_test: the test's enable and its bounds, zmin and
+    // zmax, in the single precision of the depth buffer the stored depth is
+    // read from (the extension's section 4.1.X and its issue on precision).
+    bool depthBoundsTestEnabled = false;
+    float depthBoundsMin = 0.0f;
+    float depthBoundsMax = 1.0f;
     // GL 4.6 compatibility section 14.6.4: both faces in polygon mode POINT,
     // set for a draw of the vertex arrays whose vertex numbers the builder
     // knows. The frame graph draws the vertices that begin a boundary edge
