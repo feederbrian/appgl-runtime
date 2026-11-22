@@ -11703,10 +11703,15 @@ void GLContext::endImmediate() {
     if (!impl_->materializeLazyFboCanonicalClearsForDrawFramebuffer()) {
         return;
     }
+    // A draw the encoder refuses by name writes nothing: no write is
+    // recorded for it.
+    bool encodedNothing = false;
+    info.encodedNothingOut = &encodedNothing;
     const bool ok = impl_->frameGraph->encodeImmediateModeDraw(info);
+    const bool drawEncoded = ok && !encodedNothing;
     bool filledRectShadowPainted = false;
     bool depthRectShadowPainted = false;
-    if (ok) {
+    if (drawEncoded) {
         impl_->markBoundDrawFramebufferWrites(
             0,
             info.depthTestEnabled && info.depthWriteMask,
@@ -11722,7 +11727,7 @@ void GLContext::endImmediate() {
             depthRectShadowPainted = paintImmediateDepthFilledRectToShadow();
         }
     }
-    if (ok && impl_->state->boundDrawFramebuffer() == 0 &&
+    if (drawEncoded && impl_->state->boundDrawFramebuffer() == 0 &&
         !logicOpLineShadowPainted &&
         !lineStippleShadowPainted &&
         !filledRectShadowPainted) {
@@ -14629,6 +14634,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     const std::uint8_t clientArraySpriteUnits = clientArrayFixedFunctionPoints
         ? impl_->pointSpriteExpansionUnits()
         : std::uint8_t{0u};
+    // Set when the encoder refuses a batch by name: the state that refuses
+    // one refuses every batch of the draw, which then writes nothing.
+    bool batchEncodedNothing = false;
     auto encodeBatch = [&](GLenum batchMode,
                            const std::vector<Impl::ImmediateModeVertex>& vertices) {
         if (vertices.empty()) {
@@ -15088,6 +15096,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         if (!impl_->materializeLazyFboCanonicalClearsForDrawFramebuffer()) {
             return false;
         }
+        info.encodedNothingOut = &batchEncodedNothing;
         return impl_->frameGraph->encodeImmediateModeDraw(info);
     };
 
@@ -15907,8 +15916,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     const bool ok = encodeBatch(GL_TRIANGLES, fillVertices) &&
                     encodeBatch(GL_LINES, lineVertices) &&
                     encodeBatch(GL_POINTS, pointVertices);
+    const bool drawEncoded = ok && !batchEncodedNothing;
     bool shadowPainted = false;
-    if (ok) {
+    if (drawEncoded) {
         impl_->markBoundDrawFramebufferWrites(
             0,
             impl_->state->isEnabled(GL_DEPTH_TEST) &&
@@ -15929,7 +15939,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         // drawn, which the GPU draw holds alone.
         shadowPainted = userClipPlaneCount == 0 && paintSimpleRectToShadow();
     }
-    if (ok && impl_->state->boundDrawFramebuffer() == 0 && !shadowPainted) {
+    if (drawEncoded && impl_->state->boundDrawFramebuffer() == 0 && !shadowPainted) {
         impl_->invalidateDefaultFramebufferShadow();
     }
     if (!ok) {

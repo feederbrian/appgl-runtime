@@ -1429,6 +1429,10 @@ struct ImmediateDrawInfo {
     bool depthBoundsTestEnabled = false;
     float depthBoundsMin = 0.0f;
     float depthBoundsMax = 1.0f;
+    // When non-null, set to true by an encode that returns true without
+    // encoding anything (a draw refused by name): such a draw writes no
+    // image of the framebuffer, and the caller records no write for it.
+    bool* encodedNothingOut = nullptr;
     bool alphaTestEnabled = false;
     GLenum alphaTestFunc = GL_ALWAYS;
     GLfloat alphaTestRef = 0.0f;

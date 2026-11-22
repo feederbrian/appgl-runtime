@@ -36298,6 +36298,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 : nullptr;
             if (refusal != nullptr) {
                 appglReportDepthBoundsRefusal("fixed-function", refusal);
+                if (info.encodedNothingOut != nullptr) {
+                    *info.encodedNothingOut = true;
+                }
                 return true;
             }
             static bool namedWrittenDepth = false;
@@ -36447,6 +36450,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             pass.stencilAttachment.loadAction = MTLLoadActionDontCare;
             pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
         }
+        const bool defaultClearWasPending = hasPendingClear;
         if (!isFBODraw) {
             hasPendingClear = false;
         }
@@ -36465,7 +36469,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 pass, PassSampleLocations{info.sampleLocations, false},
                 info.multisampleRasterizationEnabled);
             if (depthBoundsStored == nil) {
+                // The pass is not begun: the default framebuffer's pending
+                // clear, which its load actions took, stays pending.
+                if (!isFBODraw) {
+                    hasPendingClear = defaultClearWasPending;
+                }
                 appglReportDepthBoundsRefusal("fixed-function", "depth-copy-unavailable");
+                if (info.encodedNothingOut != nullptr) {
+                    *info.encodedNothingOut = true;
+                }
                 return true;
             }
         }
