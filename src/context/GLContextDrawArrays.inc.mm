@@ -701,7 +701,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         // the geometry stage is. The Metal route runs those stages as compute
         // kernels, where a sub-group is a SIMD-group of several invocations.
         // So a draw whose stages use sub-group operations takes the CPU route
-        // when that route can run the program.
+        // when that route can run the program. The exception is a program
+        // whose evaluation stage alone uses them, with an isoline domain the
+        // Metal route draws from its evaluation kernel's output
+        // (metalTessDrawsEvaluationSubgroupLines): that kernel runs in
+        // SIMD-groups, and a draw the route declines takes the CPU route.
         const bool tessStagesUseSubgroups =
             (tessProgram->tessellationEmulated || tessProgram->tessellationInterpreted) &&
             (appgl::interp::spirvDeclaresSubgroupCapability(
@@ -710,6 +714,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                  tessProgram->tessControlSpirv.data(), tessProgram->tessControlSpirv.size()) ||
              appgl::interp::spirvDeclaresSubgroupCapability(
                  tessProgram->tessEvalSpirv.data(), tessProgram->tessEvalSpirv.size()));
+        const bool tessSubgroupsOnEvaluationKernel =
+            tessStagesUseSubgroups &&
+            metalTessDrawsEvaluationSubgroupLines(*tessProgram);
         // A fragment function that reads its colour attachments
         // (GL_EXT_shader_framebuffer_fetch) or its depth and stencil
         // attachments (GL_ARM_shader_framebuffer_fetch_depth_stencil) is
@@ -721,7 +728,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             appgl::fragmentMslReadsAttachments(tessProgram->fragmentMSL);
         if (rejectMetalTessSideEffects) {
             APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for storage-image/SSBO/atomic side effects");
-        } else if (tessStagesUseSubgroups) {
+        } else if (tessStagesUseSubgroups && !tessSubgroupsOnEvaluationKernel) {
             APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for sub-group operations");
         } else if (tessFragmentReadsColorAttachments) {
             APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for a fragment function that reads its colour attachments");

@@ -1638,6 +1638,11 @@ struct MetalTessDrawInfo {
     // Optional render-verification uses may still run below the encoder's
     // soft allocation cap.
     bool tessEvalComputeRequired = false;
+    // True when the evaluation stage's sub-group operations run in the
+    // kernel's SIMD-groups: the TES-compute dispatch then takes threadgroups
+    // of the pipeline's SIMD width, so consecutive generated vertices share a
+    // sub-group. False keeps one thread a threadgroup.
+    bool tessEvalComputeSimdGroups = false;
     // Reflected size of TES-as-compute `main0_out`. The encoder sizes the
     // Shared-storage spvOut buffer from this stride so wide TES output structs
     // do not overrun the Phase 3 legacy slot size.

@@ -62692,6 +62692,194 @@ static void tessControlEvalRecordStridesDisagree(
     }
 }
 
+// GL_KHR_shader_subgroup leaves to the implementation which invocations of
+// a stage form a sub-group (an invocation group is partitioned into one or
+// more subgroups). The emulated tessellation route runs each evaluation
+// invocation alone, a sub-group of one. The Metal tessellation route runs the
+// evaluation stage of an isoline domain as a compute kernel, whose
+// sub-groups are SIMD-groups of consecutive generated vertices, and draws
+// the kernel's output itself, Metal having no isoline tessellator. True for a
+// program whose evaluation stage is the only stage that uses sub-group
+// operations and whose draws that route serves exactly: isolines without
+// point mode, the kernel built with a reflected output record that holds
+// gl_Position, no geometry stage, no double-precision value in a
+// tessellation stage, no uniform block other than the default one read by a
+// kernel (the route binds no other), no clip or cull distance, layer or
+// viewport index written by the evaluation stage and no primitive id read
+// by the fragment stage (the drawn output carries none of them). The program
+// must be one the emulated route runs: a draw the Metal route declines is
+// drawn there.
+static bool metalTessDrawsEvaluationSubgroupLines(const GLProgramObject& program)
+{
+    if (!program.tessellationEmulated && !program.tessellationInterpreted) {
+        return false;
+    }
+    if (program.tessGenMode != GL_ISOLINES || program.tessGenPointMode == GL_TRUE) {
+        return false;
+    }
+    if (!program.tessEvalMSL.empty() || program.tessEvalAsComputeMSL.empty() ||
+        program.metalTessEvalComputePipelineState == nullptr ||
+        program.tessEvalOutputLayout.structSize == 0) {
+        return false;
+    }
+    if (!appgl::interp::spirvDeclaresSubgroupCapability(
+            program.tessEvalSpirv.data(), program.tessEvalSpirv.size()) ||
+        appgl::interp::spirvDeclaresSubgroupCapability(
+            program.vertexSpirv.data(), program.vertexSpirv.size()) ||
+        appgl::interp::spirvDeclaresSubgroupCapability(
+            program.tessControlSpirv.data(), program.tessControlSpirv.size())) {
+        return false;
+    }
+    if (program.gsPresent || !program.geometrySpirv.empty() ||
+        tessellationProgramUsesFp64(program)) {
+        return false;
+    }
+    auto readsOnlyDefaultUniforms = [](const ShaderReflection& reflection) {
+        for (const auto& block : reflection.uniformBlocks) {
+            if (block.active && block.name != "_DefaultUniforms") {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!readsOnlyDefaultUniforms(program.tessVertexAsComputeReflection) ||
+        !readsOnlyDefaultUniforms(program.tessControlReflection) ||
+        !readsOnlyDefaultUniforms(program.tessEvalAsComputeReflection)) {
+        return false;
+    }
+    if (program.tessEvalAsComputeMSL.find(".gl_ClipDistance") != std::string::npos ||
+        program.tessEvalAsComputeMSL.find(".gl_CullDistance") != std::string::npos ||
+        program.fragmentMSL.find("[[primitive_id]]") != std::string::npos) {
+        return false;
+    }
+    bool hasPosition = false;
+    for (const auto& member : program.tessEvalOutputLayout.members) {
+        if (!member.isBuiltIn) {
+            continue;
+        }
+        if (member.builtIn == spv::BuiltInLayer ||
+            member.builtIn == spv::BuiltInViewportIndex) {
+            return false;
+        }
+        if (member.builtIn == spv::BuiltInPosition) {
+            hasPosition = true;
+        }
+    }
+    return hasPosition;
+}
+
+// The draw of an isoline evaluation stage run as a compute kernel
+// (metalTessDrawsEvaluationSubgroupLines). The kernel wrote one output record
+// per generated vertex, the two vertices of each line segment side by side in
+// the order the domain generator emits them (GL 4.6 core section 11.2.2.4),
+// so the records are drawn as GL_LINES, through the emulated draw path the
+// emulated route's own draws take. The varyings are the evaluation stage's
+// outputs as the emulated route records them (program.tessVaryings: location,
+// component, interpolation and base type), each copied from the member of the
+// kernel's record that has its name. An output the record does not hold, or
+// holds in another shape, leaves the draw to the emulated route (false).
+static bool buildTessEvaluationLinesReplay(const GLProgramObject& program,
+                                           const std::uint8_t* records,
+                                           std::uint32_t vertexCount,
+                                           std::size_t recordBytes,
+                                           appgl::EmulatedDraw& replay)
+{
+    const StageOutputLayout& layout = program.tessEvalOutputLayout;
+    const StageOutputLayout::Member* position = nullptr;
+    for (const auto& member : layout.members) {
+        if (member.isBuiltIn && member.builtIn == spv::BuiltInPosition) {
+            position = &member;
+        }
+    }
+    if (records == nullptr || position == nullptr || vertexCount == 0 ||
+        (vertexCount % 2) != 0 ||
+        position->offset + 4 * sizeof(float) > recordBytes) {
+        return false;
+    }
+    std::vector<const StageOutputLayout::Member*> sources;
+    std::size_t varyingFloats = 0;
+    for (const auto& v : program.tessVaryings) {
+        const std::size_t bytes =
+            static_cast<std::size_t>(v.numComponents) * sizeof(float);
+        const StageOutputLayout::Member* found = nullptr;
+        if (!v.name.empty()) {
+            for (const auto& member : layout.members) {
+                if (!member.isBuiltIn && member.name == v.name) {
+                    found = &member;
+                    break;
+                }
+            }
+        }
+        // The member is read in place: its components side by side, 32 bits
+        // each (a scalar, a vector, a lone three-component vector in its
+        // four-component slot, an array or a matrix without padding).
+        if (found == nullptr || v.numComponents == 0 || v.scalarByteSize != 4 ||
+            found->glPackedBytes != bytes ||
+            !(found->size == bytes ||
+              (bytes == 3 * sizeof(float) && found->size == 4 * sizeof(float))) ||
+            found->offset + bytes > recordBytes) {
+            return false;
+        }
+        sources.push_back(found);
+        replay.varyingNames.push_back(v.name);
+        replay.varyingIdentities.push_back({v.varId, v.memberIndex});
+        replay.varyingWidths.push_back(static_cast<std::uint32_t>(v.numComponents));
+        replay.varyingLocations.push_back(v.location);
+        replay.varyingInterp.push_back(v.interp);
+        replay.varyingBaseType.push_back(v.baseType);
+        replay.varyingScalarByteSize.push_back(v.scalarByteSize);
+        std::vector<std::uint32_t> stageWidths = v.stageSlotWidths;
+        if (stageWidths.empty()) {
+            std::uint32_t remaining = static_cast<std::uint32_t>(v.numComponents);
+            while (remaining > 0) {
+                const std::uint32_t w = std::min<std::uint32_t>(remaining, 4);
+                stageWidths.push_back(std::max<std::uint32_t>(1, w));
+                remaining -= w;
+            }
+        }
+        const bool perSlotTypes =
+            !v.stageSlotWidths.empty() &&
+            v.stageSlotBaseTypes.size() == stageWidths.size() &&
+            v.stageSlotScalarByteSizes.size() == stageWidths.size();
+        for (std::size_t slot = 0; slot < stageWidths.size(); ++slot) {
+            replay.varyingStageSlotWidths.push_back(stageWidths[slot]);
+            replay.varyingStageSlotLocations.push_back(
+                v.location + static_cast<GLuint>(slot));
+            replay.varyingStageSlotComponents.push_back(v.component);
+            replay.varyingStageSlotInterp.push_back(v.interp);
+            replay.varyingStageSlotBaseType.push_back(
+                perSlotTypes ? v.stageSlotBaseTypes[slot] : v.baseType);
+            replay.varyingStageSlotScalarByteSize.push_back(
+                perSlotTypes ? v.stageSlotScalarByteSizes[slot] : v.scalarByteSize);
+        }
+        replay.varyingSlotCounts.push_back(
+            static_cast<std::uint32_t>(stageWidths.size()));
+        varyingFloats += v.numComponents;
+    }
+    replay.ok = true;
+    replay.topology = GL_LINES;
+    replay.vertexCount = vertexCount;
+    replay.floatsPerVertex = 4 + varyingFloats;
+    replay.streamVertexCounts[0] = vertexCount;
+    replay.expandedVertexData.assign(
+        static_cast<std::size_t>(vertexCount) * replay.floatsPerVertex, 0.0f);
+    for (std::uint32_t vertex = 0; vertex < vertexCount; ++vertex) {
+        const std::uint8_t* src =
+            records + static_cast<std::size_t>(vertex) * recordBytes;
+        float* dst = replay.expandedVertexData.data() +
+            static_cast<std::size_t>(vertex) * replay.floatsPerVertex;
+        std::memcpy(dst, src + position->offset, 4 * sizeof(float));
+        std::size_t at = 4;
+        for (std::size_t i = 0; i < sources.size(); ++i) {
+            const std::size_t components = replay.varyingWidths[i];
+            std::memcpy(dst + at, src + sources[i]->offset,
+                        components * sizeof(float));
+            at += components;
+        }
+    }
+    return true;
+}
+
 bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                                                 GLuint programName,
                                                 GLenum mode,
@@ -62863,6 +63051,33 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             transformFeedbackActive ? 1 : 0,
             state->isEnabled(GL_RASTERIZER_DISCARD) ? 1 : 0,
             tessTFActive ? 1 : 0);
+    }
+    // A program whose evaluation stage alone uses sub-group operations is
+    // drawn here from its evaluation kernel's output, drawn as lines
+    // (metalTessDrawsEvaluationSubgroupLines). A draw that captures transform
+    // feedback, discards its primitives or is counted by an active query, or
+    // one for which this route runs no evaluation kernel, is left to the
+    // emulated route, which captures and counts it.
+    const bool evaluationSubgroupLines =
+        metalTessDrawsEvaluationSubgroupLines(program);
+    if (evaluationSubgroupLines) {
+        bool anyQueryActive = false;
+        objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
+            if (q.active) {
+                anyQueryActive = true;
+            }
+        });
+        if (transformFeedbackActive || state->isEnabled(GL_RASTERIZER_DISCARD) ||
+            anyQueryActive || !enableMetalTessTF) {
+            if (std::getenv("APPGL_TRACE_TESS")) {
+                std::fprintf(stderr,
+                    "[APPGL] tess-draw declined program=%u: evaluation-stage "
+                    "sub-groups with transform feedback, rasterizer discard, "
+                    "an active query or no evaluation kernel\n",
+                    static_cast<unsigned>(programName));
+            }
+            return false;
+        }
     }
     if (transformFeedbackActive && !tessTFActive) {
         return false;
@@ -63487,7 +63702,9 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         tessTFActive ||
         (!state->isEnabled(GL_RASTERIZER_DISCARD) &&
          program.tessGenPointMode == GL_TRUE) ||
-        tessCounterQueryActive;
+        tessCounterQueryActive ||
+        evaluationSubgroupLines;
+    info.tessEvalComputeSimdGroups = evaluationSubgroupLines;
     if (runTessTFWrite) {
         info.outGeneratedVertCount = &tfGeneratedVerts;
         info.outTesComputeOutBuf = &tfRetainedOutBuf;
@@ -63582,6 +63799,29 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             (unsigned)tfGeneratedVerts,
             tfRetainedOutBuf != nullptr ? 1 : 0,
             (runTessTFWrite && tfGeneratedVerts > 0 && tfRetainedOutBuf != nullptr) ? 1 : 0);
+    }
+
+    // The evaluation kernel of an evaluation-stage sub-group draw must have
+    // run: without its output (the chain did not run) the emulated route
+    // draws it; with no vertex generated (every patch discarded) nothing is
+    // drawn.
+    if (evaluationSubgroupLines &&
+        (!encodeOk || !runTessTFWrite || tfRetainedOutBuf == nullptr ||
+         tfGeneratedVerts == 0)) {
+        const bool kernelRan =
+            encodeOk && runTessTFWrite && tfRetainedOutBuf != nullptr;
+        if (tfRetainedOutBuf != nullptr) {
+            id<MTLBuffer> unusedOutput =
+                (id<MTLBuffer>)CFBridgingRelease(tfRetainedOutBuf);
+            (void)unusedOutput;
+        }
+        if (!kernelRan && std::getenv("APPGL_TRACE_TESS")) {
+            std::fprintf(stderr,
+                "[APPGL] tess-draw declined program=%u: the evaluation kernel "
+                "did not run\n",
+                static_cast<unsigned>(programName));
+        }
+        return kernelRan;
     }
 
     if (runTessTFWrite && tfGeneratedVerts > 0 && tfRetainedOutBuf != nullptr) {
@@ -63711,6 +63951,32 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                 }
                 return false;
             }
+        }
+        // An evaluation-stage sub-group draw: the kernel's output, which no
+        // render pass of this route drew, is drawn as lines; a record that
+        // does not hold every varying leaves the draw to the emulated route.
+        if (evaluationSubgroupLines && encodeOk && topo == GL_LINES) {
+            appgl::EmulatedDraw replay;
+            if (!buildTessEvaluationLinesReplay(program, bytes, tfGeneratedVerts,
+                                                kTesComputeSlotBytes, replay)) {
+                if (std::getenv("APPGL_TRACE_TESS")) {
+                    std::fprintf(stderr,
+                        "[APPGL] tess-draw declined program=%u: the evaluation "
+                        "kernel's output record does not hold every varying\n",
+                        static_cast<unsigned>(programName));
+                }
+                return false;
+            }
+            const bool drawn = encodeEmulatedGsDraw(program, programName, replay);
+            if (std::getenv("APPGL_TRACE_TESS")) {
+                std::fprintf(stderr,
+                    "[APPGL] tess-draw program=%u evaluation sub-groups: %u "
+                    "kernel outputs %s as lines\n",
+                    static_cast<unsigned>(programName),
+                    static_cast<unsigned>(tfGeneratedVerts),
+                    drawn ? "drawn" : "not drawn");
+            }
+            return drawn;
         }
         (void)tesOut;  // released by __bridge_transfer at scope exit
     }

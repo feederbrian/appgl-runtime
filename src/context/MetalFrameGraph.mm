@@ -40730,8 +40730,26 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                             (int)info.patchVertices,
                             (unsigned long long)tesComputeOutBuf.length);
                     }
+                    // GL_KHR_shader_subgroup: a kernel's sub-groups are its
+                    // SIMD-groups, which Metal forms inside a threadgroup, so
+                    // one thread a threadgroup makes every invocation a
+                    // sub-group of one. An evaluation stage drawn for its
+                    // sub-group operations runs in threadgroups of the
+                    // pipeline's SIMD width (the last one holds the vertices
+                    // left over); every other kernel keeps one thread a
+                    // threadgroup.
+                    NSUInteger tesThreadsPerGroup = 1;
+                    if (info.tessEvalComputeSimdGroups) {
+                        tesThreadsPerGroup = std::min<NSUInteger>(
+                            std::min<NSUInteger>(tesComputePSO.threadExecutionWidth,
+                                                 tesComputePSO.maxTotalThreadsPerThreadgroup),
+                            (NSUInteger)tessTFGeneratedVerts);
+                        if (tesThreadsPerGroup == 0) {
+                            tesThreadsPerGroup = 1;
+                        }
+                    }
                     [tesEnc dispatchThreads:MTLSizeMake((NSUInteger)tessTFGeneratedVerts, 1, 1)
-                      threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+                      threadsPerThreadgroup:MTLSizeMake(tesThreadsPerGroup, 1, 1)];
                     [tesEnc endEncoding];
                     tesLease.commitAndWait(AppGLCommandReason::TessEvalCompute);
 
@@ -40739,6 +40757,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                         std::fprintf(stderr,
                             "[APPGL] tess-tf tes-compute dispatched %u threads\n",
                             (unsigned)tessTFGeneratedVerts);
+                        if (info.tessEvalComputeSimdGroups) {
+                            std::fprintf(stderr,
+                                "[APPGL] tess-tf tes-compute sub-groups: threadgroups of %lu threads\n",
+                                (unsigned long)tesThreadsPerGroup);
+                        }
                     }
 
                     // Sprint 4 Phase 1 bisect: dump tesComputeOutBuf at
