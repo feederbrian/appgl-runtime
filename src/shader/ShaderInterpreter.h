@@ -234,6 +234,62 @@ struct SpirvModule {
     std::uint32_t scalarWidth(std::uint32_t typeId) const;
 };
 
+// ─── Interfaces between programs linked separately ──────────────────
+//
+// GL 4.6 core section 7.4.1: an output and an input of the next stage match
+// by name when neither carries a location qualifier, and by location when
+// both do. Between two programs linked separately "If a mismatch between
+// programs occurs, no GL error is generated, but some or all of the inputs
+// on the interface will be undefined". A stage translated alone numbers its
+// variables declared without a location qualifier in the order of their
+// names, from the first location past the placed ones (the translator's
+// assignMissingLocations), and a vertex program drawn with a fragment program
+// of another program pairs an output with an input of no matching name when
+// the two carry the same number. The helpers below number a module's
+// interface the same way, so that the stages the interpreter runs pair
+// alike.
+
+// One user variable of a stage's interface (built-ins and blocks of
+// built-ins are not listed).
+struct InterfaceSlot {
+    std::uint32_t varId = 0;
+    std::string name;
+    // The location of a variable placed by a location qualifier, or the
+    // number it takes in the order of the names; ~0u for a block placed by
+    // its members' qualifiers.
+    std::uint32_t number = ~0u;
+    std::uint32_t component = 0;
+    bool placed = false;
+    // A block or a structure, or an array of either: such a variable
+    // matches by its type's name and its members, never by a number.
+    bool aggregate = false;
+    // The type, with the per-vertex dimension of an arrayed interface
+    // removed (GL 4.6 core section 7.4.1: such variables are "treated as
+    // though they were not declared as arrays").
+    std::string typeKey;
+};
+
+// The variables of one storage class (1 Input, 3 Output) of a module's entry
+// point, numbered as the translator numbers a stage translated alone.
+// `perVertexArrayed`: the variables are arrays of one element a vertex (the
+// inputs of the geometry, tessellation control and evaluation stages), each
+// counted as one element. Empty when the numbering is not determined: a
+// variable without a name (SPIR-V interfaces match by location alone, GL 4.6
+// core section 7.4.2), or two variables ordered by the same name.
+std::vector<InterfaceSlot> numberInterfaceInNameOrder(
+    const SpirvModule& mod, std::uint32_t storageClass, bool perVertexArrayed);
+
+// The inputs of `consumer` that carry no location qualifier and whose name
+// no output of `producer` carries, each with the output of `producer` that
+// carries its number: an output that is neither a block nor a structure,
+// starts at component 0, has the input's type and carries a name no input
+// of `consumer` carries. Keyed by the input's variable id, the value is the
+// output's. Empty when either side's numbering is not determined or either
+// side carries the compatibility rewrite's varyings.
+std::unordered_map<std::uint32_t, std::uint32_t> pairInputsByNameOrder(
+    const SpirvModule& producer, const SpirvModule& consumer,
+    bool consumerPerVertexArrayed);
+
 // ─── Access-chain result ────────────────────────────────────────────
 
 struct AccessChainResult {

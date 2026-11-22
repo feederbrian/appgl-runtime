@@ -1230,6 +1230,16 @@ public:
     void setInputVaryingBlockNames(std::vector<std::string> blockNames) {
         inputVaryingBlockNames_ = std::move(blockNames);
     }
+    // GL 4.6 core section 7.4.1: the inputs a program's stage reads from
+    // another program's stage when neither a name nor a location matches
+    // them, keyed by the input's variable id: the index of the input
+    // varying (of the names set above) that carries the input's number in
+    // the order of the names (pairInputsByNameOrder). The caller owns the
+    // map; none while the two stages are linked together.
+    void setInputVaryingsByNameOrder(
+        const std::unordered_map<std::uint32_t, std::size_t>* byNameOrder) {
+        inputVaryingsByNameOrder_ = byNameOrder;
+    }
     // F58-c-3: Location / Component of each requested output varying (parallel
     // to outputVaryingNames_). A blank name — nameless SPIR-V, or a stage whose
     // consumer names the varying differently — is resolved through them.
@@ -1468,6 +1478,7 @@ private:
     std::vector<std::uint32_t> inputVaryingLocations_;
     std::vector<std::uint32_t> inputVaryingComponents_;
     std::vector<std::string> inputVaryingBlockNames_;
+    const std::unordered_map<std::uint32_t, std::size_t>* inputVaryingsByNameOrder_ = nullptr;
     std::vector<std::uint32_t> outputVaryingLocations_;
     std::vector<std::uint32_t> outputVaryingComponents_;
     std::vector<std::string> outputVaryingNames_;
@@ -5241,6 +5252,28 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                                     haveComponent == wantedComponent) {
                                     varyingIdx = static_cast<int>(j);
                                     break;
+                                }
+                            }
+                        }
+                    }
+                    // GL 4.6 core section 7.4.1: between programs linked
+                    // separately an input that matches no output by name or
+                    // location is undefined; it reads the output of its
+                    // number in the order of the names, as the translated
+                    // stages pair such an interface.
+                    if (varyingIdx < 0 && inputVaryingsByNameOrder_ != nullptr) {
+                        const auto byOrder = inputVaryingsByNameOrder_->find(varId);
+                        if (byOrder != inputVaryingsByNameOrder_->end() &&
+                            byOrder->second < inputVaryingNames_.size() &&
+                            byOrder->second < inputVaryingWidths_.size()) {
+                            varyingIdx = static_cast<int>(byOrder->second);
+                            if (std::getenv("APPGL_TRACE_GS_EMUL") != nullptr) {
+                                static std::atomic<int> orderTraceBudget{8};
+                                if (orderTraceBudget.fetch_sub(1) > 0) {
+                                    std::fprintf(stderr,
+                                        "[GS-emul] input var %u '%s' paired by the order of the names with output '%s'\n",
+                                        varId, info.name.c_str(),
+                                        inputVaryingNames_[byOrder->second].c_str());
                                 }
                             }
                         }
@@ -17135,6 +17168,28 @@ EmulatedDraw emulateGeometryDraw(
         }
     }
 
+    // GL 4.6 core section 7.4.1: when the vertex stage is another program's
+    // (a program pipeline's), a geometry input that no vertex output matches
+    // by name or by location is undefined. It reads the vertex output that
+    // carries its number in the order of the names (pairInputsByNameOrder),
+    // as a vertex program drawn with a fragment program of another program
+    // pairs such an interface on the translated route. A program that holds
+    // both stages keeps matching by name, and so does a program whose
+    // interfaces are SPIR-V's, which match by location alone.
+    std::unordered_map<std::uint32_t, std::size_t> gsInputsByNameOrder;
+    if (haveVs && (priorStageOutput == nullptr || !priorStageOutput->ok) &&
+        (program.linkedStageBits & GL_VERTEX_SHADER_BIT) == 0 &&
+        !program.spirvInterfaceByLocation) {
+        for (const auto& [inputVar, outputVar] : pairInputsByNameOrder(vsMod, mod, true)) {
+            for (std::size_t k = 0; k < vsOutIds.size(); ++k) {
+                if (vsOutIds[k].first == outputVar && vsOutIds[k].second == ~0u) {
+                    gsInputsByNameOrder.emplace(inputVar, k);
+                    break;
+                }
+            }
+        }
+    }
+
     // Outer instance loop + VS pre-pass + GS run. For a single-
     // instance draw (drawArrays / drawElements) instanceCount=1 and
     // baseInstance=0 — the loop degenerates to one iteration. For
@@ -17549,6 +17604,9 @@ EmulatedDraw emulateGeometryDraw(
                     std::vector<std::string> blockNames = vsOutBlockNames;
                     blockNames.resize(interpGsInNames->size());
                     interp.setInputVaryingBlockNames(std::move(blockNames));
+                }
+                if (!gsInputsByNameOrder.empty()) {
+                    interp.setInputVaryingsByNameOrder(&gsInputsByNameOrder);
                 }
                 interp.setUniforms(&gsUniforms);
                 // A prior tessellation stage publishes the per-instance

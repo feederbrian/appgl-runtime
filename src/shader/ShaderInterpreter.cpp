@@ -73,6 +73,7 @@ namespace spv {
 #endif
 
 #include <cstring>
+#include <unordered_set>
 
 namespace appgl::interp {
 namespace {
@@ -920,6 +921,306 @@ bool SpirvModule::parse(
         haveFuncBody = true;
     }
     return true;
+}
+
+namespace {
+
+const TypeInfo* interfaceTypeOf(const SpirvModule& mod, std::uint32_t id) {
+    const auto it = mod.types.find(id);
+    return it == mod.types.end() ? nullptr : &it->second;
+}
+
+// The length of an array type, or 1 when it is not a constant above zero
+// (the translator counts such a dimension as one).
+std::uint32_t interfaceArrayLength(const SpirvModule& mod, const TypeInfo& array) {
+    if (array.kind != TypeInfo::Kind::Array) return 1u;
+    const auto length = mod.constants.find(array.arrayLengthConstId);
+    if (length == mod.constants.end() || length->second.i[0] <= 0) return 1u;
+    return static_cast<std::uint32_t>(length->second.i[0]);
+}
+
+bool interfaceScalarIs64(const SpirvModule& mod, std::uint32_t scalarType) {
+    const TypeInfo* scalar = interfaceTypeOf(mod, scalarType);
+    return scalar != nullptr && scalar->elementScalarWidth == 8;
+}
+
+// The locations a value of the type occupies (GLSL 4.60 section 4.4.1): one
+// a scalar, vector and matrix column, two for a 64-bit vector of three or
+// four components; an array its length times its element's; a structure the
+// sum of its members'.
+std::uint32_t interfaceLocationSpan(const SpirvModule& mod, std::uint32_t typeId,
+                                    int depth = 0) {
+    const TypeInfo* type = interfaceTypeOf(mod, typeId);
+    if (type == nullptr || depth > 32) return 1u;
+    switch (type->kind) {
+        case TypeInfo::Kind::Pointer:
+            return interfaceLocationSpan(mod, type->pointeeType, depth + 1);
+        case TypeInfo::Kind::Array:
+        case TypeInfo::Kind::RuntimeArray:
+            return interfaceArrayLength(mod, *type) *
+                   interfaceLocationSpan(mod, type->componentType, depth + 1);
+        case TypeInfo::Kind::Struct: {
+            std::uint32_t total = 0;
+            for (const std::uint32_t member : type->memberTypes) {
+                total += interfaceLocationSpan(mod, member, depth + 1);
+            }
+            return total > 0u ? total : 1u;
+        }
+        case TypeInfo::Kind::Matrix: {
+            const TypeInfo* column = interfaceTypeOf(mod, type->componentType);
+            const bool wide = column != nullptr && column->count > 2u &&
+                              interfaceScalarIs64(mod, column->componentType);
+            return std::max<std::uint32_t>(type->count, 1u) * (wide ? 2u : 1u);
+        }
+        case TypeInfo::Kind::Vec3:
+        case TypeInfo::Kind::Vec4:
+            return interfaceScalarIs64(mod, type->componentType) ? 2u : 1u;
+        default:
+            return 1u;
+    }
+}
+
+// The type spelled out, so that two modules' types compare.
+std::string interfaceTypeKey(const SpirvModule& mod, std::uint32_t typeId,
+                             int depth = 0) {
+    const TypeInfo* type = interfaceTypeOf(mod, typeId);
+    if (type == nullptr || depth > 32) return "?";
+    const std::string bits = std::to_string(type->elementScalarWidth * 8u);
+    switch (type->kind) {
+        case TypeInfo::Kind::Bool: return "b";
+        case TypeInfo::Kind::Int: return "i" + bits;
+        case TypeInfo::Kind::UInt: return "u" + bits;
+        case TypeInfo::Kind::Float: return "f" + bits;
+        case TypeInfo::Kind::Vec2:
+        case TypeInfo::Kind::Vec3:
+        case TypeInfo::Kind::Vec4:
+            return "v" + std::to_string(type->count) +
+                   interfaceTypeKey(mod, type->componentType, depth + 1);
+        case TypeInfo::Kind::Matrix:
+            return "m" + std::to_string(type->count) +
+                   interfaceTypeKey(mod, type->componentType, depth + 1);
+        case TypeInfo::Kind::Array:
+            return "a" + std::to_string(interfaceArrayLength(mod, *type)) + "(" +
+                   interfaceTypeKey(mod, type->componentType, depth + 1) + ")";
+        case TypeInfo::Kind::RuntimeArray:
+            return "r(" + interfaceTypeKey(mod, type->componentType, depth + 1) + ")";
+        case TypeInfo::Kind::Pointer:
+            return interfaceTypeKey(mod, type->pointeeType, depth + 1);
+        case TypeInfo::Kind::Struct: {
+            std::string key = "s{";
+            for (const std::uint32_t member : type->memberTypes) {
+                key += interfaceTypeKey(mod, member, depth + 1) + ";";
+            }
+            return key + "}";
+        }
+        default:
+            return "?";
+    }
+}
+
+bool interfaceStructHasBuiltInMember(const SpirvModule& mod, std::uint32_t structId) {
+    const auto members = mod.memberDecorations.find(structId);
+    if (members == mod.memberDecorations.end()) return false;
+    for (const auto& member : members->second.perMember) {
+        if (member.second.hasBuiltIn) return true;
+    }
+    return false;
+}
+
+// The names a side of an interface matches with: its variables' and the
+// members' of its blocks.
+std::unordered_set<std::string> interfaceMatchNames(const SpirvModule& mod,
+                                                    std::uint32_t storageClass) {
+    std::unordered_set<std::string> names;
+    for (const auto& [varId, info] : mod.variables) {
+        if (info.storageClass != storageClass) continue;
+        if (!info.name.empty()) names.insert(info.name);
+        const TypeInfo* pointer = interfaceTypeOf(mod, info.typeId);
+        std::uint32_t base = pointer != nullptr ? pointer->pointeeType : 0u;
+        for (const TypeInfo* type = interfaceTypeOf(mod, base);
+             type != nullptr && (type->kind == TypeInfo::Kind::Array ||
+                                 type->kind == TypeInfo::Kind::RuntimeArray);
+             type = interfaceTypeOf(mod, base)) {
+            base = type->componentType;
+        }
+        const auto members = mod.memberNames.find(base);
+        if (members == mod.memberNames.end()) continue;
+        for (const auto& member : members->second) {
+            if (!member.second.empty()) names.insert(member.second);
+        }
+    }
+    return names;
+}
+
+}  // namespace
+
+std::vector<InterfaceSlot> numberInterfaceInNameOrder(
+    const SpirvModule& mod, std::uint32_t storageClass, bool perVertexArrayed) {
+    const std::unordered_set<std::uint32_t> inEntryPoint(mod.entryInterface.begin(),
+                                                         mod.entryInterface.end());
+    struct Pending {
+        std::size_t slot = 0;
+        std::uint32_t span = 1;
+        std::string sortKey;
+    };
+    std::vector<InterfaceSlot> slots;
+    std::vector<Pending> pending;
+    std::uint32_t firstFree = 0;
+    for (const auto& [varId, info] : mod.variables) {
+        if (info.storageClass != storageClass || inEntryPoint.count(varId) == 0) {
+            continue;
+        }
+        const auto decoration = mod.decorations.find(varId);
+        if (decoration != mod.decorations.end() && decoration->second.hasBuiltIn) {
+            continue;
+        }
+        const TypeInfo* pointer = interfaceTypeOf(mod, info.typeId);
+        if (pointer == nullptr || pointer->kind != TypeInfo::Kind::Pointer) continue;
+        // The element of a per-vertex array, and the arrays' innermost type.
+        std::uint32_t element = pointer->pointeeType;
+        const TypeInfo* outer = interfaceTypeOf(mod, element);
+        std::uint32_t outerElements = 1;
+        if (perVertexArrayed && outer != nullptr &&
+            (outer->kind == TypeInfo::Kind::Array ||
+             outer->kind == TypeInfo::Kind::RuntimeArray)) {
+            element = outer->componentType;
+        }
+        std::uint32_t base = element;
+        for (const TypeInfo* type = interfaceTypeOf(mod, base);
+             type != nullptr && (type->kind == TypeInfo::Kind::Array ||
+                                 type->kind == TypeInfo::Kind::RuntimeArray);
+             type = interfaceTypeOf(mod, base)) {
+            outerElements *= interfaceArrayLength(mod, *type);
+            base = type->componentType;
+        }
+        const TypeInfo* baseType = interfaceTypeOf(mod, base);
+        const bool isStruct =
+            baseType != nullptr && baseType->kind == TypeInfo::Kind::Struct;
+        if (isStruct && interfaceStructHasBuiltInMember(mod, base)) continue;
+
+        InterfaceSlot slot;
+        slot.varId = varId;
+        slot.name = info.name;
+        slot.aggregate = isStruct;
+        slot.typeKey = interfaceTypeKey(mod, element);
+        const std::uint32_t span = interfaceLocationSpan(mod, element);
+        if (decoration != mod.decorations.end() && decoration->second.hasLocation) {
+            slot.placed = true;
+            slot.number = decoration->second.location;
+            slot.component = decoration->second.hasComponent
+                ? decoration->second.component : 0u;
+            firstFree = std::max(firstFree, slot.number + span);
+        }
+        // A block placed by its members' qualifiers: the members take their
+        // locations and the elements of an array of the block follow.
+        bool memberPlaced = false;
+        std::uint32_t membersEnd = 0;
+        if (isStruct) {
+            const auto members = mod.memberDecorations.find(base);
+            if (members != mod.memberDecorations.end()) {
+                for (std::size_t m = 0; m < baseType->memberTypes.size(); ++m) {
+                    const auto member =
+                        members->second.perMember.find(static_cast<std::uint32_t>(m));
+                    if (member == members->second.perMember.end() ||
+                        !member->second.hasLocation) {
+                        continue;
+                    }
+                    const std::uint32_t end = member->second.location +
+                        interfaceLocationSpan(mod, baseType->memberTypes[m]);
+                    membersEnd = memberPlaced ? std::max(membersEnd, end) : end;
+                    memberPlaced = true;
+                }
+            }
+        }
+        if (memberPlaced) {
+            slot.placed = true;
+            firstFree = std::max(
+                firstFree, membersEnd + (outerElements - 1u) *
+                                            interfaceLocationSpan(mod, base));
+        }
+        if (slot.placed) {
+            slots.push_back(std::move(slot));
+            continue;
+        }
+        if (slot.name.empty()) {
+            return {};
+        }
+        const auto typeName = isStruct ? mod.names.find(base) : mod.names.end();
+        Pending entry;
+        entry.slot = slots.size();
+        entry.span = span;
+        entry.sortKey = (typeName != mod.names.end() && !typeName->second.empty())
+            ? typeName->second : slot.name;
+        pending.push_back(std::move(entry));
+        slots.push_back(std::move(slot));
+    }
+    std::sort(pending.begin(), pending.end(),
+              [](const Pending& a, const Pending& b) { return a.sortKey < b.sortKey; });
+    for (std::size_t k = 1; k < pending.size(); ++k) {
+        if (pending[k].sortKey == pending[k - 1].sortKey) {
+            return {};
+        }
+    }
+    std::uint32_t next = firstFree;
+    for (const Pending& entry : pending) {
+        slots[entry.slot].number = next;
+        next += entry.span;
+    }
+    return slots;
+}
+
+std::unordered_map<std::uint32_t, std::uint32_t> pairInputsByNameOrder(
+    const SpirvModule& producer, const SpirvModule& consumer,
+    bool consumerPerVertexArrayed) {
+    constexpr std::uint32_t kStorageClassInput = 1;
+    constexpr std::uint32_t kStorageClassOutput = 3;
+    std::unordered_map<std::uint32_t, std::uint32_t> pairs;
+    const std::vector<InterfaceSlot> outputs =
+        numberInterfaceInNameOrder(producer, kStorageClassOutput, false);
+    const std::vector<InterfaceSlot> inputs =
+        numberInterfaceInNameOrder(consumer, kStorageClassInput,
+                                   consumerPerVertexArrayed);
+    if (outputs.empty() || inputs.empty()) return pairs;
+    // The compatibility rewrite carries built-in values in varyings of its
+    // own; an interface that holds them keeps matching by name.
+    const auto rewritten = [](const InterfaceSlot& slot) {
+        return slot.name.compare(0, 6, "appgl_") == 0;
+    };
+    if (std::any_of(outputs.begin(), outputs.end(), rewritten) ||
+        std::any_of(inputs.begin(), inputs.end(), rewritten)) {
+        return pairs;
+    }
+    const std::unordered_set<std::string> outputNames =
+        interfaceMatchNames(producer, kStorageClassOutput);
+    const std::unordered_set<std::string> inputNames =
+        interfaceMatchNames(consumer, kStorageClassInput);
+    // The outputs that may be read by number: whole variables at component
+    // 0 that no input names. A number two outputs claim pairs with none.
+    std::unordered_map<std::uint32_t, const InterfaceSlot*> byNumber;
+    std::unordered_set<std::uint32_t> claimedTwice;
+    for (const InterfaceSlot& output : outputs) {
+        if (output.number == ~0u || output.component != 0u) continue;
+        if (!byNumber.emplace(output.number, &output).second) {
+            claimedTwice.insert(output.number);
+        }
+    }
+    for (const InterfaceSlot& input : inputs) {
+        if (input.placed || input.aggregate || input.number == ~0u ||
+            outputNames.count(input.name) != 0 ||
+            claimedTwice.count(input.number) != 0) {
+            continue;
+        }
+        const auto found = byNumber.find(input.number);
+        if (found == byNumber.end()) continue;
+        const InterfaceSlot& output = *found->second;
+        if (output.aggregate || output.name.empty() ||
+            inputNames.count(output.name) != 0 ||
+            output.typeKey != input.typeKey) {
+            continue;
+        }
+        pairs.emplace(input.varId, output.varId);
+    }
+    return pairs;
 }
 
 }  // namespace appgl::interp
