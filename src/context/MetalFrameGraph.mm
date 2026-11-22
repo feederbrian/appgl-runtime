@@ -4873,6 +4873,8 @@ static bool appglDepthClampNeedsFragmentDepth(bool depthClampEnabled,
                                               double nearValue,
                                               double farValue,
                                               const char* route);
+// Defined with the post-depth coverage rewrites below.
+static bool fragmentMslHasPostDepthCoverageInput(const std::string& msl);
 
 // GL 4.6 core section 17.3.1: alpha to coverage converts the alpha of the
 // fragment shader output linked to colour number zero, index zero, clamped to
@@ -4960,6 +4962,15 @@ static bool translatedDrawParallelStructuralReject(
     // function makes through a variant of that function; the batched encoders
     // draw the program's own.
     if (alphaCoverageFormForDraw(info.blend) != AlphaCoverageForm::Native) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
+    // ARB_post_depth_coverage: the serial encoder draws a function whose
+    // input asks for the coverage after the early tests, under the stencil
+    // test, in a pass of its own with the stencil copy that input is tested
+    // against; the batched encoders draw the program's own.
+    if (info.stencilTestEnabled && info.fragmentMSL != nullptr &&
+        fragmentMslHasPostDepthCoverageInput(*info.fragmentMSL)) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
@@ -9624,6 +9635,285 @@ static std::size_t appglFindMatchingBrace(const std::string& text,
     return std::string::npos;
 }
 
+// ARB_post_depth_coverage (its edit of GL 4.6 core section 15.2.2): with
+// layout(post_depth_coverage) in, which turns the early fragment tests on,
+// gl_SampleMaskIn holds the samples the primitive covers that pass the
+// early depth AND stencil tests. Metal's [[sample_mask, post_depth_coverage]]
+// input leaves out the samples the depth test fails but keeps those the
+// stencil test fails. So a function with that input, drawn under the
+// stencil test into a target with sample buffers, tests its input again:
+// each sample against the value a copy of the stencil buffer holds for it,
+// the copy taken as the draw's pass starts, with the function, reference
+// and value mask of the fragment's face (section 17.3.5). That test reads
+// the stencil buffer as the draw found it: where a draw writes the stencil
+// buffer and a later primitive of the same draw tests the samples it wrote,
+// GL's test sees the new value and this one the old.
+static constexpr const char* kPostDepthCoverageInput =
+    "[[sample_mask, post_depth_coverage]]";
+// The copy's texture slot: above the translator's sampled (0-47) and storage
+// (48-63) images, at one its multisample companions take only for texture
+// unit 24 (a function naming it is not rewritten).
+static constexpr NSUInteger kAppGLPostDepthStencilCopyTextureSlot = 120;
+
+static bool fragmentMslHasPostDepthCoverageInput(const std::string& msl)
+{
+    return msl.find(kPostDepthCoverageInput) != std::string::npos;
+}
+
+// A draw's stencil copy: the faces' state's fragment buffer, the stencil
+// image its pass attaches and the copy, an R8Uint texture of the size and
+// samples of the image's level, with the pass that fills it.
+struct PostDepthStencilLayout {
+    NSInteger slot = -1;
+    id<MTLTexture> image = nil;
+    id<MTLTexture> copy = nil;
+    id<MTLRenderPipelineState> refresh = nil;
+    // Set where the pass opens: its stencil buffer is the copy's (none:
+    // the test passes, GL 4.6 core section 17.3.5), or the copy could not
+    // be made (the input is then left as Metal gives it).
+    bool noStencilBuffer = false;
+    bool copyFailed = false;
+    bool active() const { return slot >= 0 && copy != nil; }
+};
+
+// Whether a draw's stencil test can fail some samples of a fragment and pass
+// others: a face whose function is ALWAYS or NEVER, or whose value mask
+// holds none of the stencil buffer's 8 bits, decides every sample alike (a
+// fragment it fails has no invocation under the early tests), so a draw
+// whose faces all do needs no copy. Points and lines take the front face.
+static bool appglPostDepthStencilTestVaries(const TranslatedDrawInfo& info)
+{
+    auto varies = [](GLenum func, GLuint valueMask) {
+        return func != GL_ALWAYS && func != GL_NEVER && (valueMask & 0xFFu) != 0u;
+    };
+    const bool pointsOrLines =
+        info.mode == GL_POINTS || info.mode == GL_LINES ||
+        info.mode == GL_LINE_LOOP || info.mode == GL_LINE_STRIP ||
+        info.mode == GL_LINES_ADJACENCY || info.mode == GL_LINE_STRIP_ADJACENCY;
+    return varies(info.stencilFrontFunc, info.stencilFrontValueMask) ||
+           (!pointsOrLines && varies(info.stencilBackFunc, info.stencilBackValueMask));
+}
+
+// APPGL_TRACE_POST_DEPTH_STENCIL=1: one stderr line for each draw of a
+// function with a post-depth input under the stencil test, and one for each
+// copy its pass makes.
+static bool appglTracePostDepthStencilEnabled()
+{
+    static const bool enabled = std::getenv("APPGL_TRACE_POST_DEPTH_STENCIL") != nullptr;
+    return enabled;
+}
+
+// The test of one sample, as MSL placed after the namespace line: the
+// faces' state is the function's low three bits (GL_NEVER to GL_ALWAYS
+// minus GL_NEVER: less, equal, greater) and the reference and value mask
+// (reference & mask in bits 0-7, the mask in bits 8-15), front then back.
+static const char* const kPostDepthStencilHelper =
+    "static inline uint appgl_PdcStencilCoverage(uint coverage, float4 position, bool front,\n"
+    "    texture2d_ms<uint, access::read> copy, constant uint4& state)\n"
+    "{\n"
+    "    const uint func = front ? state.x : state.z;\n"
+    "    const uint refMask = front ? state.y : state.w;\n"
+    "    const uint mask = (refMask >> 8u) & 255u;\n"
+    "    const uint ref = refMask & 255u;\n"
+    "    const uint2 pixel = uint2(position.xy);\n"
+    "    const uint samples = min(copy.get_num_samples(), 32u);\n"
+    "    uint passing = 0u;\n"
+    "    for (uint s = 0u; s < samples; ++s) {\n"
+    "        const uint bit = 1u << s;\n"
+    "        if ((coverage & bit) == 0u) {\n"
+    "            continue;\n"
+    "        }\n"
+    "        const uint stored = copy.read(pixel, s).r & mask;\n"
+    "        const uint relation = ref < stored ? 1u : (ref == stored ? 2u : 4u);\n"
+    "        if ((func & relation) != 0u) {\n"
+    "            passing |= bit;\n"
+    "        }\n"
+    "    }\n"
+    "    return coverage & passing;\n"
+    "}\n\n";
+
+// main0's parameter list in `msl`: the positions of its parentheses and its
+// parameters split at the commas outside brackets; false for another form.
+static bool appglMain0Parameters(const std::string& msl,
+                                 std::size_t* openParen,
+                                 std::size_t* closeParen,
+                                 std::vector<std::string>* params)
+{
+    const std::size_t name = msl.find(" main0(");
+    if (name == std::string::npos || msl.find(" main0(", name + 1) != std::string::npos) {
+        return false;
+    }
+    const std::size_t open = name + 6;
+    int depth = 0;
+    std::size_t close = std::string::npos;
+    std::size_t start = open + 1;
+    params->clear();
+    for (std::size_t p = open; p < msl.size(); ++p) {
+        const char c = msl[p];
+        if (c == '(' || c == '[' || c == '<') {
+            ++depth;
+        } else if (c == ')' || c == ']' || c == '>') {
+            if (--depth == 0 && c == ')') {
+                close = p;
+                break;
+            }
+        } else if (c == ',' && depth == 1) {
+            params->push_back(msl.substr(start, p - start));
+            start = p + 1;
+        }
+    }
+    if (close == std::string::npos) {
+        return false;
+    }
+    params->push_back(msl.substr(start, close - start));
+    *openParen = open;
+    *closeParen = close;
+    return true;
+}
+
+// The identifier declared just before a parameter's attribute, and where it
+// begins in the parameter's text.
+static std::string appglParameterName(const std::string& param,
+                                      std::size_t* at = nullptr)
+{
+    std::size_t end = param.find("[[");
+    if (end == std::string::npos) {
+        end = param.size();
+    }
+    while (end > 0 && std::isspace(static_cast<unsigned char>(param[end - 1]))) {
+        --end;
+    }
+    std::size_t begin = end;
+    while (begin > 0 && appglMslIdentifierChar(param[begin - 1])) {
+        --begin;
+    }
+    if (at != nullptr) {
+        *at = begin;
+    }
+    return param.substr(begin, end - begin);
+}
+
+// Gives main0 what the test needs: the stencil copy at
+// kAppGLPostDepthStencilCopyTextureSlot, the faces' state at fragment buffer
+// `slot`, and the window position and the facing where it has neither; and
+// the test before main0. Returns false, the text unchanged, for a form this
+// rewrite does not know: no post-depth input, argument buffers, the copy's
+// slot taken, or a position or facing outside main0's parameters.
+static bool rewriteFragmentMSLForPostDepthStencil(std::string& msl, NSInteger slot)
+{
+    if (slot < 0 || msl.find("spvDescriptorSet") != std::string::npos ||
+        msl.find("appgl_PdcStencilCopy") != std::string::npos) {
+        return false;
+    }
+    const std::string textureAttribute =
+        "[[texture(" + std::to_string(static_cast<unsigned long>(
+                           kAppGLPostDepthStencilCopyTextureSlot)) + ")]]";
+    if (msl.find(textureAttribute) != std::string::npos) {
+        return false;
+    }
+    std::size_t openParen = 0;
+    std::size_t closeParen = 0;
+    std::vector<std::string> params;
+    if (!appglMain0Parameters(msl, &openParen, &closeParen, &params) ||
+        msl.find_first_not_of(" \t\r\n", closeParen + 1) == std::string::npos ||
+        msl[msl.find_first_not_of(" \t\r\n", closeParen + 1)] != '{') {
+        return false;
+    }
+    bool input = false;
+    bool position = false;
+    bool facing = false;
+    bool emptyParams = params.size() == 1;
+    for (const std::string& param : params) {
+        input = input || param.find(kPostDepthCoverageInput) != std::string::npos;
+        position = position || param.find("[[position") != std::string::npos;
+        facing = facing || param.find("[[front_facing]]") != std::string::npos;
+        emptyParams = emptyParams &&
+                      param.find_first_not_of(" \t\r\n") == std::string::npos;
+    }
+    if (!input || (!position && msl.find("[[position") != std::string::npos) ||
+        (!facing && msl.find("[[front_facing]]") != std::string::npos)) {
+        return false;
+    }
+    static constexpr const char* kNamespaceLine = "using namespace metal;";
+    const std::size_t namespaceLine = msl.find(kNamespaceLine);
+    if (namespaceLine == std::string::npos || namespaceLine > openParen) {
+        return false;
+    }
+    const std::size_t helperAt = namespaceLine + std::strlen(kNamespaceLine);
+    std::string added = std::string(emptyParams ? "" : ", ") +
+        "texture2d_ms<uint, access::read> appgl_PdcStencilCopy " + textureAttribute +
+        ", constant uint4& appgl_PdcStencilState [[buffer(" +
+        std::to_string(static_cast<long>(slot)) + ")]]";
+    if (!position) {
+        added += ", float4 appgl_PdcPosition [[position]]";
+    }
+    if (!facing) {
+        added += ", bool appgl_PdcFrontFacing [[front_facing]]";
+    }
+    std::string out;
+    out.reserve(msl.size() + std::strlen(kPostDepthStencilHelper) + added.size() + 4);
+    out.append(msl, 0, helperAt);
+    out += "\n\n";
+    out += kPostDepthStencilHelper;
+    out.append(msl, helperAt, closeParen - helperAt);
+    out += added;
+    out.append(msl, closeParen, std::string::npos);
+    msl = std::move(out);
+    return true;
+}
+
+// The last rewrite before a function with the stencil copy is compiled:
+// its post-depth input, under whatever name the rewrites before this one
+// left it, is renamed and main0's body opens with a local of that name
+// holding the samples that pass the test, so that every reader of the input
+// (the GL shapes of the coverage input, the once-per-fragment election and
+// the body) reads it. Unchanged for a function without the copy or input.
+static std::string appglPostDepthStencilCoverage(const std::string& msl)
+{
+    if (msl.find("appgl_PdcStencilCopy [[texture(") == std::string::npos) {
+        return msl;
+    }
+    std::size_t openParen = 0;
+    std::size_t closeParen = 0;
+    std::vector<std::string> params;
+    if (!appglMain0Parameters(msl, &openParen, &closeParen, &params)) {
+        return msl;
+    }
+    const std::size_t bodyOpen = msl.find_first_not_of(" \t\r\n", closeParen + 1);
+    if (bodyOpen == std::string::npos || msl[bodyOpen] != '{') {
+        return msl;
+    }
+    std::string inputName;
+    std::string positionName;
+    std::string facingName;
+    std::size_t inputAt = std::string::npos;
+    std::size_t cursor = openParen + 1;
+    for (const std::string& param : params) {
+        if (param.find(kPostDepthCoverageInput) != std::string::npos) {
+            std::size_t nameAt = 0;
+            inputName = appglParameterName(param, &nameAt);
+            inputAt = cursor + nameAt;
+        } else if (param.find("[[position") != std::string::npos) {
+            positionName = appglParameterName(param);
+        } else if (param.find("[[front_facing]]") != std::string::npos) {
+            facingName = appglParameterName(param);
+        }
+        cursor += param.size() + 1;
+    }
+    if (inputName.empty() || positionName.empty() || facingName.empty() ||
+        inputAt == std::string::npos || inputAt <= openParen || inputAt >= closeParen ||
+        msl.compare(inputAt, inputName.size(), inputName) != 0) {
+        return msl;
+    }
+    std::string out = msl;
+    out.insert(bodyOpen + 1,
+               "\n    uint " + inputName + " = appgl_PdcStencilCoverage(_ap_pdc_in, " +
+                   positionName + ", " + facingName +
+                   ", appgl_PdcStencilCopy, appgl_PdcStencilState);");
+    out.replace(inputAt, inputName.size(), "_ap_pdc_in");
+    return out;
+}
+
 // GL_NV_alpha_to_coverage_dither_control's ALPHA_TO_COVERAGE_DITHER_DISABLE_NV
 // (AlphaCoverageForm::SameAtEveryPixel): the fragment function converts the
 // alpha of its output at colour number zero, index zero, clamped to [0, 1]
@@ -13261,6 +13551,10 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(mirror.texture);
         }
         depthStencilMirrorTextures.clear();
+        for (auto& copy : postDepthStencilCopies) {
+            releaseOwnedObjCObject(copy.texture);
+        }
+        postDepthStencilCopies.clear();
         for (auto& entry : depthStencilMirrorRefreshPSOCache) {
             releaseOwnedObjCObject(entry.second);
         }
@@ -16749,6 +17043,80 @@ struct MetalFrameGraph::Impl {
             }
         }
 
+        // ARB_post_depth_coverage: a function whose input asks for the
+        // coverage after the early fragment tests, drawn under the stencil
+        // test into a target with sample buffers while multisample
+        // rasterization is enabled, tests that input against a copy of the
+        // stencil buffer (rewriteFragmentMSLForPostDepthStencil). The copy is
+        // taken where the draw's pass opens below, from the buffer as the
+        // passes before it leave it, and the input is remade last before the
+        // compile (appglPostDepthStencilCoverage). A target of one sample
+        // needs no copy: its sample is covered in every fragment the early
+        // tests let through, nor does a test that decides every sample of a
+        // fragment alike (appglPostDepthStencilTestVaries). A draw the copy
+        // cannot serve keeps the input as Metal gives it, named once on
+        // stderr. The variant's text keys its own pipeline, and no plan is
+        // kept for it.
+        PostDepthStencilLayout postDepthStencil;
+        bool postDepthStencilRewritten = false;
+        if (hasFragmentStage && !info.rasterizerDiscard && info.stencilTestEnabled &&
+            info.multisampleRasterizationEnabled &&
+            fragmentMslHasPostDepthCoverageInput(*info.fragmentMSL) &&
+            appglPostDepthStencilTestVaries(info)) {
+            id<MTLTexture> pdcDepthImage = isFBODraw
+                ? fboDepthStencilTex
+                : defaultDepthStencilRenderTargetTexture();
+            id<MTLTexture> pdcStencilImage =
+                (isFBODraw && info.fboStencilTexture != nullptr)
+                    ? (__bridge id<MTLTexture>)info.fboStencilTexture
+                    : pdcDepthImage;
+            const NSUInteger pdcStencilLevel = isFBODraw
+                ? static_cast<NSUInteger>(info.fboStencilTexture != nullptr
+                                              ? info.fboStencilLevel
+                                              : info.fboDepthStencilLevel)
+                : 0u;
+            const char* unserved = postDepthStencilLayoutForDraw(
+                info, pdcStencilImage, pdcStencilLevel, postDepthStencil);
+            if (unserved == nullptr && postDepthStencil.copy != nil) {
+                std::string pdcMSL = *info.fragmentMSL;
+                postDepthStencil.slot = appglFreeFragmentBufferSlot(pdcMSL);
+                if (rewriteFragmentMSLForPostDepthStencil(pdcMSL, postDepthStencil.slot)) {
+                    postDepthStencilRewritten = true;
+                    info.fragmentMSL = keepEncodedFragmentVariant(info, std::move(pdcMSL));
+                    info.programMslVolatile = true;
+                    info.mslPredicateCacheValid = false;
+                    info.metalFragmentFunction = nullptr;
+                    info.metalFragmentFunctionOut = nullptr;
+                } else {
+                    unserved = postDepthStencil.slot < 0 ? "no free fragment buffer"
+                                                         : "a function form the rewrite does not know";
+                }
+            }
+            if (!postDepthStencilRewritten) {
+                postDepthStencil = PostDepthStencilLayout{};
+            }
+            static bool namedPostDepthUnserved = false;
+            if (unserved != nullptr && !namedPostDepthUnserved) {
+                namedPostDepthUnserved = true;
+                std::fprintf(stderr,
+                    "[APPGL] post-depth coverage: the input keeps the samples the "
+                    "stencil test fails (%s)\n", unserved);
+            }
+            if (appglTracePostDepthStencilEnabled()) {
+                std::fprintf(stderr,
+                    "[APPGL_POST_DEPTH_STENCIL] draw: program %u rewritten %d slot %ld "
+                    "samples %lu%s%s\n",
+                    static_cast<unsigned>(info.program),
+                    postDepthStencilRewritten ? 1 : 0,
+                    static_cast<long>(postDepthStencil.slot),
+                    static_cast<unsigned long>(postDepthStencilRewritten
+                                                   ? postDepthStencil.copy.sampleCount
+                                                   : 0u),
+                    unserved != nullptr ? ", not served: " : "",
+                    unserved != nullptr ? unserved : "");
+            }
+        }
+
         // Phase 8X Group 4d follow-up¹⁴ — map-based cache lookup.
         // The cache key encodes (colorFormat, blend tuple, per-
         // attribute format tuple) so a program that draws with
@@ -16883,6 +17251,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("depth_clamp_plane");
             } else if (depthStencilReadRewritten) {
                 rejectTranslatedPlan("depth_stencil_read");
+            } else if (postDepthStencilRewritten) {
+                rejectTranslatedPlan("post_depth_stencil");
             } else if (twoSampleBorderRewritten) {
                 rejectTranslatedPlan("border_two_sample");
             } else if (hasAdditionalColorTargets) {
@@ -16994,6 +17364,7 @@ struct MetalFrameGraph::Impl {
             : coordReplaceFragmentRewritten ? "coord_replace"
             : polygonStippleFragmentRewritten ? "polygon_stipple"
             : depthStencilReadRewritten ? "depth_stencil_read"
+            : postDepthStencilRewritten ? "post_depth_stencil"
             : windowRectanglesFragmentRewritten ? "window_rectangles"
             : depthClampPlaneVertexRewritten ? "depth_clamp_plane"
             : nullptr;
@@ -17378,6 +17749,17 @@ struct MetalFrameGraph::Impl {
                             sideEffectsForm.c_str(),
                             isAttachmentlessFBODraw ? "none" : "attachments");
                         std::fflush(stderr);
+                    }
+                }
+                // ARB_post_depth_coverage: after every rewrite that reads the
+                // coverage input, so that each of them reads the samples that
+                // pass the stencil test (a function with the stencil copy).
+                {
+                    std::string pdcCoverageMSL =
+                        appglPostDepthStencilCoverage(*fragmentSourceForRewrite);
+                    if (pdcCoverageMSL != *fragmentSourceForRewrite) {
+                        rewrittenFragmentMSL = std::move(pdcCoverageMSL);
+                        fragmentSourceForRewrite = &rewrittenFragmentMSL;
                     }
                 }
                 if (fragmentDepthOutputWithoutAttachment &&
@@ -18286,6 +18668,13 @@ struct MetalFrameGraph::Impl {
             endRenderPass();
             resetCachedEncoderState();
         }
+        // A draw whose post-depth input is tested against a stencil copy
+        // opens a pass: the copy is taken as that pass opens, so it holds
+        // what every draw before this one left in the stencil buffer.
+        if (postDepthStencil.active() && currentRenderEncoder != nil) {
+            endRenderPass();
+            resetCachedEncoderState();
+        }
         // RC-A02 / C49: FBO draws need a render pass targeting the FBO
         // texture. With pass continuation, a follow-up FBO draw whose
         // attachment signature matches the OPEN pass reuses the encoder;
@@ -18940,6 +19329,12 @@ struct MetalFrameGraph::Impl {
                 }
                 depthStencilMirrorPassEnd.armed = true;
             }
+            // The stencil copy of a post-depth input, from the stencil buffer
+            // as the pass loads it (its clear value where the pass clears it).
+            if (postDepthStencil.active()) {
+                copyPostDepthStencil(pass, postDepthStencil, drawPassSampleLocations,
+                                     info.multisampleRasterizationEnabled);
+            }
 
             attachFragmentShadingRateMap(pass, info.fragmentShadingRate, colorTexture, rateMapLayerCount);
             traceColorLoadAction = pass.colorAttachments[0].loadAction;
@@ -19141,6 +19536,25 @@ struct MetalFrameGraph::Impl {
                 depthBounds,
                 sizeof(depthBounds),
                 static_cast<NSUInteger>(depthBoundsSlot));
+        }
+        // ARB_post_depth_coverage: the stencil copy and the faces' state its
+        // post-depth input is tested with, read from this draw's state.
+        if (postDepthStencil.active()) {
+            const std::array<std::uint32_t, 4> pdcState =
+                postDepthStencilState(info, postDepthStencil);
+            bindFragmentBytesIfNeeded(
+                encodeSubtimeSamplePtr,
+                pdcState.data(),
+                sizeof(std::uint32_t) * pdcState.size(),
+                static_cast<NSUInteger>(postDepthStencil.slot));
+            bindFragmentTextureIfNeeded(
+                encodeSubtimeSamplePtr,
+                postDepthStencil.copy,
+                kAppGLPostDepthStencilCopyTextureSlot,
+                EncodeMarshalClass::Texture);
+            [currentRenderEncoder useResource:postDepthStencil.copy
+                                        usage:MTLResourceUsageRead
+                                       stages:MTLRenderStageFragment];
         }
 
         // GL 4.6 §14.6.5 / GL_ARB_polygon_offset_clamp — apply depth
@@ -33256,6 +33670,218 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         return true;
     }
 
+    // ARB_post_depth_coverage: a stencil copy of one shape (R8Uint), kept
+    // for the draws that follow; each pass that reads it fills it first.
+    id<MTLTexture> postDepthStencilCopyTexture(NSUInteger width,
+                                               NSUInteger height,
+                                               NSUInteger samples) {
+        for (std::size_t i = 0; i < postDepthStencilCopies.size(); ++i) {
+            const DepthStencilMirrorTexture& kept = postDepthStencilCopies[i];
+            if (kept.width == width && kept.height == height && kept.samples == samples) {
+                const DepthStencilMirrorTexture hit = kept;
+                postDepthStencilCopies.erase(postDepthStencilCopies.begin() +
+                                             static_cast<std::ptrdiff_t>(i));
+                postDepthStencilCopies.push_back(hit);
+                return hit.texture;
+            }
+        }
+        id<MTLTexture> texture = nil;
+        @autoreleasepool {
+            MTLTextureDescriptor* desc =
+                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Uint
+                                                                  width:width
+                                                                 height:height
+                                                              mipmapped:NO];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            desc.textureType = MTLTextureType2DMultisample;
+            desc.sampleCount = samples;
+            texture = [device newTextureWithDescriptor:desc];
+        }
+        if (texture == nil) {
+            return nil;
+        }
+        static constexpr std::size_t kKeptCopies = 4;
+        if (postDepthStencilCopies.size() >= kKeptCopies) {
+            releaseOwnedObjCObject(postDepthStencilCopies.front().texture);
+            postDepthStencilCopies.erase(postDepthStencilCopies.begin());
+        }
+        postDepthStencilCopies.push_back(
+            {MTLPixelFormatR8Uint, width, height, samples, texture});
+        return texture;
+    }
+
+    // ARB_post_depth_coverage: whether a draw's post-depth input is tested
+    // against a copy of its stencil buffer. Returns nullptr with the copy
+    // and its pass's pipeline in `layout` where it is; nullptr with no copy
+    // where nothing is to be tested (no stencil buffer, where the test
+    // passes, or one sample, which every fragment the early tests let
+    // through covers); else the reason a draw cannot be served (a pass of
+    // several layers or views would need a copy of each).
+    const char* postDepthStencilLayoutForDraw(const TranslatedDrawInfo& info,
+                                              id<MTLTexture> stencilImage,
+                                              NSUInteger stencilLevel,
+                                              PostDepthStencilLayout& layout) {
+        layout = PostDepthStencilLayout{};
+        if (stencilImage == nil ||
+            (stencilImage.pixelFormat != MTLPixelFormatStencil8 &&
+             stencilImage.pixelFormat != MTLPixelFormatDepth32Float_Stencil8) ||
+            stencilImage.sampleCount <= 1) {
+            return nullptr;
+        }
+        if (info.fboColorArrayLength > 0 || info.maxEmittedLayer != 0 ||
+            (info.vertexMSL != nullptr &&
+             info.vertexMSL->find("spvViewMask") != std::string::npos)) {
+            return "a layered or multiview draw";
+        }
+        const MTLTextureType type = stencilImage.textureType;
+        if ((stencilImage.usage & MTLTextureUsageShaderRead) == 0 ||
+            (type != MTLTextureType2DMultisample &&
+             type != MTLTextureType2DMultisampleArray)) {
+            return "a stencil image the pass cannot read";
+        }
+        id<MTLTexture> copy = postDepthStencilCopyTexture(
+            std::max<NSUInteger>(stencilImage.width >> stencilLevel, 1u),
+            std::max<NSUInteger>(stencilImage.height >> stencilLevel, 1u),
+            stencilImage.sampleCount);
+        id<MTLRenderPipelineState> refresh = depthStencilMirrorRefreshPipeline(
+            -1, static_cast<int>(type), stencilImage.sampleCount);
+        if (copy == nil || refresh == nil) {
+            return "no stencil copy could be made";
+        }
+        layout.image = stencilImage;
+        layout.copy = copy;
+        layout.refresh = refresh;
+        return nullptr;
+    }
+
+    // Fills a draw's stencil copy from the stencil buffer as its pass loads
+    // it: the pass's clear value where it clears the buffer, else the stored
+    // values, copied at the same pixel and sample through the buffer's
+    // stencil view by a pass encoded here before the draw's, as the depth
+    // and stencil mirrors are. Like every pass a draw opens, that pass takes
+    // the draw's sample positions. A pass without a stencil image marks the
+    // layout (the test passes); a copy that cannot be made marks it too (the
+    // input is then left as Metal gives it, named once on stderr). It never
+    // fails the draw, whose pass has taken the pending clears by now.
+    void copyPostDepthStencil(MTLRenderPassDescriptor* pass,
+                              PostDepthStencilLayout& layout,
+                              const PassSampleLocations& sampleLocations,
+                              bool msRasterizationEnabled) {
+        id<MTLTexture> image = pass.stencilAttachment.texture;
+        const bool trace = appglTracePostDepthStencilEnabled();
+        if (image == nil) {
+            layout.noStencilBuffer = true;
+            if (trace) {
+                std::fprintf(stderr, "[APPGL_POST_DEPTH_STENCIL] pass: no stencil buffer\n");
+            }
+            return;
+        }
+        const NSUInteger level = pass.stencilAttachment.level;
+        const bool cleared = pass.stencilAttachment.loadAction == MTLLoadActionClear;
+        const bool sameShape =
+            image.textureType == layout.image.textureType &&
+            image.sampleCount == layout.copy.sampleCount &&
+            std::max<NSUInteger>(image.width >> level, 1u) == layout.copy.width &&
+            std::max<NSUInteger>(image.height >> level, 1u) == layout.copy.height;
+        id<MTLTexture> stencilView =
+            (cleared || !sameShape) ? nil : newStencilAspectReadView(image);
+        ScopedOwnedObjCObject stencilViewRelease(stencilView);
+        bool made = sameShape && currentCommandBuffer != nil && (cleared || stencilView != nil);
+        if (made) {
+            @autoreleasepool {
+                MTLRenderPassDescriptor* copyPass = [MTLRenderPassDescriptor renderPassDescriptor];
+                copyPass.colorAttachments[1].texture = layout.copy;
+                copyPass.colorAttachments[1].loadAction =
+                    cleared ? MTLLoadActionClear : MTLLoadActionDontCare;
+                copyPass.colorAttachments[1].clearColor = MTLClearColorMake(
+                    static_cast<double>(pass.stencilAttachment.clearStencil & 0xFFu),
+                    0.0, 0.0, 0.0);
+                copyPass.colorAttachments[1].storeAction = MTLStoreActionStore;
+                applyPassSampleLocations(copyPass, sampleLocations, msRasterizationEnabled);
+                id<MTLRenderCommandEncoder> encoder =
+                    [currentCommandBuffer renderCommandEncoderWithDescriptor:copyPass];
+                if (encoder == nil) {
+                    made = false;
+                } else {
+                    if (!cleared) {
+                        [encoder setRenderPipelineState:layout.refresh];
+                        [encoder setViewport:(MTLViewport){
+                            0.0, 0.0,
+                            static_cast<double>(layout.copy.width),
+                            static_cast<double>(layout.copy.height),
+                            0.0, 1.0
+                        }];
+                        [encoder setCullMode:MTLCullModeNone];
+                        [encoder setFragmentTexture:stencilView atIndex:1];
+                        const std::uint32_t params[4] = {
+                            0u, 0u,
+                            static_cast<std::uint32_t>(level),
+                            static_cast<std::uint32_t>(pass.stencilAttachment.slice)
+                        };
+                        [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
+                        [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                                    vertexStart:0
+                                    vertexCount:3];
+                    }
+                    [encoder endEncoding];
+                }
+            }
+        }
+        layout.copyFailed = !made;
+        static bool namedCopyFailure = false;
+        if (!made && !namedCopyFailure) {
+            namedCopyFailure = true;
+            std::fprintf(stderr,
+                "[APPGL] post-depth coverage: no stencil copy for the draw's pass; the "
+                "input keeps the samples the stencil test fails\n");
+        }
+        if (trace) {
+            std::fprintf(stderr, "[APPGL_POST_DEPTH_STENCIL] pass: copy %s samples %lu\n",
+                         !made ? "failed" : (cleared ? "cleared" : "copied"),
+                         static_cast<unsigned long>(layout.copy.sampleCount));
+        }
+    }
+
+    // The faces' state a draw's post-depth input is tested with, in the
+    // helper's layout: GL 4.6 core section 17.3.5's function, and the
+    // reference, clamped to [0, 255], and the value mask, each masked to the
+    // stencil buffer's 8 bits. Points and lines take the front face's, as
+    // GL's points and lines are front-facing. Where the pass has no stencil
+    // buffer the test passes; where the copy could not be made it passes
+    // too, so that the input stays as Metal gives it.
+    static std::array<std::uint32_t, 4> postDepthStencilState(
+        const TranslatedDrawInfo& info,
+        const PostDepthStencilLayout& layout) {
+        std::array<std::uint32_t, 4> state{7u, 0u, 7u, 0u};
+        if (layout.noStencilBuffer || layout.copyFailed) {
+            return state;
+        }
+        auto face = [](GLenum func, GLint ref, GLuint valueMask,
+                       std::uint32_t* code, std::uint32_t* refMask) {
+            const std::uint32_t mask = valueMask & 0xFFu;
+            const std::uint32_t clamped =
+                static_cast<std::uint32_t>(std::clamp<GLint>(ref, 0, 255));
+            *code = (func >= GL_NEVER && func <= GL_ALWAYS)
+                ? static_cast<std::uint32_t>(func - GL_NEVER) : 7u;
+            *refMask = (clamped & mask) | (mask << 8);
+        };
+        face(info.stencilFrontFunc, info.stencilFrontRef, info.stencilFrontValueMask,
+             &state[0], &state[1]);
+        const bool pointsOrLines =
+            info.mode == GL_POINTS || info.mode == GL_LINES ||
+            info.mode == GL_LINE_LOOP || info.mode == GL_LINE_STRIP ||
+            info.mode == GL_LINES_ADJACENCY || info.mode == GL_LINE_STRIP_ADJACENCY;
+        if (pointsOrLines) {
+            state[2] = state[0];
+            state[3] = state[1];
+        } else {
+            face(info.stencilBackFunc, info.stencilBackRef, info.stencilBackValueMask,
+                 &state[2], &state[3]);
+        }
+        return state;
+    }
+
     id<MTLRenderPipelineState> depthStencilUploadPipelineState(
         MTLPixelFormat format,
         NSUInteger sampleCount) {
@@ -44956,6 +45582,9 @@ private:
     std::vector<DepthStencilMirrorTexture> depthStencilMirrorTextures;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         depthStencilMirrorRefreshPSOCache;
+    // ARB_post_depth_coverage: the stencil copies kept, the most recently
+    // used last (apart from the mirrors: a draw may hold both).
+    std::vector<DepthStencilMirrorTexture> postDepthStencilCopies;
     id<MTLLibrary> multisampleColorRegionWriteLibrary = nil;
     id<MTLFunction> multisampleColorRegionWriteVertexFn = nil;
     id<MTLFunction> multisampleColorRegionWriteFragmentFn = nil;
