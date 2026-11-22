@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 16 Nov 2026 05:45:08 -0800
-Subject: [PATCH 100/105] Keep a uniform's folded initializer for the client
+Subject: [PATCH 100/106] Keep a uniform's folded initializer for the client
 
 GLSL 4.60 section 4.3.5: the link-time initial value of a uniform is
 the value of its initializer, a constant expression (section 4.3.3).

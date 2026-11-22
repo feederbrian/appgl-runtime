@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 8 Nov 2026 01:21:56 -0800
-Subject: [PATCH 092/105] Refuse a layout qualifier on an attribute or varying
+Subject: [PATCH 092/106] Refuse a layout qualifier on an attribute or varying
  declaration
 
 A layout qualifier goes with an interface qualifier: "layout-

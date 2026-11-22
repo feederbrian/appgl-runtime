@@ -1,0 +1,398 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 22 Nov 2026 14:27:27 -0800
+Subject: [PATCH 106/106] Accept GL_EXT_shader_image_load_store in desktop
+ sources
+
+GL_EXT_shader_image_load_store gives a desktop shader from GLSL 1.30 the
+image types, the image load, store and atomic functions, memoryBarrier()
+and the early_fragment_tests input layout, with spellings of its own.
+The front end did not know the name, so a directive that enabled it was
+refused and the shader's image declarations did not parse.
+
+The name is registered with its macro predefined. While a desktop source
+enables it:
+- the image types are keywords, and so are coherent, volatile and
+  restrict (its change to section 3.6); readonly and writeonly are not
+  words of the extension;
+- an image uniform takes the size layouts size1x8, size1x16, size1x32,
+  size2x32 and size4x32 (its section 4.3.8.X), each mapped to the format
+  of that size and the image's data type: size1x32 on a uimage2D is
+  r32ui, on an iimage2D r32i, on an image2D r32f;
+- imageAtomicIncWrap and imageAtomicDecWrap are declared for the
+  unsigned integer images (its section 8.X) and need the extension at
+  every version; as the other image atomics do, they need the 1x32 size.
+  SPIR-V has no wrapping atomic, so each is a loop of compare-exchanges
+  that writes the new value the extension's ATOMIM instruction gives:
+  (old >= wrap) ? 0 : old + 1 for the increment and
+  (old == 0 || old > wrap) ? wrap : old - 1 for the decrement. The call
+  returns the texel's value before the exchange that wrote it;
+- memoryBarrier(), the early_fragment_tests layout and the indexing of
+  image arrays with general integer expressions are admitted as they are
+  under GL_ARB_shader_image_load_store.
+
+"A layout of size1x8 is illegal for image variables associated with
+floating-point data types" (section 4.3.8.X): such a declaration is now
+refused wherever the size layouts are admitted, where its format used to
+be dropped without a diagnostic. Nothing else changes for a source that
+does not enable the name: the format layouts and the rules of
+GL_ARB_shader_image_load_store and GLSL 4.20 are as they were.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ SPIRV/GlslangToSpv.cpp                     | 80 ++++++++++++++++++++++
+ glslang/Include/intermediate.h             |  2 +
+ glslang/MachineIndependent/Initialize.cpp  | 28 +++++++-
+ glslang/MachineIndependent/ParseHelper.cpp | 32 +++++++--
+ glslang/MachineIndependent/Scan.cpp        | 16 ++++-
+ glslang/MachineIndependent/Versions.cpp    |  2 +
+ glslang/MachineIndependent/Versions.h      |  1 +
+ glslang/MachineIndependent/intermOut.cpp   |  2 +
+ 8 files changed, 153 insertions(+), 10 deletions(-)
+
+diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
+index c2f4218..6fac442 100644
+--- a/SPIRV/GlslangToSpv.cpp
++++ b/SPIRV/GlslangToSpv.cpp
+@@ -310,6 +310,8 @@ protected:
+         std::vector<spv::Id>& operands, glslang::TBasicType typeProxy,
+         const spv::Builder::AccessChain::CoherentFlags &lvalueCoherentFlags,
+         const glslang::TType &opType);
++    spv::Id createImageAtomicWrap(glslang::TOperator op, spv::Id typeId, const std::vector<spv::Id>& operands,
++        const spv::Builder::AccessChain::CoherentFlags &lvalueCoherentFlags, const glslang::TType &opType);   // [appgl-local]
+     spv::Id createInvocationsOperation(glslang::TOperator op, spv::Id typeId, std::vector<spv::Id>& operands,
+         glslang::TBasicType typeProxy);
+     spv::Id CreateInvocationsVectorOperation(spv::Op op, spv::GroupOperation groupOperation,
+@@ -8386,6 +8388,8 @@ void TGlslangToSpvTraverser::translateArguments(const glslang::TIntermAggregate&
+         case glslang::EOpImageAtomicCompSwap:
+         case glslang::EOpImageAtomicLoad:
+         case glslang::EOpImageAtomicStore:
++        case glslang::EOpImageAtomicIncWrap:   // [appgl-local] GL_EXT_shader_image_load_store
++        case glslang::EOpImageAtomicDecWrap:
+             if (i == 0)
+                 lvalue = true;
+             break;
+@@ -8880,6 +8884,12 @@ spv::Id TGlslangToSpvTraverser::createImageTextureFunctionCall(glslang::TIntermO
+             for (; opIt != arguments.end(); ++opIt)
+                 operands.push_back(*opIt);
+ 
++            // [appgl-local] GL_EXT_shader_image_load_store's wrapping increment and decrement have no SPIR-V
++            // instruction: each is made of compare-exchanges (createImageAtomicWrap).
++            if (node->getOp() == glslang::EOpImageAtomicIncWrap || node->getOp() == glslang::EOpImageAtomicDecWrap)
++                return createImageAtomicWrap(node->getOp(), resultType(), operands, lvalueCoherentFlags,
++                                             node->getType());
++
+             return createAtomicOperation(node->getOp(), precision, resultType(), operands, typeProxy,
+                 lvalueCoherentFlags, node->getType());
+         }
+@@ -10887,6 +10897,76 @@ spv::Id TGlslangToSpvTraverser::createAtomicOperation(glslang::TOperator op, spv
+     }
+ }
+ 
++// [appgl-local] GL_EXT_shader_image_load_store section 8.X: imageAtomicIncWrap and imageAtomicDecWrap on a 32-bit
++// unsigned integer texel, which SPIR-V has no instruction for. Each is a loop of compare-exchanges: the value last
++// read is the comparator, and the new value computed from it is written only while the texel still holds it;
++// otherwise the value the exchange read is the next comparator. The first comparator is zero, so a texel that holds
++// zero, or an access that reads zero as an invalid one does, completes at once. The new value is the one the
++// extension's assembly instruction gives (its ATOMIM section, IWRAP and DWRAP):
++//     imageAtomicIncWrap: (old >= wrap) ? 0 : old + 1
++//     imageAtomicDecWrap: (old == 0 || old > wrap) ? wrap : old - 1
++// and the call returns the texel's value before the exchange that wrote. The loop ends after 2^20 exchanges at
++// most, with the value last read and no write, so that an exchange that cannot complete does not hang the device.
++spv::Id TGlslangToSpvTraverser::createImageAtomicWrap(glslang::TOperator op, spv::Id typeId,
++    const std::vector<spv::Id>& operands, const spv::Builder::AccessChain::CoherentFlags &lvalueCoherentFlags,
++    const glslang::TType &opType)
++{
++    const spv::Id pointer = operands[0];
++    const spv::Id wrap = operands[1];
++    const spv::Id boolType = builder.makeBoolType();
++    const spv::Id uintType = builder.makeUintType(32);
++    const spv::Id zero = builder.makeUintConstant(0);
++    const spv::Id one = builder.makeUintConstant(1);
++    const spv::Id maxExchanges = builder.makeUintConstant(1u << 20);
++
++    // the comparator and the count of exchanges, carried across the loop's iterations
++    const spv::Id comparatorVar = builder.createVariable(spv::NoPrecision, spv::StorageClass::Function, typeId, nullptr);
++    const spv::Id countVar = builder.createVariable(spv::NoPrecision, spv::StorageClass::Function, uintType, nullptr);
++    builder.createStore(zero, comparatorVar);
++    builder.createStore(zero, countVar);
++
++    // the shape visitLoop gives a do-while loop: the test in the continue target
++    spv::Builder::LoopBlocks& blocks = builder.makeNewLoop();
++    builder.createBranch(true, &blocks.head);
++    builder.setBuildPoint(&blocks.head);
++    builder.createLoopMerge(&blocks.merge, &blocks.continue_target, spv::LoopControlMask::MaskNone, {});
++    builder.createBranch(true, &blocks.body);
++
++    builder.setBuildPoint(&blocks.body);
++    const spv::Id old = builder.createLoad(comparatorVar, spv::NoPrecision);
++    spv::Id desired;
++    if (op == glslang::EOpImageAtomicIncWrap) {
++        const spv::Id reset = builder.createBinOp(spv::Op::OpUGreaterThanEqual, boolType, old, wrap);
++        const spv::Id next = builder.createBinOp(spv::Op::OpIAdd, typeId, old, one);
++        desired = builder.createTriOp(spv::Op::OpSelect, typeId, reset, zero, next);
++    } else {
++        const spv::Id atZero = builder.createBinOp(spv::Op::OpIEqual, boolType, old, zero);
++        const spv::Id aboveWrap = builder.createBinOp(spv::Op::OpUGreaterThan, boolType, old, wrap);
++        const spv::Id reset = builder.createBinOp(spv::Op::OpLogicalOr, boolType, atZero, aboveWrap);
++        const spv::Id previous = builder.createBinOp(spv::Op::OpISub, typeId, old, one);
++        desired = builder.createTriOp(spv::Op::OpSelect, typeId, reset, wrap, previous);
++    }
++    // imageAtomicCompSwap's operands: the texel, the comparator, the new value
++    std::vector<spv::Id> exchangeOperands = { pointer, old, desired };
++    const spv::Id read = createAtomicOperation(glslang::EOpImageAtomicCompSwap, spv::NoPrecision, typeId,
++                                               exchangeOperands, glslang::EbtUint, lvalueCoherentFlags, opType);
++    builder.createStore(read, comparatorVar);
++    const spv::Id count = builder.createBinOp(spv::Op::OpIAdd, uintType,
++                                              builder.createLoad(countVar, spv::NoPrecision), one);
++    builder.createStore(count, countVar);
++    builder.createBranch(true, &blocks.continue_target);
++
++    builder.setBuildPoint(&blocks.continue_target);
++    const spv::Id missed = builder.createBinOp(spv::Op::OpINotEqual, boolType, read, old);
++    const spv::Id exchangesLeft = builder.createBinOp(spv::Op::OpULessThan, boolType, count, maxExchanges);
++    const spv::Id again = builder.createBinOp(spv::Op::OpLogicalAnd, boolType, missed, exchangesLeft);
++    builder.createConditionalBranch(again, &blocks.head, &blocks.merge);
++
++    builder.setBuildPoint(&blocks.merge);
++    builder.closeLoop();
++    return builder.createLoad(comparatorVar, spv::NoPrecision);
++}
++
+ // Create group invocation operations.
+ spv::Id TGlslangToSpvTraverser::createInvocationsOperation(glslang::TOperator op, spv::Id typeId,
+     std::vector<spv::Id>& operands, glslang::TBasicType typeProxy)
+diff --git a/glslang/Include/intermediate.h b/glslang/Include/intermediate.h
+index 029ece5..8fe2925 100644
+--- a/glslang/Include/intermediate.h
++++ b/glslang/Include/intermediate.h
+@@ -736,6 +736,8 @@ enum TOperator {
+     EOpImageAtomicCompSwap,
+     EOpImageAtomicLoad,
+     EOpImageAtomicStore,
++    EOpImageAtomicIncWrap,   // [appgl-local] GL_EXT_shader_image_load_store
++    EOpImageAtomicDecWrap,
+ 
+     EOpSubpassLoad,
+     EOpSubpassLoadMS,
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 1efb048..97aea7d 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -8067,6 +8067,19 @@ void TBuiltIns::addImageFunctions(TSampler sampler, const TString& typeName, int
+             commonBuiltins.append(dataType);
+             commonBuiltins.append(", int, int, int);\n");
+ 
++            // [appgl-local] GL_EXT_shader_image_load_store (its section 8.X): the wrapping increment and decrement,
++            // which "support only 32-bit unsigned integer operands"; a call requires the extension
++            // (identifyBuiltIns).
++            if (profile != EEsProfile && sampler.type == EbtUint) {
++                commonBuiltins.append("highp uint imageAtomicIncWrap(volatile coherent nontemporal ");
++                commonBuiltins.append(imageParams);
++                commonBuiltins.append(", highp uint);\n");
++
++                commonBuiltins.append("highp uint imageAtomicDecWrap(volatile coherent nontemporal ");
++                commonBuiltins.append(imageParams);
++                commonBuiltins.append(", highp uint);\n");
++            }
++
+         } else {
+             // not int or uint
+             // GL_ARB_ES3_1_compatibility
+@@ -10057,8 +10070,17 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         }
+ 
+         // E_GL_ARB_shader_image_load_store
+-        if (profile != EEsProfile && version < 420)
+-            symbolTable.setFunctionExtensions("memoryBarrier", 1, &E_GL_ARB_shader_image_load_store);
++        // [appgl-local] and E_GL_EXT_shader_image_load_store, which adds memoryBarrier() too (its section 8.Y), and
++        // whose wrapping increment and decrement are its own at every version
++        if (profile != EEsProfile && version < 420) {
++            const char* const imageLoadStoreExtensions[] = { E_GL_ARB_shader_image_load_store,
++                                                             E_GL_EXT_shader_image_load_store };
++            symbolTable.setFunctionExtensions("memoryBarrier", 2, imageLoadStoreExtensions);
++        }
++        if (profile != EEsProfile) {
++            symbolTable.setFunctionExtensions("imageAtomicIncWrap", 1, &E_GL_EXT_shader_image_load_store);
++            symbolTable.setFunctionExtensions("imageAtomicDecWrap", 1, &E_GL_EXT_shader_image_load_store);
++        }
+         // All the image access functions are protected by checks on the type of the first argument.
+ 
+         // E_GL_ARB_shader_atomic_counters
+@@ -11726,6 +11748,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         symbolTable.relateToOperator("imageAtomicCompSwap",     EOpImageAtomicCompSwap);
+         symbolTable.relateToOperator("imageAtomicLoad",         EOpImageAtomicLoad);
+         symbolTable.relateToOperator("imageAtomicStore",        EOpImageAtomicStore);
++        symbolTable.relateToOperator("imageAtomicIncWrap",      EOpImageAtomicIncWrap);   // [appgl-local]
++        symbolTable.relateToOperator("imageAtomicDecWrap",      EOpImageAtomicDecWrap);
+ 
+         symbolTable.relateToOperator("subpassLoad",             EOpSubpassLoad);
+         symbolTable.relateToOperator("subpassLoadMS",           EOpSubpassLoadMS);
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 8e8d615..c652e90 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -759,7 +759,8 @@ TIntermTyped* TParseContext::handleBracketDereference(const TSourceLoc& loc, TIn
+                       ? intermediate.getSourceVersion()
+                       : version) >= 130 &&
+                  ! (base->getType().getSampler().isImage() && profile != EEsProfile &&
+-                    extensionTurnedOn(E_GL_ARB_shader_image_load_store))) {
++                    (extensionTurnedOn(E_GL_ARB_shader_image_load_store) ||
++                     extensionTurnedOn(E_GL_EXT_shader_image_load_store)))) {   // [appgl-local] its 4.1.X says the same
+             const char* explanation = "variable indexing sampler array";
+             requireProfile(base->getLoc(), EEsProfile | ECoreProfile | ECompatibilityProfile, explanation);
+             profileRequires(base->getLoc(), EEsProfile, 320, Num_AEP_gpu_shader5, AEP_gpu_shader5, explanation);
+@@ -3929,6 +3930,8 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+     case EOpImageAtomicCompSwap:
+     case EOpImageAtomicLoad:
+     case EOpImageAtomicStore:
++    case EOpImageAtomicIncWrap:   // [appgl-local] GL_EXT_shader_image_load_store
++    case EOpImageAtomicDecWrap:
+     {
+         // Make sure the image types have the correct layout() format and correct argument types
+         const TType& imageType = arg0->getType();
+@@ -5930,8 +5933,15 @@ void TParseContext::globalQualifierFixCheck(const TSourceLoc& loc, TQualifier& q
+         }
+ 
+         if (publicType != nullptr && publicType->isImage() &&
+-            (qualifier.layoutFormat > ElfExtSizeGuard && qualifier.layoutFormat < ElfCount))
+-            qualifier.layoutFormat = mapLegacyLayoutFormat(qualifier.layoutFormat, publicType->sampler.getBasicType());
++            (qualifier.layoutFormat > ElfExtSizeGuard && qualifier.layoutFormat < ElfCount)) {
++            const TLayoutFormat sizeLayout = qualifier.layoutFormat;
++            qualifier.layoutFormat = mapLegacyLayoutFormat(sizeLayout, publicType->sampler.getBasicType());
++            // [appgl-local] GL_EXT_shader_image_load_store section 4.3.8.X: "A layout of "size1x8" is illegal for
++            // image variables associated with floating-point data types." A size layout that names no format of the
++            // image's data type is refused, not dropped.
++            if (qualifier.layoutFormat == ElfNone)
++                error(loc, "does not apply to this image type", TQualifier::getLayoutFormatString(sizeLayout), "");
++        }
+ 
+         break;
+     default:
+@@ -8090,7 +8100,16 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+                 (format > ElfEsIntGuard && format < ElfIntGuard) ||
+                 (format > ElfEsUintGuard && format < ElfCount))
+                 requireProfile(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, "image load-store format");
+-            profileRequires(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, 420, E_GL_ARB_shader_image_load_store, "image load store");
++            // [appgl-local] The size layouts are GL_EXT_shader_image_load_store's own layout identifiers (its section
++            // 4.3.8.X): a source that enables it may use them, beside the versions and the extension that admit
++            // them here already. Every other format keeps its rule.
++            if (format > ElfExtSizeGuard) {
++                const char* const sizeLayoutExtensions[] = { E_GL_ARB_shader_image_load_store,
++                                                             E_GL_EXT_shader_image_load_store };
++                profileRequires(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, 420, 2, sizeLayoutExtensions,
++                                "image load store");
++            } else
++                profileRequires(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, 420, E_GL_ARB_shader_image_load_store, "image load store");
+             profileRequires(loc, EEsProfile, 310, E_GL_ARB_shader_image_load_store, "image load store");
+             publicType.qualifier.layoutFormat = format;
+             return;
+@@ -8266,7 +8285,10 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+             return;
+         }
+         if (id == "early_fragment_tests") {
+-            profileRequires(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, 420, E_GL_ARB_shader_image_load_store, "early_fragment_tests");
++            // [appgl-local] GL_EXT_shader_image_load_store adds the same input layout (its section 4.3.8.1 change)
++            const char* const earlyTestsExtensions[] = { E_GL_ARB_shader_image_load_store,
++                                                         E_GL_EXT_shader_image_load_store };
++            profileRequires(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, 420, 2, earlyTestsExtensions, "early_fragment_tests");
+             profileRequires(loc, EEsProfile, 310, nullptr, "early_fragment_tests");
+             publicType.shaderQualifiers.earlyFragmentTests = true;
+             return;
+diff --git a/glslang/MachineIndependent/Scan.cpp b/glslang/MachineIndependent/Scan.cpp
+index d43d5e6..17e7ace 100644
+--- a/glslang/MachineIndependent/Scan.cpp
++++ b/glslang/MachineIndependent/Scan.cpp
+@@ -1178,13 +1178,20 @@ int TScanContext::tokenizeIdentifier()
+         if (! parseContext.isEsProfile() && parseContext.extensionTurnedOn(E_GL_ARB_shader_storage_buffer_object) &&
+             (keyword == COHERENT || keyword == RESTRICT || keyword == READONLY || keyword == WRITEONLY))
+             return keyword;
++        // [appgl-local] GL_EXT_shader_image_load_store adds coherent, volatile and restrict to the keywords (its
++        // section 3.6 change); readonly and writeonly are not words of that extension.
++        if (! parseContext.isEsProfile() && parseContext.extensionTurnedOn(E_GL_EXT_shader_image_load_store) &&
++            (keyword == COHERENT || keyword == RESTRICT))
++            return keyword;
+         return es30ReservedFromGLSL(parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store) ? 130 : 420);
+     case VOLATILE:
+         if (parseContext.isEsProfile() && parseContext.version >= 310)
+             return keyword;
+-        // [appgl-local] volatile is one of the memory qualifiers GL_ARB_shader_storage_buffer_object allows
++        // [appgl-local] volatile is one of the memory qualifiers GL_ARB_shader_storage_buffer_object allows, and a
++        // keyword of GL_EXT_shader_image_load_store
+         if (! parseContext.symbolTable.atBuiltInLevel() && (parseContext.isEsProfile() ||
+             (parseContext.version < 420 && ! parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store) &&
++             ! parseContext.extensionTurnedOn(E_GL_EXT_shader_image_load_store) &&
+              ! parseContext.extensionTurnedOn(E_GL_ARB_shader_storage_buffer_object))))
+             reservedWord();
+         return keyword;
+@@ -2294,9 +2301,11 @@ int TScanContext::dMat()
+ 
+ int TScanContext::firstGenerationImage(bool inEs310)
+ {
++    // [appgl-local] GL_EXT_shader_image_load_store's image types are the same keywords (its section 3.6 change)
+     if (parseContext.symbolTable.atBuiltInLevel() ||
+         (!parseContext.isEsProfile() && (parseContext.version >= 420 ||
+-         parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store))) ||
++         parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store) ||
++         parseContext.extensionTurnedOn(E_GL_EXT_shader_image_load_store))) ||
+         (inEs310 && parseContext.isEsProfile() && parseContext.version >= 310))
+         return keyword;
+ 
+@@ -2322,7 +2331,8 @@ int TScanContext::secondGenerationImage()
+ 
+     if (parseContext.symbolTable.atBuiltInLevel() ||
+         (!parseContext.isEsProfile() &&
+-         (parseContext.version >= 420 || parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store))))
++         (parseContext.version >= 420 || parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store) ||
++          parseContext.extensionTurnedOn(E_GL_EXT_shader_image_load_store))))   // [appgl-local]
+         return keyword;
+ 
+     if (parseContext.isForwardCompatible())
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index fb97390..84d66a6 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -258,6 +258,7 @@ void TParseVersions::initializeExtensionBehavior()
+ 
+     extensionBehavior[E_GL_EXT_shader_non_constant_global_initializers] = EBhDisable;
+     extensionBehavior[E_GL_EXT_shader_image_load_formatted]             = EBhDisable;
++    extensionBehavior[E_GL_EXT_shader_image_load_store]                 = EBhDisable;   // [appgl-local]
+     extensionBehavior[E_GL_EXT_post_depth_coverage]                     = EBhDisable;
+     extensionBehavior[E_GL_EXT_control_flow_attributes]                 = EBhDisable;
+     extensionBehavior[E_GL_EXT_nonuniform_qualifier]                    = EBhDisable;
+@@ -584,6 +585,7 @@ void TParseVersions::getPreamble(std::string& preamble)
+ 
+             "#define GL_EXT_shader_non_constant_global_initializers 1\n"
+             "#define GL_EXT_shader_image_load_formatted 1\n"
++            "#define GL_EXT_shader_image_load_store 1\n"    // [appgl-local]
+             "#define GL_EXT_post_depth_coverage 1\n"
+             "#define GL_EXT_control_flow_attributes 1\n"
+             "#define GL_EXT_nonuniform_qualifier 1\n"
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index 7380764..43018ec 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -189,6 +189,7 @@ const char* const E_GL_EXT_shader_atomic_int64              = "GL_EXT_shader_ato
+ 
+ const char* const E_GL_EXT_shader_non_constant_global_initializers = "GL_EXT_shader_non_constant_global_initializers";
+ const char* const E_GL_EXT_shader_image_load_formatted = "GL_EXT_shader_image_load_formatted";
++const char* const E_GL_EXT_shader_image_load_store = "GL_EXT_shader_image_load_store";  // [appgl-local]
+ 
+ const char* const E_GL_EXT_shader_16bit_storage             = "GL_EXT_shader_16bit_storage";
+ const char* const E_GL_EXT_shader_8bit_storage              = "GL_EXT_shader_8bit_storage";
+diff --git a/glslang/MachineIndependent/intermOut.cpp b/glslang/MachineIndependent/intermOut.cpp
+index 9237de2..823f3c5 100644
+--- a/glslang/MachineIndependent/intermOut.cpp
++++ b/glslang/MachineIndependent/intermOut.cpp
+@@ -798,6 +798,8 @@ bool TOutputTraverser::visitAggregate(TVisit /* visit */, TIntermAggregate* node
+     case EOpImageAtomicCompSwap:        out.debug << "imageAtomicCompSwap";   break;
+     case EOpImageAtomicLoad:            out.debug << "imageAtomicLoad";       break;
+     case EOpImageAtomicStore:           out.debug << "imageAtomicStore";      break;
++    case EOpImageAtomicIncWrap:         out.debug << "imageAtomicIncWrap";    break;   // [appgl-local]
++    case EOpImageAtomicDecWrap:         out.debug << "imageAtomicDecWrap";    break;
+     case EOpImageLoadLod:               out.debug << "imageLoadLod";          break;
+     case EOpImageStoreLod:              out.debug << "imageStoreLod";         break;
+ 
+-- 
+2.50.1 (Apple Git-155)
+

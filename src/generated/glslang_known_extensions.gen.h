@@ -146,6 +146,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_EXT_shader_framebuffer_fetch_non_coherent",
     "GL_EXT_shader_image_int64",
     "GL_EXT_shader_image_load_formatted",
+    "GL_EXT_shader_image_load_store",
     "GL_EXT_shader_implicit_conversions",
     "GL_EXT_shader_integer_mix",
     "GL_EXT_shader_invocation_reorder",
@@ -250,6 +251,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_multiple_wait_queues",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 243;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 244;
 
 }  // namespace appgl

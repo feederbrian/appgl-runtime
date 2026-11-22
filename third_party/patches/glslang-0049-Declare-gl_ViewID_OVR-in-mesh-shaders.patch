@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 05:16:22 -0700
-Subject: [PATCH 049/105] Declare gl_ViewID_OVR in mesh shaders
+Subject: [PATCH 049/106] Declare gl_ViewID_OVR in mesh shaders
 
 A mesh shader that enables GL_OVR_multiview or GL_OVR_multiview2
 could not read gl_ViewID_OVR: the name was declared for vertex and

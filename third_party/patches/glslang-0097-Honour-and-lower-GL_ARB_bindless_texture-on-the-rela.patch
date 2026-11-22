@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 13 Nov 2026 10:09:08 -0800
-Subject: [PATCH 097/105] Honour and lower GL_ARB_bindless_texture on the
+Subject: [PATCH 097/106] Honour and lower GL_ARB_bindless_texture on the
  relaxed client
 
 Under the relaxed Vulkan rules that compile desktop OpenGL GLSL, the
