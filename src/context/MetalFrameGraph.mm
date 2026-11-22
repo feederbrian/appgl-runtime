@@ -8966,6 +8966,13 @@ static std::uint64_t computePipelineCacheKeyPrefix(
             mix(static_cast<std::uint32_t>(keyBlend.dstAlpha));
         }
     }
+    // The first pass of a draw made at one sample per pixel marks the pixels
+    // it writes in a stencil image, whose format its pipeline carries; the
+    // same function drawn into single-sample images without that image keys
+    // another pipeline. Every other draw mixes nothing here.
+    if (info.pixelRateWrittenMark != nullptr) {
+        mix(0x50524d4bu);
+    }
     // The hash takes bits 0..22. Bits 23..27 hold the side-effects-once
     // flag, the per-sample flag and the sample count set above: a hash ORed
     // over them absorbs each field wherever its own bit is already set, and
@@ -13272,6 +13279,14 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(entry.second);
         }
         multisampleColorRegionClearPSOCache.clear();
+        for (auto& entry : pixelRateReplicatePSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        pixelRateReplicatePSOCache.clear();
+        for (auto& entry : pixelRateReplicateLibraryCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        pixelRateReplicateLibraryCache.clear();
         releaseOwnedObjCObject(attachmentColorClearLibrary);
         releaseOwnedObjCObject(attachmentColorClearVertexFn);
         releaseOwnedObjCObject(attachmentColorClearFloatFn);
@@ -15139,6 +15154,526 @@ struct MetalFrameGraph::Impl {
         return true;
     }
 
+    // ---- A multisample target drawn without multisample rasterization ----
+    //
+    // GL 4.6 core section 14.3.1: with MULTISAMPLE disabled, multisample
+    // rasterization is equivalent to single-sample (fragment-centre)
+    // rasterization, with the fragment's coverage set to every sample. One
+    // fragment shader invocation runs for the fragment: gl_SampleMaskIn holds
+    // bit zero alone and that bit is set in exactly one invocation, and
+    // gl_SampleID is zero (section 15.2.2); the fragment's colour goes to
+    // every sample of the pixel (section 17.3.10). The pass of such a draw
+    // places every sample at the pixel centre, which gives every sample the
+    // same colour, but Metal runs a fragment function with side effects once
+    // per covered sample of a multisample target: its stores, image writes and
+    // atomic operations then happen once per sample, and a colour computed
+    // from one of them differs from sample to sample.
+    //
+    // Such a draw is made in two passes. The draw itself runs at one sample
+    // per pixel, into single-sample images of its colour attachments' formats
+    // and a stencil image in which every pixel a fragment writes takes 1; a
+    // second pass at the attachments' sample count, with a function that runs
+    // once per pixel, then gives each marked pixel's values to every sample.
+    // The draw of a framebuffer without attachments needs no second pass: it
+    // is made at one sample.
+    //
+    // That is exact where no per-sample operation combines a fragment with a
+    // value a sample holds: the depth, stencil and depth bounds tests and
+    // blending would act on the last fragment of a pixel only, and they
+    // refuse the route, as do layered and multiview targets,
+    // the default framebuffer, an active occlusion query, a fragment shading
+    // rate, attachments of other sizes or sample counts, sRGB attachments, and
+    // a function that writes its own sample mask, exports a stencil value,
+    // reads its attachments or discards after early fragment tests. A refused
+    // draw keeps the per-sample route. APPGL_TRACE_MULTISAMPLE_OFF=1 prints the
+    // route each such draw takes.
+
+    struct PixelRateTargets {
+        std::array<id<MTLTexture>, 8> colors{};
+        NSUInteger samples = 1;
+        NSUInteger width = 0;
+        NSUInteger height = 0;
+        bool attachmentless = false;
+    };
+
+    // The blend state of draw buffer `index` as the draw's pipeline takes it.
+    static TranslatedDrawInfo::BlendState pixelRateBlendState(
+        const TranslatedDrawInfo& info, std::size_t index) {
+        const TranslatedDrawInfo::BlendState& blend =
+            (index == 0 || !info.drawBufferBlendDiffers)
+                ? info.blend
+                : info.drawBufferBlend[index];
+        return effectiveBlendStateForFboAlphaMode(
+            blend, info.fboColorAlphaModes[index]);
+    }
+
+    // `traced` is set when MULTISAMPLE is disabled and the target is
+    // multisample; the result is nullptr when the draw takes the route, else
+    // the reason it keeps the per-sample route.
+    const char* pixelRateRefusal(const TranslatedDrawInfo& info,
+                                 PixelRateTargets& targets,
+                                 bool& traced) const {
+        traced = false;
+        if (info.pixelRatePass || info.multisampleRasterizationEnabled ||
+            info.rasterizerDiscard || info.fragmentMSL == nullptr ||
+            info.fragmentMSL->empty()) {
+            return "not-reached";
+        }
+        const bool extraColors = hasAdditionalColorTargets(info);
+        targets.attachmentless =
+            info.fboAttachmentless && info.fboColorTexture == nullptr &&
+            info.fboDepthStencilTexture == nullptr &&
+            info.fboStencilTexture == nullptr && !extraColors;
+        const bool defaultFramebuffer =
+            !targets.attachmentless && info.fboColorTexture == nullptr &&
+            info.fboDepthStencilTexture == nullptr &&
+            info.fboStencilTexture == nullptr && !extraColors;
+        if (targets.attachmentless) {
+            targets.samples = std::max<std::uint32_t>(info.fboDefaultSamples, 1u);
+            targets.width = static_cast<NSUInteger>(std::max<GLsizei>(info.fboWidth, 1));
+            targets.height = static_cast<NSUInteger>(std::max<GLsizei>(info.fboHeight, 1));
+        } else if (defaultFramebuffer) {
+            targets.samples =
+                defaultFramebufferMsaaEnabled() ? defaultFramebufferSamples : 1u;
+        } else {
+            id<MTLTexture> first =
+                info.fboColorTexture != nullptr
+                    ? (__bridge id<MTLTexture>)info.fboColorTexture
+                    : firstAdditionalColorTargetTexture(info);
+            if (first == nil) {
+                id<MTLTexture> depthStencil =
+                    info.fboDepthStencilTexture != nullptr
+                        ? (__bridge id<MTLTexture>)info.fboDepthStencilTexture
+                        : (__bridge id<MTLTexture>)info.fboStencilTexture;
+                targets.samples = depthStencil != nil ? depthStencil.sampleCount : 1u;
+            } else {
+                targets.samples = first.sampleCount;
+                targets.width = first.width;
+                targets.height = first.height;
+            }
+        }
+        if (targets.samples <= 1) {
+            return "not-reached";
+        }
+        traced = true;
+        if (info.fragmentReflection == nullptr ||
+            !info.fragmentReflection->writesBuffersOrImages) {
+            return "no-side-effects";
+        }
+        if (defaultFramebuffer) return "default-framebuffer";
+        if (!targets.attachmentless && info.fboColorTexture == nullptr) {
+            return "no-colour-attachment-zero";
+        }
+        if (info.fboColorArrayLength > 0 || info.maxEmittedLayer > 0 ||
+            (targets.attachmentless && info.fboDefaultLayers > 1)) {
+            return "layered";
+        }
+        if ((info.vertexMSL != nullptr &&
+             info.vertexMSL->find("spvViewMask") != std::string::npos) ||
+            info.fragmentMSL->find("spvViewMask") != std::string::npos) {
+            return "multiview";
+        }
+        if (occlusionCountingActive) return "occlusion-query";
+        if (info.depthTestEnabled) return "depth-test";
+        if (info.stencilTestEnabled) return "stencil-test";
+        if (info.depthBoundsTestEnabled) return "depth-bounds-test";
+        if (info.fragmentShadingRate != GL_SHADING_RATE_1X1_PIXELS_EXT) {
+            return "shading-rate";
+        }
+        if (targets.attachmentless) {
+            return nullptr;
+        }
+        targets.colors[0] = (__bridge id<MTLTexture>)info.fboColorTexture;
+        for (std::size_t ei = 0; ei < info.fboAdditionalColorTextures.size(); ++ei) {
+            targets.colors[ei + 1] =
+                (__bridge id<MTLTexture>)info.fboAdditionalColorTextures[ei];
+        }
+        for (std::size_t i = 0; i < targets.colors.size(); ++i) {
+            id<MTLTexture> target = targets.colors[i];
+            if (target == nil) continue;
+            const MTLPixelFormat format = target.pixelFormat;
+            if (target.sampleCount != targets.samples ||
+                target.width != targets.width || target.height != targets.height ||
+                (target.textureType != MTLTextureType2DMultisample &&
+                 target.textureType != MTLTextureType2DMultisampleArray)) {
+                return "attachment-shape";
+            }
+            if (format == MTLPixelFormatRGBA8Unorm_sRGB ||
+                format == MTLPixelFormatBGRA8Unorm_sRGB) {
+                return "srgb-attachment";
+            }
+            if (pixelRateBlendState(info, i).enabled && !isIntegerColorFormat(format)) {
+                return "blend";
+            }
+        }
+        for (void* raw : {info.fboDepthStencilTexture, info.fboStencilTexture}) {
+            id<MTLTexture> image = (__bridge id<MTLTexture>)raw;
+            if (image != nil &&
+                (image.width != targets.width || image.height != targets.height)) {
+                return "attachment-shape";
+            }
+        }
+        const std::string& fs = *info.fragmentMSL;
+        // The shader's own gl_SampleMask, as the cross-compiler names the
+        // output; the mask the translator adds is appgl_SampleMask, which the
+        // first pass binds as all ones.
+        static const std::string kUserSampleMask = "gl_SampleMask [[sample_mask]]";
+        for (std::size_t at = fs.find(kUserSampleMask); at != std::string::npos;
+             at = fs.find(kUserSampleMask, at + 1)) {
+            if (at == 0 || !appglMslIdentifierChar(fs[at - 1])) {
+                return "sample-mask-output";
+            }
+        }
+        if (fs.find("[[stencil]]") != std::string::npos) {
+            return "stencil-output";
+        }
+        if (fragmentMslReadsAttachments(fs)) {
+            return "framebuffer-fetch";
+        }
+        // The cross-compiler writes the attribute with spaces inside its
+        // brackets: the name alone is matched.
+        if (fs.find("early_fragment_tests") != std::string::npos &&
+            fs.find("discard_fragment") != std::string::npos) {
+            return "early-tests-discard";
+        }
+        return nullptr;
+    }
+
+    static std::string pixelRateReplicateSource(std::uint32_t classes) {
+        static const char* const kVector[4] = {"", "float4", "int4", "uint4"};
+        static const char* const kScalar[4] = {"", "float", "int", "uint"};
+        std::string out =
+            "#include <metal_stdlib>\n"
+            "using namespace metal;\n"
+            "\n"
+            "struct AppGLPixelRateVSOut {\n"
+            "    float4 position [[position]];\n"
+            "};\n"
+            "\n"
+            "vertex AppGLPixelRateVSOut appgl_pixel_rate_vs(uint vertexID [[vertex_id]]) {\n"
+            "    constexpr float2 positions[3] = {\n"
+            "        float2(-1.0, -1.0),\n"
+            "        float2( 3.0, -1.0),\n"
+            "        float2(-1.0,  3.0)\n"
+            "    };\n"
+            "    AppGLPixelRateVSOut out;\n"
+            "    out.position = float4(positions[vertexID], 0.0, 1.0);\n"
+            "    return out;\n"
+            "}\n"
+            "\n"
+            "struct AppGLPixelRateFSOut {\n";
+        std::string parameters;
+        std::string body;
+        for (std::uint32_t i = 0; i < 8; ++i) {
+            const std::uint32_t kind = (classes >> (2u * i)) & 3u;
+            if (kind == 0u) continue;
+            const std::string n = std::to_string(i);
+            out += std::string("    ") + kVector[kind] + " color" + n +
+                   " [[color(" + n + ")]];\n";
+            parameters += std::string(",\n    texture2d<") + kScalar[kind] +
+                          ", access::read> value" + n + " [[texture(" +
+                          std::to_string(i + 1) + ")]]";
+            body += "    out.color" + n + " = value" + n + ".read(pixel);\n";
+        }
+        out +=
+            "};\n"
+            "\n"
+            "// Each pixel the single-sample pass wrote, marked 1 in `written`, takes\n"
+            "// its values in every sample: the function reads no per-sample input and\n"
+            "// writes no memory, so it runs once per pixel and covers every sample.\n"
+            "fragment AppGLPixelRateFSOut appgl_pixel_rate_fs(\n"
+            "    AppGLPixelRateVSOut in [[stage_in]],\n"
+            "    texture2d<uint, access::read> written [[texture(0)]]" +
+            parameters + ")\n"
+            "{\n"
+            "    const uint2 pixel = uint2(in.position.xy);\n"
+            "    if (written.read(pixel).r == 0u) {\n"
+            "        discard_fragment();\n"
+            "    }\n"
+            "    AppGLPixelRateFSOut out;\n" +
+            body +
+            "    return out;\n"
+            "}\n";
+        return out;
+    }
+
+    id<MTLLibrary> pixelRateReplicateLibrary(std::uint32_t classes) {
+        auto it = pixelRateReplicateLibraryCache.find(classes);
+        if (it != pixelRateReplicateLibraryCache.end()) {
+            return it->second;
+        }
+        const std::string source = pixelRateReplicateSource(classes);
+        id<MTLLibrary> library = nil;
+        @autoreleasepool {
+            NSError* error = nil;
+            library = [device newLibraryWithSource:[NSString stringWithUTF8String:source.c_str()]
+                                           options:appgl::metalCompileOptions()
+                                             error:&error];
+            if (library == nil) {
+                NSLog(@"[AppGL] pixel-rate replicate library build failed: %@", error);
+            }
+        }
+        if (library == nil) {
+            return nil;
+        }
+        pixelRateReplicateLibraryCache[classes] = library;
+        return library;
+    }
+
+    // The second pass's pipeline: the attachments' formats and sample count,
+    // each with the write mask of its draw buffer, without blending.
+    id<MTLRenderPipelineState> pixelRateReplicatePipelineState(
+        const TranslatedDrawInfo& info, const PixelRateTargets& targets) {
+        std::uint32_t classes = 0;
+        std::array<MTLColorWriteMask, 8> masks{};
+        std::string key = std::to_string(static_cast<unsigned long>(targets.samples));
+        for (std::size_t i = 0; i < targets.colors.size(); ++i) {
+            id<MTLTexture> target = targets.colors[i];
+            if (target == nil) continue;
+            const MTLPixelFormat format = target.pixelFormat;
+            const std::uint32_t kind = isUnsignedIntegerColorFormat(format) ? 3u
+                : isIntegerColorFormat(format) ? 2u : 1u;
+            classes |= kind << (2u * static_cast<std::uint32_t>(i));
+            const TranslatedDrawInfo::BlendState blend = pixelRateBlendState(info, i);
+            MTLColorWriteMask mask = MTLColorWriteMaskNone;
+            if (blend.colorMaskR) mask |= MTLColorWriteMaskRed;
+            if (blend.colorMaskG) mask |= MTLColorWriteMaskGreen;
+            if (blend.colorMaskB) mask |= MTLColorWriteMaskBlue;
+            if (blend.colorMaskA) mask |= MTLColorWriteMaskAlpha;
+            masks[i] = mask;
+            key += ":" + std::to_string(i) + "/" +
+                   std::to_string(static_cast<unsigned long>(format)) + "/" +
+                   std::to_string(static_cast<unsigned long>(mask));
+        }
+        auto it = pixelRateReplicatePSOCache.find(key);
+        if (it != pixelRateReplicatePSOCache.end()) {
+            return it->second;
+        }
+        id<MTLLibrary> library = pixelRateReplicateLibrary(classes);
+        if (library == nil) {
+            return nil;
+        }
+        id<MTLFunction> vertexFn = [library newFunctionWithName:@"appgl_pixel_rate_vs"];
+        ScopedOwnedObjCObject vertexFnRelease(vertexFn);
+        id<MTLFunction> fragmentFn = [library newFunctionWithName:@"appgl_pixel_rate_fs"];
+        ScopedOwnedObjCObject fragmentFnRelease(fragmentFn);
+        if (vertexFn == nil || fragmentFn == nil) {
+            return nil;
+        }
+        MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.vertexFunction = vertexFn;
+        desc.fragmentFunction = fragmentFn;
+        desc.rasterSampleCount = targets.samples;
+        for (std::size_t i = 0; i < targets.colors.size(); ++i) {
+            id<MTLTexture> target = targets.colors[i];
+            if (target == nil) continue;
+            desc.colorAttachments[i].pixelFormat = target.pixelFormat;
+            desc.colorAttachments[i].writeMask = masks[i];
+            desc.colorAttachments[i].blendingEnabled = NO;
+        }
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] pixel-rate replicate PSO build failed: %@", error);
+            return nil;
+        }
+        pixelRateReplicatePSOCache[key] = state;
+        return state;
+    }
+
+    // The second pass: every sample of each pixel the first pass marked takes
+    // the pixel's value, in the attachments' own levels and slices.
+    bool encodePixelRateReplicate(id<MTLRenderPipelineState> pipeline,
+                                  const PixelRateTargets& targets,
+                                  const std::array<id<MTLTexture>, 8>& values,
+                                  id<MTLTexture> written,
+                                  const TranslatedDrawInfo& info) {
+        if (currentCommandBuffer == nil &&
+            !ensureCurrentCommandBuffer(AppGLCommandReason::TranslatedDraw)) {
+            return false;
+        }
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+        for (std::size_t i = 0; i < targets.colors.size(); ++i) {
+            id<MTLTexture> target = targets.colors[i];
+            if (target == nil) continue;
+            pass.colorAttachments[i].texture = target;
+            pass.colorAttachments[i].level = info.fboColorLevels[i];
+            pass.colorAttachments[i].slice = info.fboColorSlices[i];
+            pass.colorAttachments[i].depthPlane = 0;
+            pass.colorAttachments[i].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[i].storeAction = MTLStoreActionStore;
+        }
+        id<MTLRenderCommandEncoder> encoder =
+            [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
+        if (encoder == nil) {
+            return false;
+        }
+        [encoder setRenderPipelineState:pipeline];
+        [encoder setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(targets.width),
+            static_cast<double>(targets.height),
+            0.0, 1.0
+        }];
+        [encoder setScissorRect:(MTLScissorRect){0, 0, targets.width, targets.height}];
+        [encoder setCullMode:MTLCullModeNone];
+        [encoder setFragmentTexture:written atIndex:0];
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            if (values[i] != nil) {
+                [encoder setFragmentTexture:values[i] atIndex:i + 1];
+            }
+        }
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0
+                    vertexCount:3];
+        [encoder endEncoding];
+        resetCachedEncoderState();
+        noteCbResource((__bridge void*)written);
+        for (std::size_t i = 0; i < targets.colors.size(); ++i) {
+            noteCbResource((__bridge void*)targets.colors[i]);
+            noteCbResource((__bridge void*)values[i]);
+            if (targets.colors[i] != nil && (!fboCarveDisabled || targetProbeLatched)) {
+                fboColorTextureSet.insert((__bridge void*)targets.colors[i]);
+            }
+        }
+        return true;
+    }
+
+    // `drawn` is false when the draw keeps the per-sample route, and nothing
+    // was encoded; otherwise the result is the draw's.
+    bool encodeTranslatedDrawAtPixelRate(TranslatedDrawInfo& info, bool* drawn) {
+        *drawn = false;
+        PixelRateTargets targets;
+        bool traced = false;
+        const char* refusal = pixelRateRefusal(info, targets, traced);
+        static const bool trace = std::getenv("APPGL_TRACE_MULTISAMPLE_OFF") != nullptr;
+        auto report = [&](const char* route, const char* reason) {
+            if (!trace || !traced) return;
+            std::fprintf(stderr,
+                "[APPGL_MULTISAMPLE_OFF] program=%u samples=%lu route=%s reason=%s\n",
+                static_cast<unsigned>(info.program),
+                static_cast<unsigned long>(targets.samples), route, reason);
+            std::fflush(stderr);
+        };
+        if (refusal != nullptr) {
+            report("per-sample", refusal);
+            return false;
+        }
+        TranslatedDrawInfo pass = info;
+        if (info.fragmentMSL == &info.encodedFragmentVariantMSL) {
+            pass.fragmentMSL = &pass.encodedFragmentVariantMSL;
+        }
+        if (info.vertexMSL == &info.encodedVertexVariantMSL) {
+            pass.vertexMSL = &pass.encodedVertexVariantMSL;
+        }
+        if (!info.encodedPolygonModePointIndices.empty() &&
+            info.indices == info.encodedPolygonModePointIndices.data()) {
+            pass.indices = pass.encodedPolygonModePointIndices.data();
+        }
+        pass.pixelRatePass = true;
+        pass.glNumSamplesOverride = static_cast<std::uint32_t>(targets.samples);
+        pass.translatedPlan = nullptr;
+        pass.translatedPlanOut = nullptr;
+        pass.translatedPlanRejectReasonOut = nullptr;
+        if (info.translatedPlanOut != nullptr) {
+            *info.translatedPlanOut = TranslatedDrawPlan{};
+        }
+        if (info.translatedPlanRejectReasonOut != nullptr) {
+            info.translatedPlanRejectReasonOut->assign("pixel_rate");
+        }
+        if (targets.attachmentless) {
+            report("one-sample", "taken");
+            *drawn = true;
+            pass.fboDefaultSamples = 1;
+            return encodeTranslatedDrawSerial(pass);
+        }
+        id<MTLRenderPipelineState> replicate =
+            pixelRateReplicatePipelineState(info, targets);
+        std::array<id<MTLTexture>, 8> values{};
+        id<MTLTexture> written = nil;
+        if (replicate != nil) {
+            @autoreleasepool {
+                auto image = [&](MTLPixelFormat format) -> id<MTLTexture> {
+                    MTLTextureDescriptor* desc = [MTLTextureDescriptor
+                        texture2DDescriptorWithPixelFormat:format
+                                                     width:targets.width
+                                                    height:targets.height
+                                                 mipmapped:NO];
+                    desc.storageMode = MTLStorageModePrivate;
+                    desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+                    return reusableDummyColorTexture(desc);
+                };
+                written = image(MTLPixelFormatStencil8);
+                for (std::size_t i = 0; i < targets.colors.size(); ++i) {
+                    if (targets.colors[i] == nil) continue;
+                    values[i] = image(targets.colors[i].pixelFormat);
+                    // The reusable images of one shape are few: two
+                    // attachments must not share one.
+                    for (std::size_t j = 0; j < i; ++j) {
+                        if (values[j] != nil && values[j] == values[i]) {
+                            values[i] = nil;
+                        }
+                    }
+                    if (values[i] == nil) written = nil;
+                }
+            }
+        }
+        if (replicate == nil || written == nil) {
+            report("per-sample", replicate == nil ? "replicate-pipeline" : "images");
+            if (info.translatedPlanRejectReasonOut != nullptr) {
+                info.translatedPlanRejectReasonOut->clear();
+            }
+            return false;
+        }
+        report("two-pass", "taken");
+        *drawn = true;
+        // The colour attachments' deferred clears precede the draw: the
+        // second pass loads what they leave.
+        for (id<MTLTexture> target : targets.colors) {
+            if (target != nil) {
+                materializePendingFboClearsForTexture((__bridge void*)target);
+            }
+        }
+        pass.fboColorTexture = (__bridge void*)values[0];
+        for (std::size_t ei = 0; ei < pass.fboAdditionalColorTextures.size(); ++ei) {
+            pass.fboAdditionalColorTextures[ei] = (__bridge void*)values[ei + 1];
+        }
+        pass.fboColorLevels.fill(0);
+        pass.fboColorSlices.fill(0);
+        pass.fboDepthStencilTexture = (__bridge void*)written;
+        pass.fboDepthStencilLevel = 0;
+        pass.fboDepthStencilSlice = 0;
+        pass.fboStencilTexture = nullptr;
+        pass.fboStencilLevel = 0;
+        pass.fboStencilSlice = 0;
+        pass.pixelRateWrittenMark = (__bridge void*)written;
+        // The mark starts at 0: a deferred clear the first pass takes as its
+        // stencil load action.
+        deferFboClear((__bridge void*)written, 0, 0, 0,
+                      /*isColor=*/false, /*isDepth=*/false, /*isStencil=*/true,
+                      nullptr, 0.0f, 0u);
+        const bool firstPass = encodeTranslatedDrawSerial(pass);
+        if (currentRenderEncoder != nil) {
+            endRenderPass();
+        }
+        // A pass into a framebuffer object stands in for the default
+        // framebuffer's readback source while none is recorded: the draw's
+        // own attachment does, as it would without the first pass.
+        if (values[0] != nil && readbackSourceTexture == values[0]) {
+            readbackSourceTexture = targets.colors[0];
+            readbackSourceIsBGRA =
+                targets.colors[0].pixelFormat == MTLPixelFormatBGRA8Unorm;
+        }
+        // A clear still pending means the first pass never opened: nothing
+        // was drawn, and nothing is to be given to the samples.
+        if (discardPendingFboClearsForTexture((__bridge void*)written) || !firstPass) {
+            return firstPass;
+        }
+        return encodePixelRateReplicate(replicate, targets, values, written, info);
+    }
+
     bool encodeTranslatedDrawSerial(TranslatedDrawInfo& info) {
         FG_TRACE(@"encodeTranslatedDraw: enter  mode=0x%X verts=%d instances=%d encoder=%p cmdBuf=%p",
                  info.mode, info.vertexCount, info.instanceCount, currentRenderEncoder, currentCommandBuffer);
@@ -15150,6 +15685,18 @@ struct MetalFrameGraph::Impl {
         }
         if (device == nil || commandQueue == nil) {
             return false;
+        }
+        // GL 4.6 core section 14.3.1: a draw without multisample rasterization
+        // into a multisample target, whose fragment function writes buffers or
+        // images, runs that function once a pixel (above); a draw the route
+        // refuses continues here.
+        if (!info.pixelRatePass) {
+            bool drawnAtPixelRate = false;
+            const bool pixelRateResult =
+                encodeTranslatedDrawAtPixelRate(info, &drawnAtPixelRate);
+            if (drawnAtPixelRate) {
+                return pixelRateResult;
+            }
         }
         DrawSubmitProfileSample profileSample;
         const bool profileDraw = drawSubmitProfile.enabled;
@@ -18485,6 +19032,28 @@ struct MetalFrameGraph::Impl {
             fakeInfo.stencilBackDepthFail = info.stencilBackDepthFail;
             fakeInfo.stencilBackDepthPass = info.stencilBackDepthPass;
             fakeInfo.stencilBackWriteMask = info.stencilBackWriteMask;
+            // The first pass of a draw made at one sample per pixel writes 1
+            // into its stencil image at every pixel a fragment reaches, the
+            // draw's own state taking neither the depth nor the stencil test
+            // (encodeTranslatedDrawAtPixelRate refuses both).
+            if (info.pixelRateWrittenMark != nullptr) {
+                fakeInfo.depthTestEnabled = false;
+                fakeInfo.stencilTestEnabled = true;
+                fakeInfo.stencilFrontFunc = GL_ALWAYS;
+                fakeInfo.stencilFrontRef = 1;
+                fakeInfo.stencilFrontValueMask = 0xFFu;
+                fakeInfo.stencilFrontFail = GL_KEEP;
+                fakeInfo.stencilFrontDepthFail = GL_KEEP;
+                fakeInfo.stencilFrontDepthPass = GL_REPLACE;
+                fakeInfo.stencilFrontWriteMask = 0xFFu;
+                fakeInfo.stencilBackFunc = GL_ALWAYS;
+                fakeInfo.stencilBackRef = 1;
+                fakeInfo.stencilBackValueMask = 0xFFu;
+                fakeInfo.stencilBackFail = GL_KEEP;
+                fakeInfo.stencilBackDepthFail = GL_KEEP;
+                fakeInfo.stencilBackDepthPass = GL_REPLACE;
+                fakeInfo.stencilBackWriteMask = 0xFFu;
+            }
             id<MTLDepthStencilState> dsState = depthStencilStateForDraw(fakeInfo);
             if (dsState != nil && dsState != cachedDepthStencilState) {
                 [currentRenderEncoder setDepthStencilState:dsState];
@@ -18492,9 +19061,9 @@ struct MetalFrameGraph::Impl {
             }
             // Apply stencil reference value (descriptor doesn't carry
             // it — Metal pulls it from the encoder per draw).
-            if (info.stencilTestEnabled) {
-                const auto frontRef = static_cast<uint32_t>(info.stencilFrontRef);
-                const auto backRef = static_cast<uint32_t>(info.stencilBackRef);
+            if (fakeInfo.stencilTestEnabled) {
+                const auto frontRef = static_cast<uint32_t>(fakeInfo.stencilFrontRef);
+                const auto backRef = static_cast<uint32_t>(fakeInfo.stencilBackRef);
                 if (!cachedStencilRefValid ||
                     cachedStencilFrontRef != frontRef ||
                     cachedStencilBackRef != backRef) {
@@ -19235,7 +19804,11 @@ struct MetalFrameGraph::Impl {
             // CTS sample_variables.mask.samples_{1,2,4} verify samples >= 1
             // do not get the UINT_MAX neutralization.
             if (!fragmentNeedsGlNumSamplesArgBuf) {
-                const int32_t glNumSamples = static_cast<int32_t>(attachmentSampleCount);
+                // The single-sample first pass of a draw made at one sample per
+                // pixel reads the framebuffer's count (GL 4.6 core 15.2.2).
+                const int32_t glNumSamples = static_cast<int32_t>(
+                    info.glNumSamplesOverride != 0 ? info.glNumSamplesOverride
+                                                   : attachmentSampleCount);
                 bindFragmentBytesIfNeeded(
                     encodeSubtimeSamplePtr,
                     &glNumSamples,
@@ -20271,8 +20844,9 @@ struct MetalFrameGraph::Impl {
                     static_cast<std::size_t>(len));
                 [encoder setArgumentBuffer:argBuf offset:argBufOffset];
                 if (needsGlNumSamplesBuffer) {
-                    const int32_t glNumSamples =
-                        static_cast<int32_t>(attachmentSampleCount);
+                    const int32_t glNumSamples = static_cast<int32_t>(
+                        info.glNumSamplesOverride != 0 ? info.glNumSamplesOverride
+                                                       : attachmentSampleCount);
                     RingAlloc sampleCountAlloc =
                         ringSuballocate(&glNumSamples, sizeof(glNumSamples));
                     if (sampleCountAlloc.buffer != nil) {
@@ -43896,6 +44470,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         for (const auto& entry : multisampleColorRegionClearPSOCache) {
             addRenderPipeline(entry.second);
         }
+        for (const auto& entry : pixelRateReplicateLibraryCache) {
+            addLibrary(entry.second);
+        }
+        for (const auto& entry : pixelRateReplicatePSOCache) {
+            addRenderPipeline(entry.second);
+        }
         for (const auto& bucket : mslLibraryCache) {
             for (const auto& entry : bucket.second) {
                 addLibrary(entry.library);
@@ -44373,6 +44953,12 @@ private:
     id<MTLFunction> multisampleColorRegionClearFragmentFn = nil;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         multisampleColorRegionClearPSOCache;
+    // The second pass of a draw made at one sample per pixel: a library for
+    // each set of attachment classes, a pipeline for each set of formats.
+    std::unordered_map<std::uint32_t, id<MTLLibrary>>
+        pixelRateReplicateLibraryCache;
+    std::unordered_map<std::string, id<MTLRenderPipelineState>>
+        pixelRateReplicatePSOCache;
     id<MTLLibrary> attachmentColorClearLibrary = nil;
     id<MTLFunction> attachmentColorClearVertexFn = nil;
     id<MTLFunction> attachmentColorClearFloatFn = nil;

@@ -1072,6 +1072,18 @@ struct TranslatedDrawInfo {
     bool fragmentMslUsesFragCoordParams = false;
     const ShaderReflection* vertexReflection = nullptr;
     const ShaderReflection* fragmentReflection = nullptr;
+    // GL 4.6 core section 14.3.1: a draw rasterized without multisampling
+    // into a multisample framebuffer, whose fragment function writes buffers
+    // or images, is made in two passes (MetalFrameGraph.mm,
+    // encodeTranslatedDrawAtPixelRate): first at one sample per pixel into
+    // single-sample images, then each pixel the first pass wrote into every
+    // sample of the attachments. The first pass's draw carries these: the
+    // stencil image whose value 1 marks the pixels it wrote, and the sample
+    // count that gl_NumSamples reads, the framebuffer's (0: the colour
+    // attachment's own, as on every other draw).
+    void* pixelRateWrittenMark = nullptr;  // id<MTLTexture>
+    std::uint32_t glNumSamplesOverride = 0;
+    bool pixelRatePass = false;
 
     struct FragmentOutputLocation {
         std::string name;
