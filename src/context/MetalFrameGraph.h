@@ -557,6 +557,12 @@ struct TranslatedDrawInfo {
         // predicate maps them back to the producer's storage levels.
         GLint sampledMipFirst = 0;
         GLint sampledMipLast = 0;
+        // The binding's lookups filter NEAREST at every level of detail
+        // (both of its filters NEAREST, no mipmaps; a rectangle texture's
+        // Metal sampler takes its minification filter for both): the
+        // reflection of a level stored in the render order then takes the
+        // mirrored texel's centre (kTextureReductionModeSampleNearestBit).
+        bool sampleFilterNearest = false;
         std::uint32_t borderClampMask = 0;
         std::array<std::int32_t, 4> borderColor = {0, 0, 0, 0};
         // GL 4.6 core section 8.14.2 with a border colour that a Metal

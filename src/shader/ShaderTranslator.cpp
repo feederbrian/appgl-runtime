@@ -9633,19 +9633,39 @@ static inline uint appgl_texred_mode(uint packedMode) {
     return packedMode & 0x0000ffffu;
 }
 
-static inline float2 appgl_texred_sample_coord_2d(float2 coord, uint packedMode) {
-    return (packedMode & 0x80000000u) != 0u ? float2(coord.x, 1.0f - coord.y) : coord;
+// The reflected t of a lookup of a level whose rows are stored in reverse,
+// in texels (a rectangle texture's) or in [0, 1] units of its height h. A
+// lookup that filters NEAREST takes texel floor(t) of [k, k + 1) (GL 4.6
+// core section 8.14.2); h - t turns that interval over and at an exact
+// texel boundary would select the row below, so such a lookup takes the
+// centre of the mirrored texel, h - 1 - floor(t) + 1/2. A LINEAR lookup
+// keeps h - t, whose footprint and weights are GL's.
+static inline float appgl_texred_reflect_texels(float t, float h, uint packedMode) {
+    return (packedMode & 0x20000000u) != 0u ? h - 0.5f - floor(t) : h - t;
+}
+
+static inline float appgl_texred_reflect_unit(float t, float h, uint packedMode) {
+    if ((packedMode & 0x20000000u) == 0u) { return 1.0f - t; }
+    float hh = h > 0.0f ? h : 1.0f;
+    return (hh - 0.5f - floor(t * hh)) / hh;
 }
 
 // Rectangle textures sample in absolute texel space, so their reflection is
 // `H - y`, not `1 - y`. `h` is the sampled texture's height in texels.
 static inline float2 appgl_texred_sample_coord_2d_h(float2 coord, uint packedMode, float h) {
-    if ((packedMode & 0x40000000u) != 0u) { return float2(coord.x, h - coord.y); }
-    return appgl_texred_sample_coord_2d(coord, packedMode);
+    if ((packedMode & 0x40000000u) != 0u) {
+        return float2(coord.x, appgl_texred_reflect_texels(coord.y, h, packedMode));
+    }
+    if ((packedMode & 0x80000000u) != 0u) {
+        return float2(coord.x, appgl_texred_reflect_unit(coord.y, h, packedMode));
+    }
+    return coord;
 }
 
-static inline float3 appgl_texred_sample_coord_3d(float3 coord, uint packedMode) {
-    return (packedMode & 0x80000000u) != 0u ? float3(coord.x, 1.0f - coord.y, coord.z) : coord;
+static inline float3 appgl_texred_sample_coord_3d_h(float3 coord, uint packedMode, float h) {
+    return (packedMode & 0x80000000u) != 0u
+        ? float3(coord.x, appgl_texred_reflect_unit(coord.y, h, packedMode), coord.z)
+        : coord;
 }
 
 static inline int2 appgl_texred_sample_offset_2d(int2 offset, uint packedMode) {
@@ -9678,10 +9698,17 @@ static inline float4 appgl_texture_minmax_1d_array(texture1d_array<float> tex, s
     return r;
 }
 
+// A reduction other than the weighted average reads the two-by-two
+// footprint around the reflected coordinate, which the NEAREST form of the
+// reflection would move: it keeps the reflected coordinate.
+static inline uint appgl_texred_reduction_flip(uint packedMode, uint mode) {
+    return mode == 0x9367u ? packedMode : (packedMode & 0xdfffffffu);
+}
+
 static inline float4 appgl_texture_minmax_2d(texture2d<float> tex, sampler smp, float2 coord, constant uint* modes, uint slot) {
     uint packedMode = modes[slot];
     uint mode = appgl_texred_mode(packedMode);
-    coord = appgl_texred_sample_coord_2d_h(coord, packedMode, float(tex.get_height()));
+    coord = appgl_texred_sample_coord_2d_h(coord, appgl_texred_reduction_flip(packedMode, mode), float(tex.get_height()));
     if (mode == 0x9367u) return tex.sample(smp, coord);
     uint w = tex.get_width();
     uint h = tex.get_height();
@@ -9701,7 +9728,7 @@ static inline float4 appgl_texture_minmax_2d(texture2d<float> tex, sampler smp, 
 static inline float4 appgl_texture_minmax_2d_array(texture2d_array<float> tex, sampler smp, float2 coord, uint layer, constant uint* modes, uint slot) {
     uint packedMode = modes[slot];
     uint mode = appgl_texred_mode(packedMode);
-    coord = appgl_texred_sample_coord_2d(coord, packedMode);
+    coord = appgl_texred_sample_coord_2d_h(coord, appgl_texred_reduction_flip(packedMode, mode), float(tex.get_height()));
     if (mode == 0x9367u) return tex.sample(smp, coord, layer);
     uint w = tex.get_width();
     uint h = tex.get_height();
@@ -9721,7 +9748,7 @@ static inline float4 appgl_texture_minmax_2d_array(texture2d_array<float> tex, s
 static inline float4 appgl_texture_minmax_3d(texture3d<float> tex, sampler smp, float3 coord, constant uint* modes, uint slot) {
     uint packedMode = modes[slot];
     uint mode = appgl_texred_mode(packedMode);
-    coord = appgl_texred_sample_coord_3d(coord, packedMode);
+    coord = appgl_texred_sample_coord_3d_h(coord, appgl_texred_reduction_flip(packedMode, mode), float(tex.get_height()));
     if (mode == 0x9367u) return tex.sample(smp, coord);
     uint w = tex.get_width();
     uint h = tex.get_height();
@@ -9937,36 +9964,32 @@ bool injectTextureReductionMinmax(std::string& msl,
                 if (param.kind == TextureReductionTextureKind::Texture2D &&
                     args.size() > 2) {
                     firstExtraArg = 2;
-                    coordHelper = "appgl_texred_sample_coord_2d";
+                    coordHelper = "appgl_texred_sample_coord_2d_h";
                     offsetType = "int2";
                     offsetHelper = "appgl_texred_sample_offset_2d";
                 } else if (param.kind == TextureReductionTextureKind::Texture2DArray &&
                            args.size() > 3) {
                     firstExtraArg = 3;
-                    coordHelper = "appgl_texred_sample_coord_2d";
+                    coordHelper = "appgl_texred_sample_coord_2d_h";
                     offsetType = "int2";
                     offsetHelper = "appgl_texred_sample_offset_2d";
                 } else if (param.kind == TextureReductionTextureKind::Texture3D &&
                            args.size() > 2) {
                     firstExtraArg = 2;
-                    coordHelper = "appgl_texred_sample_coord_3d";
+                    coordHelper = "appgl_texred_sample_coord_3d_h";
                     offsetType = "int3";
                     offsetHelper = "appgl_texred_sample_offset_3d";
                 }
                 if (coordHelper != nullptr) {
-                    // Texture2D routes through the height-aware helper so a
-                    // GL_TEXTURE_RECTANGLE source (unnormalized coords) can
-                    // reflect as `H - y` instead of `1 - y`.
-                    const bool heightAware =
-                        param.kind == TextureReductionTextureKind::Texture2D;
-                    rewrittenArgs[1] = std::string(
-                            heightAware ? "appgl_texred_sample_coord_2d_h"
-                                        : coordHelper) + "(" +
+                    // Every kind routes through a height-aware helper: a
+                    // GL_TEXTURE_RECTANGLE source (unnormalized coords)
+                    // reflects as `H - y` instead of `1 - y`, and a lookup
+                    // that filters NEAREST takes the centre of the mirrored
+                    // texel, which needs the height.
+                    rewrittenArgs[1] = std::string(coordHelper) + "(" +
                         trimCopy(rewrittenArgs[1]) + ", " + kParamName + "[" +
                         slot + "]" +
-                        (heightAware
-                             ? (", float(" + param.name + ".get_height())")
-                             : std::string()) +
+                        ", float(" + param.name + ".get_height())" +
                         ")";
                     for (std::size_t i = firstExtraArg;
                          i < rewrittenArgs.size();
@@ -10089,7 +10112,7 @@ bool injectTextureReductionMinmax(std::string& msl,
 const char* const kTexelFetchOrientationHelper = R"APPGL(
 static inline bool appgl_texfetch_level_flipped(uint level, uint packedMode)
 {
-    return ((packedMode >> (16u + min(level, 13u))) & 1u) != 0u;
+    return ((packedMode >> (16u + min(level, 12u))) & 1u) != 0u;
 }
 
 static inline uint2 appgl_texfetch_flip_y(uint2 c, uint h, uint level, uint packedMode)

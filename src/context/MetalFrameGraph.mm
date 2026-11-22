@@ -27762,6 +27762,25 @@ static bool appgl_immediate_coord_oob(float coord) {
     return coord < 0.0f || coord > 1.0f;
 }
 
+// The t of a lookup of a level whose rows are stored in reverse
+// (sampleYFlip), in [0, 1] units of the level's height. A lookup whose
+// filters are both NEAREST takes texel floor(t * height) of [k, k + 1)
+// (GL 4.6 core section 8.14.2); 1 - t turns that interval over and at an
+// exact texel boundary would select the row below, so it takes the centre
+// of the mirrored texel. A LINEAR lookup keeps 1 - t, whose footprint and
+// weights are GL's.
+static float appgl_immediate_reflect_t(float t,
+                                       uint height,
+                                       AppGLImmediateStage stage) {
+    constexpr uint kFilterNearest = 0x2600u;
+    if (stage.minFilter != kFilterNearest ||
+        stage.magFilter != kFilterNearest) {
+        return 1.0f - t;
+    }
+    const float h = float(max(height, 1u));
+    return (h - 0.5f - floor(t * h)) / h;
+}
+
 static float4 appgl_immediate_apply_border(float4 sample,
                                            float2 coord,
                                            bool useT,
@@ -28004,7 +28023,7 @@ static float4 appgl_immediate_compare_2d_texture(
     // its size, as the border rules see it.
     float2 coord = rectangle ? st / extent : (useT ? st : float2(st.x, 0.5f));
     if (!rectangle && useT && stage.sampleYFlip != 0u) {
-        coord.y = 1.0f - coord.y;
+        coord.y = appgl_immediate_reflect_t(coord.y, height, stage);
     }
     if (appgl_immediate_compares_in_sampler(stage) && !rectangle) {
         const depth2d<float> depthTexture =
@@ -28119,7 +28138,7 @@ static float4 appgl_immediate_sample_2d_texture(
         ? float2(st.x, 0.5f)
         : st;
     if (stage.sampleYFlip != 0u && target != kTargetTexture1D) {
-        coord.y = 1.0f - coord.y;
+        coord.y = appgl_immediate_reflect_t(coord.y, tex.get_height(), stage);
     }
     return appgl_immediate_apply_border(
         tex.sample(samp, coord, bias(stage.lodBias)),
@@ -28461,7 +28480,7 @@ fragment float4 appgl_immediate_textured_3d_fs(
     float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, stage0));
     if (stage0.sampleYFlip != 0u) {
-        coord.y = 1.0f - coord.y;
+        coord.y = appgl_immediate_reflect_t(coord.y, tex.get_height(), stage0);
     }
     const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),
@@ -28484,7 +28503,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
     float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, stage0));
     if (stage0.sampleYFlip != 0u) {
-        coord.y = 1.0f - coord.y;
+        coord.y = appgl_immediate_reflect_t(coord.y, tex.get_height(), stage0);
     }
     const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),
@@ -28689,7 +28708,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_3d_masked_fs(
     float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, stage0));
     if (stage0.sampleYFlip != 0u) {
-        coord.y = 1.0f - coord.y;
+        coord.y = appgl_immediate_reflect_t(coord.y, tex.get_height(), stage0);
     }
     const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),
@@ -28713,7 +28732,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_3d_mrt2_masked_fs(
     float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, stage0));
     if (stage0.sampleYFlip != 0u) {
-        coord.y = 1.0f - coord.y;
+        coord.y = appgl_immediate_reflect_t(coord.y, tex.get_height(), stage0);
     }
     const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),
@@ -28867,7 +28886,7 @@ static float4 appgl_immediate_textured_3d_color(
     float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, stage0));
     if (stage0.sampleYFlip != 0u) {
-        coord.y = 1.0f - coord.y;
+        coord.y = appgl_immediate_reflect_t(coord.y, tex.get_height(), stage0);
     }
     const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),

@@ -18,6 +18,15 @@ inline constexpr std::uint32_t kTextureReductionModeSampleYFlipBit = 0x80000000u
 // reflection in absolute texel space, `H - y`, which is what this second
 // bit selects. See kMsFetchFlipYHelper for the multisample analogue.
 inline constexpr std::uint32_t kTextureReductionModeSampleYFlipRectBit = 0x40000000u;
+// With either reflection above, a lookup that filters NEAREST at every
+// level of detail (its minification and magnification filters both
+// NEAREST, no mipmaps) takes the texel floor(t) of the half-open interval
+// [k, k + 1) (GL 4.6 core section 8.14.2). The reflected coordinate h - t
+// turns that interval over, so at an exact texel boundary t = k it would
+// select the row below. This bit asks for the centre of the mirrored texel
+// instead, h - 1 - floor(t) + 1/2; a LINEAR lookup keeps the reflected
+// coordinate, whose footprint and weights are already GL's.
+inline constexpr std::uint32_t kTextureReductionModeSampleNearestBit = 0x20000000u;
 // A texel fetch (texelFetch: the MSL read of a sampled texture) addresses
 // integer rows of one level, which neither reflection above expresses, and
 // names that level itself (GL 4.6 core section 11.1.3.2: the level is the
@@ -27,11 +36,12 @@ inline constexpr std::uint32_t kTextureReductionModeSampleYFlipRectBit = 0x40000
 // the render orientation. So the fetches carry one bit per level: bit
 // kTextureReductionModeFetchLevelShift + i makes a fetch of the level i
 // above the first sampled one read row h - 1 - y, h being that level's
-// height. Levels past the last bit share it. The mode itself is the low
-// sixteen bits of the word.
+// height. Levels past the last bit share it (at the largest texture size,
+// levels of at most four rows). The mode itself is the low sixteen bits
+// of the word.
 inline constexpr std::uint32_t kTextureReductionModeFetchLevelShift = 16u;
-inline constexpr std::uint32_t kTextureReductionModeFetchLevelCount = 14u;
-inline constexpr std::uint32_t kTextureReductionModeFetchLevelMask = 0x3fff0000u;
+inline constexpr std::uint32_t kTextureReductionModeFetchLevelCount = 13u;
+inline constexpr std::uint32_t kTextureReductionModeFetchLevelMask = 0x1fff0000u;
 inline constexpr std::uint32_t kTextureReductionModeMask = 0x0000ffffu;
 
 // GL_MAX_FRAGMENT_UNIFORM_COMPONENTS: the space for the fragment stage's

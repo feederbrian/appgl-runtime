@@ -23354,6 +23354,16 @@ struct GLContext::Impl {
                 binding.sampledMipFirst = sampledMipRange.first;
                 binding.sampledMipLast = sampledMipRange.valid
                     ? sampledMipRange.last : sampledMipRange.first;
+                // NEAREST at every level of detail: both filters NEAREST, or
+                // a rectangle texture's own sampler, whose magnification
+                // filter follows its minification filter.
+                binding.sampleFilterNearest =
+                    samplerParamsForCompleteness->minFilter == GL_NEAREST &&
+                    (samplerParamsForCompleteness->magFilter == GL_NEAREST ||
+                     (samplerName == 0 &&
+                      (texObject->desc.target != 0 ? texObject->desc.target
+                                                   : texObject->target) ==
+                          GL_TEXTURE_RECTANGLE));
                 if (samplerParamsForCompleteness->wrapS == GL_CLAMP_TO_BORDER) {
                     binding.borderClampMask |= 0x1u;
                 }
@@ -66797,6 +66807,11 @@ static void markDefaultFramebufferFboColorSampleYFlip(
                 textureTargetUsesUnnormalizedSampleY(*sampled)
                     ? kTextureReductionModeSampleYFlipRectBit
                     : kTextureReductionModeSampleYFlipBit;
+            // A NEAREST lookup at an exact texel boundary keeps GL's texel
+            // (GL 4.6 core section 8.14.2: floor of [k, k + 1)).
+            if (binding.sampleFilterNearest) {
+                binding.reductionMode |= kTextureReductionModeSampleNearestBit;
+            }
         }
         if (fetchesFollowStoredRows &&
             (textureTargetUsesNormalizedSampleY(*sampled) ||
