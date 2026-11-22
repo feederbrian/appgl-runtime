@@ -14910,12 +14910,17 @@ struct GLContext::Impl {
         return index == 0u ? 0.0f : 1.0f;
     }
 
+    // GL 4.6 compatibility section 8.4.5.4: the stencil index is ANDed with
+    // 2^n - 1, where 2^n is the size of the PIXEL_MAP_S_TO_S table (PixelMap
+    // takes only a power of two for it, section 8.4.3), and the integer the
+    // result addresses replaces the index. The initial table has one entry,
+    // 0 (table 8.3), so that every index maps to 0 until a table is loaded.
     GLfloat compatStencilMapValue(std::size_t index) const {
         if (!pixelMapStencilToStencil.empty()) {
             return pixelMapStencilToStencil[
-                std::min(index, pixelMapStencilToStencil.size() - 1u)];
+                index & (pixelMapStencilToStencil.size() - 1u)];
         }
-        return static_cast<GLfloat>(index);
+        return 0.0f;
     }
 
     bool buildColorIndexBitmapUpload(GLsizei width,
@@ -46471,7 +46476,7 @@ fragment float4 appgl_scaled_resolve_array_fs(
         std::vector<GLfloat>{0.0f, 1.0f},
         std::vector<GLfloat>{1.0f, 1.0f},
     }};
-    std::vector<GLfloat> pixelMapStencilToStencil{0.0f, 1.0f};
+    std::vector<GLfloat> pixelMapStencilToStencil{0.0f};
     // GL 4.6 compatibility table 8.3: each pixel map's table as the
     // application last specified it, indexed by the map name minus
     // PIXEL_MAP_I_TO_I; an empty table is the initial one (one entry, 0).
