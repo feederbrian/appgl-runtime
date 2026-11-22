@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 8 Nov 2026 00:18:55 -0800
-Subject: [PATCH 087/104] Keep separate variable and function names for a 1.10
+Subject: [PATCH 087/105] Keep separate variable and function names for a 1.10
  source
 
 GLSL 1.10 section 4.2: "All variables in the same scope share the

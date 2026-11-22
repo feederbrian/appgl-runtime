@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 21 Nov 2026 16:58:12 -0800
+Subject: [PATCH 105/105] Accept a structure defined in a uniform block below
+ GLSL 1.50
+
+GL_ARB_uniform_buffer_object gives a shader below GLSL 1.40 its
+uniform blocks, and GLSL 1.40 section 4.3.5.1 makes them core with the
+same text: "All other types, arrays, and structures allowed for
+uniforms are allowed within a uniform block". The extension's std140
+layout example defines structures inside a block; the informal grammar
+of both texts lists member declarations of a basic type. GLSL 1.50
+section 4.3.7 adds that structure definitions cannot be nested inside
+a block.
+
+Under the relaxed Vulkan rules that compile desktop OpenGL GLSL, a
+source declared below 1.50 may now define a structure directly inside
+a uniform block: at 1.40, or below it when the source turns the
+extension on. The parser records the storage qualifier of the block
+whose members it reads; the block rule is edited in glslang.y, and
+glslang_tab.cpp is regenerated from it. Sources declared at 1.50 or
+later, ES sources, every other client, the other kinds of block and a
+structure defined inside a structure in a block keep the error.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 15 ++++++++++++++-
+ glslang/MachineIndependent/ParseHelper.h   |  3 +++
+ glslang/MachineIndependent/glslang.y       |  2 +-
+ glslang/MachineIndependent/glslang_tab.cpp |  4 ++--
+ 4 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 9a1d137..8e8d615 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -7585,6 +7585,8 @@ void TParseContext::paramLayoutCheck(const TSourceLoc& loc, const TShaderQualifi
+ 
+ void TParseContext::nestedBlockCheck(const TSourceLoc& loc, const bool allowedInnerStruct)
+ {
++    // [appgl-local] the block rule that knows the new block's storage records it after this check
++    blockStorage = EvqTemporary;
+     if (allowedInnerStruct) {
+         if ((structNestingLevel <= 0 && blockNestingLevel <= 0) ||
+             (structNestingLevel > 0 && blockNestingLevel > 0) ||
+@@ -7603,7 +7605,18 @@ void TParseContext::nestedStructCheck(const TSourceLoc& loc)
+     // a later version under the relaxed rules may define a structure inside a structure, not inside a block.
+     const bool embeddedStructure = structNestingLevel > 0 && blockNestingLevel == 0 &&
+                                    intermediate.relaxedDeclaredVersion() == 110;
+-    if ((structNestingLevel > 0 || blockNestingLevel > 0) && ! embeddedStructure)
++    // [appgl-local] GLSL 1.40 section 4.3.5.1 and GL_ARB_uniform_buffer_object, which gives an earlier version its
++    // uniform blocks with the same text: "All other types, arrays, and structures allowed for uniforms are allowed
++    // within a uniform block", and the extension's std140 layout example defines structures inside a block (their
++    // informal grammar lists member declarations of a basic type). GLSL 1.50 section 4.3.7 adds "structure
++    // definitions cannot be nested inside a block". A desktop source declared below 1.50 that the client compiles at
++    // a later version under the relaxed rules may define a structure directly inside a uniform block: at 1.40, or
++    // below it with the extension turned on.
++    const int declaredVersion = intermediate.relaxedDeclaredVersion();
++    const bool uniformBlockStructure = structNestingLevel == 0 && blockNestingLevel == 1 &&
++                                       blockStorage == EvqUniform && declaredVersion > 0 && declaredVersion < 150 &&
++                                       (declaredVersion >= 140 || extensionTurnedOn(E_GL_ARB_uniform_buffer_object));
++    if ((structNestingLevel > 0 || blockNestingLevel > 0) && ! embeddedStructure && ! uniformBlockStructure)
+         error(loc, "cannot nest a structure definition inside a structure or block", "", "");
+     ++structNestingLevel;
+ }
+diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
+index 237908f..ca428e2 100644
+--- a/glslang/MachineIndependent/ParseHelper.h
++++ b/glslang/MachineIndependent/ParseHelper.h
+@@ -609,6 +609,9 @@ public:
+     bool inMain;                 // if inside a function, true if the function is main
+     const TString* blockName;
+     TQualifier currentBlockQualifier;
++    // [appgl-local] the storage qualifier of the block whose members are being parsed (the block rule records it
++    // after nestedBlockCheck, which clears it; currentBlockQualifier is set only once the members are parsed)
++    TStorageQualifier blockStorage = EvqTemporary;
+     TPrecisionQualifier defaultPrecision[EbtNumTypes];
+     TBuiltInResource resources;
+     TLimits& limits;
+diff --git a/glslang/MachineIndependent/glslang.y b/glslang/MachineIndependent/glslang.y
+index 5457535..205d7dd 100644
+--- a/glslang/MachineIndependent/glslang.y
++++ b/glslang/MachineIndependent/glslang.y
+@@ -971,7 +971,7 @@ declaration
+     ;
+ 
+ block_structure
+-    : type_qualifier IDENTIFIER LEFT_BRACE { parseContext.nestedBlockCheck($1.loc); } struct_declaration_list RIGHT_BRACE {
++    : type_qualifier IDENTIFIER LEFT_BRACE { parseContext.nestedBlockCheck($1.loc); parseContext.blockStorage = $1.qualifier.storage; } struct_declaration_list RIGHT_BRACE {
+         --parseContext.blockNestingLevel;
+         parseContext.blockName = $2.string;
+         parseContext.globalQualifierFixCheck($1.loc, $1.qualifier);
+diff --git a/glslang/MachineIndependent/glslang_tab.cpp b/glslang/MachineIndependent/glslang_tab.cpp
+index d7aa112..6c36655 100644
+--- a/glslang/MachineIndependent/glslang_tab.cpp
++++ b/glslang/MachineIndependent/glslang_tab.cpp
+@@ -6941,13 +6941,13 @@ yyreduce:
+ 
+   case 110: /* $@2: %empty  */
+ #line 974 "MachineIndependent/glslang.y"
+-                                           { parseContext.nestedBlockCheck((yyvsp[-2].interm.type).loc); }
++                                           { parseContext.nestedBlockCheck((yyvsp[-2].interm.type).loc); parseContext.blockStorage = (yyvsp[-2].interm.type).qualifier.storage; }
+ #line 6946 "MachineIndependent/glslang_tab.cpp"
+     break;
+ 
+   case 111: /* block_structure: type_qualifier IDENTIFIER LEFT_BRACE $@2 struct_declaration_list RIGHT_BRACE  */
+ #line 974 "MachineIndependent/glslang.y"
+-                                                                                                                          {
++                                                                                                                                                                            {
+         --parseContext.blockNestingLevel;
+         parseContext.blockName = (yyvsp[-4].lex).string;
+         parseContext.globalQualifierFixCheck((yyvsp[-5].interm.type).loc, (yyvsp[-5].interm.type).qualifier);
+-- 
+2.50.1 (Apple Git-155)
+

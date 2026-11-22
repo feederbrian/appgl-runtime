@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 9 Nov 2026 04:00:56 -0800
-Subject: [PATCH 095/104] Keep the value of a subnormal floating-point literal
+Subject: [PATCH 095/105] Keep the value of a subnormal floating-point literal
 
 A floating-point literal with more than 15 significant digits, or with
 an exponent above 22, is converted by the C library through a string
