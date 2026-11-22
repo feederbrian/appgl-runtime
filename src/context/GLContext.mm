@@ -12112,6 +12112,57 @@ struct GLContext::Impl {
         }
     }
 
+    // The depth and stencil images of a framebuffer object after a draw that
+    // a route other than encodeTranslatedDrawAndMarkFbo encoded, marked as
+    // that function marks them after a program's draw, so that ReadPixels,
+    // GetTexImage, a later clear and the depth texture's lookups take the
+    // values the draw stored (GL 4.6 core section 2.1: commands take effect
+    // in order). A depth or stencil renderbuffer is read from its Metal
+    // image, its rows in the order the draw stored; a depth or stencil
+    // texture's CPU copy is no longer current and a cached sampling copy of
+    // it is made again at the next lookup; renderOrderRows (the draw stored
+    // window row y at Metal row height - 1 - y, as a draw under the
+    // lower-left clip origin does) marks the texture's rows as such.
+    void markDrawnDepthStencilAttachments(const GLFramebufferObject& fbo,
+                                          bool renderOrderRows,
+                                          const char* writer) const {
+        if (objects == nullptr) return;
+        for (GLenum attachmentName :
+             {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT,
+              GL_DEPTH_STENCIL_ATTACHMENT}) {
+            auto it = fbo.attachments.find(attachmentName);
+            if (it == fbo.attachments.end() || it->second.object == 0) {
+                continue;
+            }
+            const GLFramebufferAttachment& attachment = it->second;
+            if (attachment.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
+                GLRenderbufferObject* rb =
+                    objects->renderbuffers().get(attachment.object);
+                if (rb == nullptr) continue;
+                if (attachmentName != GL_STENCIL_ATTACHMENT) {
+                    rb->wasMetalDepthRendered = true;
+                    rb->framebufferReadbackYFlip = renderOrderRows;
+                }
+                if (attachmentName != GL_DEPTH_ATTACHMENT) {
+                    rb->wasMetalStencilRendered = true;
+                }
+                continue;
+            }
+            if (attachment.kind != GLFramebufferAttachment::Kind::Texture) {
+                continue;
+            }
+            GLTextureObject* tex = objects->textures().get(attachment.object);
+            if (tex == nullptr) continue;
+            tex->depthStencilShadowAuthoritative = false;
+            maybeDropStaleDepth32FRgba8ShadowForAttachment(*tex, attachment);
+            markDepthStencilSamplingCopyStale(*tex, attachment.object, writer);
+            if (renderOrderRows) {
+                tex->wasFramebufferRenderedTo = true;
+                tex->wasViewportRenderedTo = true;
+            }
+        }
+    }
+
     void appendFramebufferAttachmentWrites(GpuResourceWriteSet& writes,
                                            const GLFramebufferObject& fbo,
                                            std::uint32_t extraBits = 0) const {
@@ -63391,6 +63442,10 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                     }
                 }
             }
+            // The pass stored the depth and stencil images too, their rows
+            // in the order of the colour images above.
+            markDrawnDepthStencilAttachments(
+                *fbo, state->clipOrigin() == GL_LOWER_LEFT, "tessellated-draw");
         }
     }
 
