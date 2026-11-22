@@ -21,47 +21,65 @@ ExtensionAdvertisingState resolveAdvertisingFlag(const char* extensionName,
     };
 }
 
+// A name advertised by default: a flag that switches it off removes it
+// from the extension string and from the shading language, where its
+// directive is then refused and its macro undefined.
+ExtensionAdvertisingState resolveDefaultOnAdvertisingFlag(const char* extensionName,
+                                                          const char* canonicalFlagName,
+                                                          const char* environmentVariable) {
+    ExtensionAdvertisingState state = resolveAdvertisingFlag(
+        extensionName, canonicalFlagName, environmentVariable, true);
+    state.absentFromShadersWhileOff = true;
+    return state;
+}
+
 }  // namespace
 
 const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
     static const ExtensionAdvertisingSnapshot snapshot = {{
-        resolveAdvertisingFlag(
+        // Default TRUE, the ten names below: each is implemented over core
+        // state of GL 4.6 (viewport arrays, dual-source blending, texture
+        // clears, sync objects, multisample textures, rectangle textures,
+        // sRGB framebuffers, array textures, image copies and the RG
+        // formats). Each flag set to false removes its name from the
+        // extension string and from shaders.
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_viewport_array",
             "advertise-arb-viewport-array",
             "APPGL_ADVERTISE_ARB_VIEWPORT_ARRAY"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_blend_func_extended",
             "advertise-arb-blend-func-extended",
             "APPGL_ADVERTISE_ARB_BLEND_FUNC_EXTENDED"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_clear_texture",
             "advertise-arb-clear-texture",
             "APPGL_ADVERTISE_ARB_CLEAR_TEXTURE"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_sync",
             "advertise-arb-sync",
             "APPGL_ADVERTISE_ARB_SYNC"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_texture_multisample",
             "advertise-arb-texture-multisample",
             "APPGL_ADVERTISE_ARB_TEXTURE_MULTISAMPLE"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_texture_rectangle",
             "advertise-arb-texture-rectangle",
             "APPGL_ADVERTISE_ARB_TEXTURE_RECTANGLE"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_framebuffer_sRGB",
             "advertise-arb-framebuffer-srgb",
             "APPGL_ADVERTISE_ARB_FRAMEBUFFER_SRGB"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_EXT_texture_array",
             "advertise-ext-texture-array",
             "APPGL_ADVERTISE_EXT_TEXTURE_ARRAY"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_copy_image",
             "advertise-arb-copy-image",
             "APPGL_ADVERTISE_ARB_COPY_IMAGE"),
-        resolveAdvertisingFlag(
+        resolveDefaultOnAdvertisingFlag(
             "GL_ARB_texture_rg",
             "advertise-arb-texture-rg",
             "APPGL_ADVERTISE_ARB_TEXTURE_RG"),
@@ -605,7 +623,7 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
                 "advertise-arb-copy-image",
                 {},
                 {"APPGL_ADVERTISE_ARB_COPY_IMAGE"},
-                false)),
+                true)),
         // Default TRUE: glTextureBarrierNV is an exported alias of the core
         // glTextureBarrier (GL 4.5).
         resolveAdvertisingFlag(

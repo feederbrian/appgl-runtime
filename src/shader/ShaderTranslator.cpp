@@ -13278,9 +13278,13 @@ const AppGLExtensionSets& appglExtensionSets() {
         // Extensions behind an advertising gate exist in the runtime by
         // construction; while a gate is off the extension is implemented but
         // unadvertised, and its directives are honoured for the same reason.
+        // A name advertised by default whose gate is switched off is not:
+        // it is absent from the shading language as from the extension
+        // string (absentFromShadersWhileOff).
         for (const extensions::ExtensionAdvertisingState& gate :
              extensions::extensionAdvertisingSnapshot()) {
-            if (gate.extensionName != nullptr && !gate.resolution.enabled) {
+            if (gate.extensionName != nullptr && !gate.resolution.enabled &&
+                !gate.absentFromShadersWhileOff) {
                 exempt.insert(gate.extensionName);
             }
         }

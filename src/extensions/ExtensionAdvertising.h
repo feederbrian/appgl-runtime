@@ -14,6 +14,13 @@ struct ExtensionAdvertisingState {
     const char* canonicalFlagName = nullptr;
     const char* environmentVariable = nullptr;
     feature_flags::BooleanFlagResolution resolution;
+    // While its flag is off a name is not advertised. A name whose flag is
+    // off is still honoured in shaders (its directive accepted, its macro
+    // defined) as an implemented name the runtime does not advertise,
+    // unless this is true: then it is absent from the shading language too,
+    // its directive refused and its macro undefined, as for a name the
+    // implementation does not have.
+    bool absentFromShadersWhileOff = false;
 };
 
 using ExtensionAdvertisingSnapshot =
