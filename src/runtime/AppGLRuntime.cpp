@@ -436,6 +436,12 @@ void markStateFunction(FunctionId id, std::string_view note) {
 #ifndef GL_POINT_SMOOTH_HINT
 #define GL_POINT_SMOOTH_HINT 0x0C51
 #endif
+#ifndef GL_PERSPECTIVE_CORRECTION_HINT
+#define GL_PERSPECTIVE_CORRECTION_HINT 0x0C50
+#endif
+#ifndef GL_FOG_HINT
+#define GL_FOG_HINT 0x0C54
+#endif
 
 // Phase A state mirror allowlist — every cap that glEnable/glDisable/glIsEnabled
 // accepts without raising GL_INVALID_ENUM. Keeping this list explicit means BAR's
@@ -965,6 +971,13 @@ bool isValidHintTarget(GLenum target) {
         // SGIS_generate_mipmap). Stored and returned; generation ignores it.
         case GL_GENERATE_MIPMAP_HINT:
             return true;
+        // GL 4.6 compatibility table 21.3: the quality of parameter
+        // interpolation and of fog. Stored and returned; the rasterizer
+        // interpolates and fogs one way whatever the hint says (section
+        // 21.5 lets an implementation ignore every hint).
+        case GL_PERSPECTIVE_CORRECTION_HINT:
+        case GL_FOG_HINT:
+            return appglCompatProfileEnabled();
         default:
             return false;
     }

@@ -53,6 +53,12 @@
 #ifndef GL_POINT_SMOOTH_HINT
 #define GL_POINT_SMOOTH_HINT 0x0C51
 #endif
+#ifndef GL_PERSPECTIVE_CORRECTION_HINT
+#define GL_PERSPECTIVE_CORRECTION_HINT 0x0C50
+#endif
+#ifndef GL_FOG_HINT
+#define GL_FOG_HINT 0x0C54
+#endif
 // Fixed-function enables that glEnable tracks (isValidEnableCap in
 // AppGLRuntime.cpp), named here so the simple queries can answer them.
 #ifndef GL_FOG
@@ -418,6 +424,17 @@ bool queryValue(
         case GL_POINT_SMOOTH_HINT:
         case GL_GENERATE_MIPMAP_HINT:
         case GL_TEXTURE_COMPRESSION_HINT: {
+            const auto found = hints.find(pname);
+            writeScalar(out, found == hints.end() ? GL_DONT_CARE : found->second);
+            return true;
+        }
+        // The two hint targets of the compatibility profile's table 21.3
+        // that Hint accepts only in such a context (isValidHintTarget).
+        case GL_PERSPECTIVE_CORRECTION_HINT:
+        case GL_FOG_HINT: {
+            if (!appglCompatProfileEnabled()) {
+                return false;
+            }
             const auto found = hints.find(pname);
             writeScalar(out, found == hints.end() ? GL_DONT_CARE : found->second);
             return true;
