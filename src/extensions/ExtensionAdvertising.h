@@ -545,6 +545,22 @@ bool extShaderFramebufferFetchNonCoherentRequested();
 // fragment function reads the depth or stencil buffer.
 bool armShaderFramebufferFetchDepthStencilRequested();
 
+// GL_EXT_shader_image_load_store: image units and the shading-language image
+// functions under the extension's names, over the image load and store of GL
+// 4.6 (section 8.26; GLSL 4.60 section 8.12), in either profile.
+// BindImageTextureEXT is BindImageTexture with an int format, MemoryBarrierEXT
+// is MemoryBarrier, and the extension's tokens are the core values of the same
+// numbers. A shader that enables the name has the image types, the size
+// layouts size1x8 to size4x32 on image uniforms (each the format of that size
+// for the image's data type), coherent, volatile and restrict,
+// memoryBarrier(), early_fragment_tests, and imageAtomicIncWrap and
+// imageAtomicDecWrap on unsigned integer images. While it is false the name is
+// not advertised, the front end refuses the extension's directive and leaves
+// its macro undefined, appglGetProcAddress resolves the two commands to null
+// and each returns at once if called through its exported symbol.
+// False unless APPGL_ADVERTISE_EXT_SHADER_IMAGE_LOAD_STORE=1.
+bool extShaderImageLoadStoreRequested();
+
 // GL_ARB_sample_locations: the programmable sample locations of every
 // framebuffer (FramebufferSampleLocationsfvARB and its named form, the
 // FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB and

@@ -468,6 +468,12 @@ void seedBaseExtensions(RegistryState& state) {
     if (armShaderFramebufferFetchDepthStencilRequested()) {
         appendExtensionIfMissing(state, "GL_ARM_shader_framebuffer_fetch_depth_stencil");
     }
+    // Image units and image functions under GL_EXT_shader_image_load_store's
+    // names, in either profile, while its flag is on; the shading-language
+    // directive and macro follow the name.
+    if (extShaderImageLoadStoreRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_shader_image_load_store");
+    }
     // The programmable sample locations of every framebuffer, in either
     // profile, while the flag is on.
     if (arbSampleLocationsRequested()) {

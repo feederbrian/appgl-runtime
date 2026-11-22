@@ -7339,3 +7339,21 @@ extern "C" void APIENTRY glDepthBoundsEXT(GLclampd zmin, GLclampd zmax) {
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glDepthBoundsEXT, "glDepthBoundsEXT");
 }
+
+extern "C" void APIENTRY glBindImageTextureEXT(GLuint index, GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLint format) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindImageTextureEXT, "glBindImageTextureEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindImageTextureEXT) {
+        fn(index, texture, level, layered, layer, access, format);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glBindImageTextureEXT, "glBindImageTextureEXT");
+}
+
+extern "C" void APIENTRY glMemoryBarrierEXT(GLbitfield barriers) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMemoryBarrierEXT, "glMemoryBarrierEXT");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glMemoryBarrierEXT) {
+        fn(barriers);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glMemoryBarrierEXT, "glMemoryBarrierEXT");
+}

@@ -907,6 +907,13 @@ bool armShaderFramebufferFetchDepthStencilRequested() {
     return enabled;
 }
 
+bool extShaderImageLoadStoreRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-shader-image-load-store", {},
+        {"APPGL_ADVERTISE_EXT_SHADER_IMAGE_LOAD_STORE"}, false);
+    return enabled;
+}
+
 bool arbSampleLocationsRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-sample-locations", {},

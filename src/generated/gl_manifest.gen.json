@@ -7395,6 +7395,24 @@
       "firstPassingTestId": "",
       "firstPassingBenchmarkId": "",
       "notes": ""
+    },
+    {
+      "name": "glBindImageTextureEXT",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_EXT_shader_image_load_store",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glMemoryBarrierEXT",
+      "subsystem": "compute",
+      "introducedVersion": "GL_EXT_shader_image_load_store",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
     }
   ]
 }

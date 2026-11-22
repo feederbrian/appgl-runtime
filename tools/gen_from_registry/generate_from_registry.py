@@ -1835,6 +1835,26 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_depth_bounds_test",
         ("appgl::extensions", "extDepthBoundsTestRequested"),
     ),
+    # GL_EXT_shader_image_load_store (its New Procedures and Functions):
+    # BindImageTexture with an int format and MemoryBarrier under the
+    # extension's names, behind the extension's own launch flag
+    # (src/extensions/ExtensionAdvertising.h). The registry's alias of
+    # MemoryBarrierEXT to the core command is not generated: the command
+    # follows the flag, as BindImageTextureEXT does.
+    (
+        "glBindImageTextureEXT",
+        "void",
+        "GLuint index, GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLint format",
+        "GL_EXT_shader_image_load_store",
+        ("appgl::extensions", "extShaderImageLoadStoreRequested"),
+    ),
+    (
+        "glMemoryBarrierEXT",
+        "void",
+        "GLbitfield barriers",
+        "GL_EXT_shader_image_load_store",
+        ("appgl::extensions", "extShaderImageLoadStoreRequested"),
+    ),
 ]
 
 # Commands of an extension that are another command of the runtime under the

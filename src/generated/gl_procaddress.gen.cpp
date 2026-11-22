@@ -274,7 +274,6 @@ void * APIENTRY glMapBufferOES(GLenum target, GLenum access);
 void * APIENTRY glMapBufferRangeEXT(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access);
 void * APIENTRY glMapNamedBufferEXT(GLuint buffer, GLenum access);
 void * APIENTRY glMapNamedBufferRangeEXT(GLuint buffer, GLintptr offset, GLsizeiptr length, GLbitfield access);
-void APIENTRY glMemoryBarrierEXT(GLbitfield barriers);
 void APIENTRY glMinSampleShadingARB(GLfloat value);
 void APIENTRY glMinSampleShadingOES(GLfloat value);
 void APIENTRY glMultTransposeMatrixdARB(const GLdouble *m);
@@ -1335,6 +1334,10 @@ bool extShaderFramebufferFetchNonCoherentRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool extShaderImageLoadStoreRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool extVertexArrayAvailable();
 }  // namespace appgl::extensions
 
@@ -2231,7 +2234,6 @@ const ProcEntry kProcTable[] = {
     {"glMaxShaderCompilerThreadsKHR", reinterpret_cast<AppGLProc>(&::glMaxShaderCompilerThreadsKHR)},
     {"glMemoryBarrier", reinterpret_cast<AppGLProc>(&::glMemoryBarrier)},
     {"glMemoryBarrierByRegion", reinterpret_cast<AppGLProc>(&::glMemoryBarrierByRegion)},
-    {"glMemoryBarrierEXT", reinterpret_cast<AppGLProc>(&::glMemoryBarrierEXT)},
     {"glMinSampleShading", reinterpret_cast<AppGLProc>(&::glMinSampleShading)},
     {"glMinSampleShadingARB", reinterpret_cast<AppGLProc>(&::glMinSampleShadingARB)},
     {"glMinSampleShadingOES", reinterpret_cast<AppGLProc>(&::glMinSampleShadingOES)},
@@ -3296,6 +3298,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glActiveProgramEXT", reinterpret_cast<AppGLProc>(&::glActiveProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glAlphaToCoverageDitherControlNV", reinterpret_cast<AppGLProc>(&::glAlphaToCoverageDitherControlNV), &appgl::extensions::nvAlphaToCoverageDitherControlRequested},
     {"glArrayElementEXT", reinterpret_cast<AppGLProc>(&::glArrayElementEXT), &appgl::extensions::extVertexArrayAvailable},
+    {"glBindImageTextureEXT", reinterpret_cast<AppGLProc>(&::glBindImageTextureEXT), &appgl::extensions::extShaderImageLoadStoreRequested},
     {"glBindProgramARB", reinterpret_cast<AppGLProc>(&::glBindProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glBufferStorageMemEXT", reinterpret_cast<AppGLProc>(&::glBufferStorageMemEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glColorPointerEXT", reinterpret_cast<AppGLProc>(&::glColorPointerEXT), &appgl::extensions::extVertexArrayAvailable},
@@ -3363,6 +3366,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glMakeImageHandleResidentARB", reinterpret_cast<AppGLProc>(&::glMakeImageHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glMakeTextureHandleNonResidentARB", reinterpret_cast<AppGLProc>(&::glMakeTextureHandleNonResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glMakeTextureHandleResidentARB", reinterpret_cast<AppGLProc>(&::glMakeTextureHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
+    {"glMemoryBarrierEXT", reinterpret_cast<AppGLProc>(&::glMemoryBarrierEXT), &appgl::extensions::extShaderImageLoadStoreRequested},
     {"glMemoryObjectParameterivEXT", reinterpret_cast<AppGLProc>(&::glMemoryObjectParameterivEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glMultiDrawMeshTasksIndirectCountEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectCountEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glMultiDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},

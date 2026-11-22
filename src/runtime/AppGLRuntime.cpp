@@ -13856,6 +13856,37 @@ void APIENTRY glDepthBoundsEXT(GLclampd zmin, GLclampd zmax) {
                           "DepthBoundsEXT sets the depth bounds.");
     }
 }
+// GL_EXT_shader_image_load_store: BindImageTextureEXT and MemoryBarrierEXT
+// are BindImageTexture and MemoryBarrier (GL 4.6 sections 8.26 and 7.13.2)
+// under the extension's names: the same units, formats, barrier bits and
+// errors, the image unit format taken as the int the extension passes.
+// appglGetProcAddress resolves the two commands only while
+// extensions::extShaderImageLoadStoreRequested() is true; while it is false a
+// call through an exported symbol returns at once.
+void APIENTRY glBindImageTextureEXT(GLuint index, GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLint format) {
+    if (!extensions::extShaderImageLoadStoreRequested()) {
+        return;
+    }
+    auto* context = requireCurrentContext("glBindImageTextureEXT");
+    if (context == nullptr) {
+        return;
+    }
+    if (context->bindImageTexture(index, texture, level, layered, layer, access, static_cast<GLenum>(format))) {
+        markTextureFunction(FunctionId::glBindImageTextureEXT,
+                            "BindImageTextureEXT binds an image unit as BindImageTexture does.");
+    }
+}
+void APIENTRY glMemoryBarrierEXT(GLbitfield barriers) {
+    if (!extensions::extShaderImageLoadStoreRequested()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glMemoryBarrierEXT");
+    if (!ctx) return;
+    if (ctx->memoryBarrier(barriers)) {
+        markStateFunction(FunctionId::glMemoryBarrierEXT,
+                          "MemoryBarrierEXT orders memory accesses as MemoryBarrier does.");
+    }
+}
 void APIENTRY glGetQueryBufferObjectiv(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
     auto* ctx = requireCurrentContext("glGetQueryBufferObjectiv");
     if (!ctx) return;

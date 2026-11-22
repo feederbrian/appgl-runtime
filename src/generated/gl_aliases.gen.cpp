@@ -1150,10 +1150,6 @@ extern "C" void * APIENTRY glMapNamedBufferRangeEXT(GLuint buffer, GLintptr offs
     return ::glMapNamedBufferRange(buffer, offset, length, access);
 }
 
-extern "C" void APIENTRY glMemoryBarrierEXT(GLbitfield barriers) {
-    ::glMemoryBarrier(barriers);
-}
-
 extern "C" void APIENTRY glMinSampleShadingARB(GLfloat value) {
     ::glMinSampleShading(value);
 }

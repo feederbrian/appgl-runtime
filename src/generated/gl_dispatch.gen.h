@@ -827,6 +827,8 @@ struct GLDispatchTable {
     PFNGLSIGNALSEMAPHOREEXTPROC glSignalSemaphoreEXT = nullptr;
     PFNGLWINDOWRECTANGLESEXTPROC glWindowRectanglesEXT = nullptr;
     PFNGLDEPTHBOUNDSEXTPROC glDepthBoundsEXT = nullptr;
+    PFNGLBINDIMAGETEXTUREEXTPROC glBindImageTextureEXT = nullptr;
+    PFNGLMEMORYBARRIEREXTPROC glMemoryBarrierEXT = nullptr;
 };
 
 }  // namespace appgl

@@ -1205,6 +1205,16 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     coverage.markImplemented(FunctionId::glDepthBoundsEXT,
                              "GL_EXT_depth_bounds_test command.");
 
+    // GL_EXT_shader_image_load_store. appglGetProcAddress resolves its two
+    // commands only while the extension is requested at launch
+    // (extensions::extShaderImageLoadStoreRequested).
+    dispatch.glBindImageTextureEXT = &impl::glBindImageTextureEXT;
+    dispatch.glMemoryBarrierEXT = &impl::glMemoryBarrierEXT;
+    coverage.markImplemented(FunctionId::glBindImageTextureEXT,
+                             "GL_EXT_shader_image_load_store command.");
+    coverage.markImplemented(FunctionId::glMemoryBarrierEXT,
+                             "GL_EXT_shader_image_load_store command.");
+
     // GL_ARB_vertex_program / GL_ARB_fragment_program program objects.
     // appglGetProcAddress resolves them while either extension is requested
     // (extensions::assemblyProgramCommandsRequested).
