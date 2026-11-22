@@ -33486,9 +33486,25 @@ struct GLContext::Impl {
                     storeDepthClearInCubeFaces(*texture, attachment,
                                                firstLayer, lastLayer, 0,
                                                width, 0, height, false, depth);
+                    // A clear changes only the attached image (section
+                    // 17.4.3): the CPU copy of the whole texture is current
+                    // after it only when it was before, or when the cleared
+                    // layers are every texel the texture holds. Another
+                    // level a draw wrote keeps its texels on the GPU alone.
+                    bool clearCoversTexture =
+                        firstLayer == 0 && lastLayer == layerCount;
+                    for (const auto& [otherLevel, otherImage] :
+                         texture->levels) {
+                        if (otherLevel != attachment.level &&
+                            otherImage.defined) {
+                            clearCoversTexture = false;
+                            break;
+                        }
+                    }
                     texture->depthStencilShadowAuthoritative =
                         shadowWasAuthoritative ||
-                        !isStencilFormat(image.desc.internalFormat);
+                        (clearCoversTexture &&
+                         !isStencilFormat(image.desc.internalFormat));
                     // Every texel of a level without stencil now holds one
                     // value: its rows hold no order that matters.
                     if (firstLayer == 0 && lastLayer == layerCount &&
