@@ -381,9 +381,11 @@ bool GLContext::vertexAttribL1ui64(GLuint index, const GLuint64* value) {
     }
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
         const GLuint64 captured = *value;
-        if (recordDisplayListCallback([index, captured](GLContext& replayContext) {
-                (void)replayContext.vertexAttribL1ui64(index, &captured);
-            })) {
+        if (recordDisplayListCallback(
+                [index, captured](GLContext& replayContext) {
+                    (void)replayContext.vertexAttribL1ui64(index, &captured);
+                },
+                /*vertexData=*/true)) {
             return true;
         }
     }

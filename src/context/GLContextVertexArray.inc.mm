@@ -937,9 +937,11 @@ bool GLContext::setVertexAttribImmediate(GLuint index, GLint count, const GLdoub
         for (GLint k = 0; k < count && k < 4; ++k) {
             captured[static_cast<std::size_t>(k)] = values[k];
         }
-        if (recordDisplayListCallback([index, count, captured](GLContext& replayContext) {
-                (void)replayContext.setVertexAttribImmediate(index, count, captured.data());
-            })) {
+        if (recordDisplayListCallback(
+                [index, count, captured](GLContext& replayContext) {
+                    (void)replayContext.setVertexAttribImmediate(index, count, captured.data());
+                },
+                /*vertexData=*/true)) {
             return true;
         }
         const bool previousReplaying = impl_->displayLists.replaying;
@@ -993,9 +995,11 @@ bool GLContext::setVertexAttribIImmediate(GLuint index, const GLint* values, boo
         for (std::size_t k = 0; k < captured.size(); ++k) {
             captured[k] = values[k];
         }
-        if (recordDisplayListCallback([index, captured, isUnsigned](GLContext& replayContext) {
-                (void)replayContext.setVertexAttribIImmediate(index, captured.data(), isUnsigned);
-            })) {
+        if (recordDisplayListCallback(
+                [index, captured, isUnsigned](GLContext& replayContext) {
+                    (void)replayContext.setVertexAttribIImmediate(index, captured.data(), isUnsigned);
+                },
+                /*vertexData=*/true)) {
             return true;
         }
     }
@@ -1109,9 +1113,11 @@ bool GLContext::setVertexAttribLImmediate(GLuint index, GLint count, const GLdou
         for (GLint k = 0; k < count && k < 4; ++k) {
             captured[static_cast<std::size_t>(k)] = values[k];
         }
-        if (recordDisplayListCallback([index, count, captured](GLContext& replayContext) {
-                (void)replayContext.setVertexAttribLImmediate(index, count, captured.data());
-            })) {
+        if (recordDisplayListCallback(
+                [index, count, captured](GLContext& replayContext) {
+                    (void)replayContext.setVertexAttribLImmediate(index, count, captured.data());
+                },
+                /*vertexData=*/true)) {
             return true;
         }
     }

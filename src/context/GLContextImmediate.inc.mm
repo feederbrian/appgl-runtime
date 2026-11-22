@@ -2340,7 +2340,9 @@ bool GLContext::immediateModeActiveCompat() const {
 }
 
 bool GLContext::commandChecksApply() const {
-    return impl_->betweenBeginAndEnd;
+    return impl_->betweenBeginAndEnd ||
+           (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+            Impl::beginEndRuleEnabled());
 }
 
 // GL 4.6 compatibility section 10.7.5: between the execution of Begin and
@@ -2349,22 +2351,53 @@ bool GLContext::commandChecksApply() const {
 // compiled in COMPILE_AND_EXECUTE mode it is still placed in the list
 // (section 21.4); the list keeps a mark in its place, and calling the list
 // generates the same error where the command would run again.
+//
+// The rule follows a command into a display list compiled in either mode
+// (section 21.4: calling the list executes its commands "just as if they
+// were issued without using a display list"). A command compiled after a
+// Begin that a GL_COMPILE list holds, which did not execute, is not
+// executed either; it would run between that Begin and its End when the
+// list is called, where it is refused, so the list keeps the mark for it
+// and nothing else. A command compiled outside Begin and End is compiled as
+// before, and the mark before it makes a call of the list between Begin
+// and End generate its error; the call refuses the commands a list records
+// for themselves there too (callListCompat). A Begin needs no mark: a Begin
+// the list holds applies the rule itself when it is called. The commands
+// section 21.4.1 executes at once never enter a list and meet the rule as
+// they execute.
 bool GLContext::admitCommand(BeginEndCommandClass commandClass,
                              std::string_view functionName) {
-    if (commandClass == BeginEndCommandClass::Allowed ||
-        !impl_->betweenBeginAndEnd) {
+    if (commandClass == BeginEndCommandClass::Allowed) {
         return true;
     }
     auto& lists = impl_->displayLists;
-    if (lists.compiling && !lists.replaying &&
-        commandClass != BeginEndCommandClass::ExecutedAtOnce) {
+    const bool compiling = lists.compiling && !lists.replaying &&
+                           Impl::beginEndRuleEnabled();
+    const bool listCommand = commandClass != BeginEndCommandClass::ExecutedAtOnce;
+    auto markList = [&]() {
         Impl::DisplayListCommand command;
         command.kind = Impl::DisplayListCommand::Kind::NotAllowedBetweenBeginAndEnd;
         lists.compileCommands.push_back(std::move(command));
+    };
+    if (impl_->betweenBeginAndEnd) {
+        if (compiling && listCommand) {
+            markList();
+        }
+        pushError(GL_INVALID_OPERATION, functionName,
+                  "the command is not allowed between glBegin and glEnd");
+        return false;
     }
-    pushError(GL_INVALID_OPERATION, functionName,
-              "the command is not allowed between glBegin and glEnd");
-    return false;
+    if (!compiling || !listCommand) {
+        return true;
+    }
+    if (impl_->immediate.active) {
+        markList();
+        return false;
+    }
+    if (commandClass == BeginEndCommandClass::ListCommand) {
+        markList();
+    }
+    return true;
 }
 
 void GLContext::setPixelZoomCompat(GLfloat xfactor, GLfloat yfactor) {
@@ -7456,9 +7489,11 @@ void GLContext::immediateEdgeFlag(bool flag) {
     // (section 21.4.1 does not name it); in GL_COMPILE mode the current
     // edge flag does not change until the list is called.
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
-        recordDisplayListCallback([flag](GLContext& replayContext) {
-            replayContext.immediateEdgeFlag(flag);
-        })) {
+        recordDisplayListCallback(
+            [flag](GLContext& replayContext) {
+                replayContext.immediateEdgeFlag(flag);
+            },
+            /*vertexData=*/true)) {
         return;
     }
     impl_->immediate.currentEdgeFlag = flag;
@@ -7470,9 +7505,11 @@ void GLContext::immediateFogCoord(float coord) {
     // construction; in GL_COMPILE mode the current fog coordinate does not
     // change until the list is called.
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
-        recordDisplayListCallback([coord](GLContext& replayContext) {
-            replayContext.immediateFogCoord(coord);
-        })) {
+        recordDisplayListCallback(
+            [coord](GLContext& replayContext) {
+                replayContext.immediateFogCoord(coord);
+            },
+            /*vertexData=*/true)) {
         return;
     }
     impl_->fixedFunctionCurrentFogCoord = coord;
@@ -7489,9 +7526,11 @@ void GLContext::immediateFogCoord(float coord) {
 // is called; the call restarts the primitive of the Begin it executes in.
 void GLContext::primitiveRestartCompat() {
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
-        if (recordDisplayListCallback([](GLContext& replayContext) {
-                replayContext.primitiveRestartCompat();
-            })) {
+        if (recordDisplayListCallback(
+                [](GLContext& replayContext) {
+                    replayContext.primitiveRestartCompat();
+                },
+                /*vertexData=*/true)) {
             return;
         }
         // GL_COMPILE_AND_EXECUTE: executed now as its replay would be,
@@ -11716,6 +11755,8 @@ void GLContext::newListCompat(GLuint list, GLenum mode) {
     state.compileAndExecute = mode == GL_COMPILE_AND_EXECUTE;
     state.currentList = list;
     state.compileCommands.clear();
+    // The entry points carry the Begin and End rule into the list.
+    impl_->refreshCommandChecks();
 }
 
 void GLContext::endListCompat() {
@@ -11778,7 +11819,34 @@ void GLContext::callListCompat(GLuint list) {
     const bool previousReplaying = state.replaying;
     state.replaying = true;
     ++state.replayDepth;
+    // Section 10.7.5 holds for the commands a list executes between Begin
+    // and End as for commands issued there: only the vertex data commands,
+    // Material, EdgeFlag, CallList and End may run; any other one generates
+    // INVALID_OPERATION and has no effect, a Begin the list holds included.
+    auto allowedBetweenBeginAndEnd = [](const Impl::DisplayListCommand& command) {
+        using Kind = Impl::DisplayListCommand::Kind;
+        switch (command.kind) {
+            case Kind::End:
+            case Kind::Vertex:
+            case Kind::Color:
+            case Kind::SecondaryColor:
+            case Kind::TexCoord:
+            case Kind::Normal:
+            case Kind::Material:
+            case Kind::CallList:
+                return true;
+            case Kind::Callback:
+                return command.vertexData;
+            default:
+                return false;
+        }
+    };
     for (const auto& command : found->second.commands) {
+        if (impl_->betweenBeginAndEnd && !allowedBetweenBeginAndEnd(command)) {
+            pushError(GL_INVALID_OPERATION, "glCallList",
+                      "the list holds a command that is not allowed between glBegin and glEnd");
+            continue;
+        }
         switch (command.kind) {
             case Impl::DisplayListCommand::Kind::Clear:
                 clear(static_cast<GLbitfield>(command.enumValue));
@@ -12397,7 +12465,8 @@ bool GLContext::displayListCompiling() const {
     return impl_->displayLists.compiling && !impl_->displayLists.replaying;
 }
 
-bool GLContext::recordDisplayListCallback(std::function<void(GLContext&)> callback) {
+bool GLContext::recordDisplayListCallback(std::function<void(GLContext&)> callback,
+                                          bool vertexData) {
     if (!impl_->displayLists.compiling || impl_->displayLists.replaying ||
         !callback) {
         return false;
@@ -12405,6 +12474,7 @@ bool GLContext::recordDisplayListCallback(std::function<void(GLContext&)> callba
 
     Impl::DisplayListCommand command;
     command.kind = Impl::DisplayListCommand::Kind::Callback;
+    command.vertexData = vertexData;
     command.callback = std::move(callback);
     impl_->displayLists.compileCommands.push_back(std::move(command));
     return !impl_->displayLists.compileAndExecute;

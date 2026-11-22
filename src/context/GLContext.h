@@ -1023,7 +1023,11 @@ public:
     bool recordDisplayListClearBufferiv(GLenum buffer, GLint drawbuffer, const GLint* value);
     bool recordDisplayListClearBufferuiv(GLenum buffer, GLint drawbuffer, const GLuint* value);
     bool recordDisplayListClearBufferfi(GLenum buffer, GLint drawbuffer, GLfloat depth, GLint stencil);
-    bool recordDisplayListCallback(std::function<void(GLContext&)> callback);
+    // `vertexData`: the recording command is one GL 4.6 compatibility
+    // section 10.7.5 allows between Begin and End, so the callback runs
+    // when the list is called there; every other callback is refused there.
+    bool recordDisplayListCallback(std::function<void(GLContext&)> callback,
+                                   bool vertexData = false);
     bool displayListCompiling() const;
     bool recordDisplayListClientArrayDraw(GLenum mode, GLint first, GLsizei count, const void* indices, GLenum indexType, const char* debugLabel);
     bool recordDisplayListUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint program);

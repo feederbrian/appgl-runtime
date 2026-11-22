@@ -753,8 +753,9 @@ public:
     // entry point) may execute in the calling thread's current context, and
     // records the error when it may not. Entry points ask it only while
     // commandChecksActive() is true: while some context, on any thread, is
-    // between Begin and End. The generated entry points ask through
-    // recordFunctionInvocation.
+    // between Begin and End or compiles a display list, which carries the
+    // rule into the list (section 21.4). The generated entry points ask
+    // through recordFunctionInvocation.
     bool commandChecksActive() const {
         return entryChecks_.load(std::memory_order_relaxed) >= kContextCommandChecks;
     }
@@ -993,7 +994,8 @@ private:
     // What every generated entry point checks before it reads the dispatch
     // table, in one word so that the common case is one load and one
     // branch: kRecordCallsCheck while APPGL_RECORD_CALLS records each call,
-    // plus kContextCommandChecks for each context between Begin and End.
+    // plus kContextCommandChecks for each context between Begin and End or
+    // compiling a display list.
     static constexpr std::uint32_t kRecordCallsCheck = 1;
     static constexpr std::uint32_t kContextCommandChecks = 2;
     std::atomic<std::uint32_t> entryChecks_{0};

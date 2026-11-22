@@ -44399,10 +44399,13 @@ fragment float4 appgl_scaled_resolve_array_fs(
         refreshCommandChecks();
     }
     // Whether the runtime counts this context among those its entry points
-    // must ask (Runtime::noteContextCommandChecks).
+    // must ask (Runtime::noteContextCommandChecks): between Begin and End,
+    // and while it compiles a display list, which carries the rule into the
+    // list.
     bool commandChecksCounted = false;
     void refreshCommandChecks() {
-        const bool wanted = betweenBeginAndEnd;
+        const bool wanted = betweenBeginAndEnd ||
+                            (displayLists.compiling && beginEndRuleEnabled());
         if (wanted != commandChecksCounted) {
             commandChecksCounted = wanted;
             Runtime::shared().noteContextCommandChecks(wanted);
@@ -44733,12 +44736,18 @@ fragment float4 appgl_scaled_resolve_array_fs(
             Callback,
             // A command not allowed between Begin and End that the list
             // holds without its effect: one refused while the list was
-            // compiled in COMPILE_AND_EXECUTE mode. Called between Begin and
-            // End it generates the command's INVALID_OPERATION; elsewhere it
-            // does nothing.
+            // compiled in COMPILE_AND_EXECUTE mode, one compiled after a
+            // Begin the list holds, or one the list does not keep otherwise.
+            // Called between Begin and End it generates the command's
+            // INVALID_OPERATION; elsewhere it does nothing.
             NotAllowedBetweenBeginAndEnd,
         };
         Kind kind = Kind::Clear;
+        // A Callback recorded by a command that section 10.7.5 allows
+        // between Begin and End (a vertex data command, EdgeFlag): it runs
+        // there when the list is called. Every other Callback is refused
+        // there.
+        bool vertexData = false;
         GLenum enumValue = 0;
         GLenum enumValue2 = 0;
         GLuint list = 0;
