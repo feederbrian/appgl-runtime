@@ -17,7 +17,8 @@
 //   - SCS writes 0 to z and w, XPD and RFL write 1 to w;
 //   - LIT and POW take 0 to the power 0 as 1; RSQ and LOG read |x|;
 //   - the precision suffixes of the NV fragment profile are ignored;
-//   - a shadow lookup returns (r, r, r, 1).
+//   - a shadow lookup returns (r, r, r, 1), and a shadow lookup of a unit
+//     in LowerOptions::plainShadowUnits is a lookup of the plain target.
 
 #include "AssemblyProgram.h"
 
@@ -84,6 +85,18 @@ bool isRect(TextureTarget target) {
     return target == TextureTarget::Rect || target == TextureTarget::ShadowRect;
 }
 
+// The target without the comparison: SHADOW1D reads as 1D, SHADOW2D as 2D
+// and SHADOWRECT as RECT.
+TextureTarget plainTarget(TextureTarget target) {
+    switch (target) {
+    case TextureTarget::Shadow1D: return TextureTarget::Tex1D;
+    case TextureTarget::Shadow2D: return TextureTarget::Tex2D;
+    case TextureTarget::ShadowRect: return TextureTarget::Rect;
+    default: break;
+    }
+    return target;
+}
+
 bool isBranch(Opcode op) {
     return op == Opcode::BRA || op == Opcode::CAL || op == Opcode::RET;
 }
@@ -138,14 +151,15 @@ public:
             text += std::string("uniform int ") + kColorClampUniform + ";\n";
         }
         for (const TextureUse& use : p_.textures) {
-            const char* type = samplerType(use.target);
+            const TextureTarget target = loweredTarget(use.unit, use.target);
+            const char* type = samplerType(target);
             if (!type) {
                 out.error = "a texture unit without a target";
                 return out;
             }
             LoweredSampler sampler;
             sampler.unit = use.unit;
-            sampler.target = use.target;
+            sampler.target = target;
             sampler.uniformName = samplerName(use.unit);
             text += std::string("uniform ") + type + " " + sampler.uniformName + ";\n";
             out.samplers.push_back(sampler);
@@ -191,6 +205,15 @@ private:
     bool needHalfDecode_ = false;
     bool needHalfEncode_ = false;
     uint64_t results_ = 0;
+
+    // The target the lookups of a unit are written with: a shadow target
+    // of a unit in LowerOptions::plainShadowUnits takes its plain target.
+    TextureTarget loweredTarget(int unit, TextureTarget target) const {
+        if (isShadow(target) && unit >= 0 && unit < 64 &&
+            (options_.plainShadowUnits & (std::uint64_t(1) << unit)) != 0)
+            return plainTarget(target);
+        return target;
+    }
 
     std::string uniformName() const { return vertex_ ? "appgl_asm_vp" : "appgl_asm_fp"; }
     std::string samplerName(int unit) const {
@@ -399,7 +422,7 @@ private:
     // ------------------------------------------------------------ textures
 
     bool texture(const Instruction& in, std::string& e) {
-        const TextureTarget target = in.textureTarget;
+        const TextureTarget target = loweredTarget(in.textureUnit, in.textureTarget);
         const std::string s = samplerName(in.textureUnit);
         std::string coord, grad;
         switch (target) {

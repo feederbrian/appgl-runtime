@@ -142,6 +142,10 @@ struct AssemblyDrawPair {
     // The fragment stage's colour clamp uniform (assembly::kColorClampUniform).
     GLint colorClampLocation = -1;
     std::uint64_t lastUse = 0;
+    // The units each stage's lowering reads through the plain target in place
+    // of a shadow target (assembly::LowerOptions::plainShadowUnits).
+    std::uint64_t vertexPlainShadowUnits = 0;
+    std::uint64_t fragmentPlainShadowUnits = 0;
 };
 
 struct AssemblyProgramContextState {

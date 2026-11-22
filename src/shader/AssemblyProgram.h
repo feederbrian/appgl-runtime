@@ -307,6 +307,13 @@ struct LowerOptions {
     // The expression a position-invariant vertex program assigns to
     // gl_Position: the fixed-function transform of the position.
     std::string invariantPosition = "ftransform()";
+    // Bit n set: the lookups of texture image unit n through a SHADOW1D,
+    // SHADOW2D or SHADOWRECT target are written as lookups of the plain
+    // target (1D, 2D, RECT), which return the filtered texel without a
+    // comparison. The fragment program shadow text leaves a shadow lookup
+    // of a texture without a depth format undefined; a draw sets the bit
+    // of every such unit so that it returns what the plain target returns.
+    std::uint64_t plainShadowUnits = 0;
 };
 
 struct LoweredSampler {

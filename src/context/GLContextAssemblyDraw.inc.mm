@@ -55,8 +55,9 @@ constexpr std::size_t kAssemblyDrawPairLimit = 64;
 // enabled client clip planes as fixed-function processing would be (the
 // vertex program text, section 2.11); the planes are disabled for any
 // other program, whose stage writes no clip vertex.
-std::string assemblyVertexStageText(const AssemblyProgramObject& vp, bool clipVertex) {
-    std::string text = vp.lowered.glsl;
+std::string assemblyVertexStageText(const AssemblyProgramObject& vp, bool clipVertex,
+                                    const std::string& lowered) {
+    std::string text = lowered;
     const std::string mainLine = "void main()";
     const std::size_t at = text.find(mainLine);
     if (at == std::string::npos || text.find(mainLine, at + 1) != std::string::npos) {
@@ -360,6 +361,53 @@ Matrix4 assemblyTranspose(const Matrix4& m) {
     return t;
 }
 
+// The fragment program shadow text (its section 3.11.6, the texture
+// instruction set) leaves the result of a lookup through a SHADOW1D, SHADOW2D
+// or SHADOWRECT target undefined when the texture object's internal format
+// is not DEPTH_COMPONENT. Such a lookup returns what the plain target
+// returns, the filtered texel without a comparison, as other
+// implementations of the extension do. The units of the program's shadow
+// targets whose bound texture holds an image of another format, bit n for
+// unit n; a unit without a texture or an image keeps the shadow lookup (an
+// incomplete texture reads (0, 0, 0, 1) through either target). Read at
+// every draw: the bound textures and their formats are the draw's.
+std::uint64_t assemblyPlainShadowUnits(const assembly::Program& program, const GLStateTracker& state,
+                                       GLObjectStore& objects) {
+    std::uint64_t units = 0;
+    for (const assembly::TextureUse& use : program.textures) {
+        GLenum target = 0;
+        switch (use.target) {
+            case assembly::TextureTarget::Shadow1D: target = GL_TEXTURE_1D; break;
+            case assembly::TextureTarget::Shadow2D: target = GL_TEXTURE_2D; break;
+            case assembly::TextureTarget::ShadowRect: target = GL_TEXTURE_RECTANGLE; break;
+            default: break;
+        }
+        if (target == 0 || use.unit < 0 || use.unit >= 64) {
+            continue;
+        }
+        const GLuint name = state.boundTextureOnUnit(static_cast<GLuint>(use.unit), target);
+        const GLTextureObject* texture = name != 0 ? objects.textures().get(name) : nullptr;
+        if (texture != nullptr && texture->desc.internalFormat != 0 &&
+            !isDepthFormat(texture->desc.internalFormat)) {
+            units |= std::uint64_t{1} << use.unit;
+        }
+    }
+    return units;
+}
+
+// A program's lowered text for a draw: the text its string loaded with, or,
+// for units that read a texture without a depth format through a shadow
+// target, the program lowered again with those units as plain targets.
+std::string assemblyLoweredText(const AssemblyProgramObject& object, std::uint64_t plainShadowUnits) {
+    if (plainShadowUnits == 0) {
+        return object.lowered.glsl;
+    }
+    assembly::LowerOptions options;
+    options.plainShadowUnits = plainShadowUnits;
+    const assembly::LoweredProgram lowered = assembly::lowerToGlsl(object.program, options);
+    return lowered.ok ? lowered.glsl : object.lowered.glsl;
+}
+
 }  // namespace
 
 std::string GLContext::assemblyFixedFunctionVertexText(const AssemblyProgramObject& fp, std::string& key) {
@@ -569,10 +617,21 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
     for (GLenum plane = 0; plane < 8; ++plane) {
         clip = clip || impl_->state->isEnabled(kFfClipPlane0 + plane);
     }
+    // The units whose shadow lookups read a texture without a depth format
+    // at this draw select a lowering of their own, cached beside the
+    // program's own: a program whose shadow units all hold depth textures
+    // keeps its key and its text.
+    const std::uint64_t vertexPlainShadow =
+        vp != nullptr ? assemblyPlainShadowUnits(vp->program, *impl_->state, *impl_->objects) : 0;
+    const std::uint64_t fragmentPlainShadow =
+        fp != nullptr ? assemblyPlainShadowUnits(fp->program, *impl_->state, *impl_->objects) : 0;
     std::string vertexKey;
     std::string vertexText;
     if (vp != nullptr) {
         vertexKey = "v" + std::to_string(vp->generation) + (clip && vp->program.positionInvariant ? "c" : "");
+        if (vertexPlainShadow != 0) {
+            vertexKey += "p" + std::to_string(vertexPlainShadow);
+        }
     } else {
         vertexText = assemblyFixedFunctionVertexText(*fp, vertexKey);
     }
@@ -580,6 +639,9 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
     std::string fragmentText;
     if (fp != nullptr) {
         fragmentKey = "f" + std::to_string(fp->generation);
+        if (fragmentPlainShadow != 0) {
+            fragmentKey += "p" + std::to_string(fragmentPlainShadow);
+        }
     } else {
         fragmentText = assemblyFixedFunctionFragmentText(fragmentKey);
     }
@@ -600,13 +662,15 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
         assembly.drawPairs.erase(oldest);
     }
     if (vp != nullptr) {
-        vertexText = assemblyVertexStageText(*vp, clip);
+        vertexText = assemblyVertexStageText(*vp, clip, assemblyLoweredText(*vp, vertexPlainShadow));
     }
     if (fp != nullptr) {
-        fragmentText = fp->lowered.glsl;
+        fragmentText = assemblyLoweredText(*fp, fragmentPlainShadow);
     }
     AssemblyDrawPair& pair = assembly.drawPairs[key];
     pair.lastUse = ++assembly.drawUseCounter;
+    pair.vertexPlainShadowUnits = vertexPlainShadow;
+    pair.fragmentPlainShadowUnits = fragmentPlainShadow;
     const bool errorBefore = !impl_->errors.empty();
     if (!vertexText.empty() && !fragmentText.empty()) {
         auto compile = [&](GLenum stage, const std::string& text) -> GLuint {
@@ -871,9 +935,12 @@ bool GLContext::beginAssemblyDrawScope(const char* command, bool& swapped, bool&
         impl_->errors.clear();
     }
     if (std::getenv("APPGL_TRACE_ASSEMBLY_DRAW") != nullptr) {
-        std::fprintf(stderr, "[APPGL assembly-draw] %s program=%u vertex=%s fragment=%s clamp=%d\n", command,
+        std::fprintf(stderr, "[APPGL assembly-draw] %s program=%u vertex=%s fragment=%s clamp=%d "
+                     "plain-shadow-units=0x%llx/0x%llx\n", command,
                      pair->program, vp != nullptr ? "program" : "fixed-function",
-                     fp != nullptr ? "program" : "fixed-function", clampColor);
+                     fp != nullptr ? "program" : "fixed-function", clampColor,
+                     static_cast<unsigned long long>(pair->vertexPlainShadowUnits),
+                     static_cast<unsigned long long>(pair->fragmentPlainShadowUnits));
     }
     // While the stage bindings of GL_EXT_separate_shader_objects decide the
     // draw, the pair is that draw's program in their place.
