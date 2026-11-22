@@ -11412,10 +11412,12 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     // GS path aligned with CTS' four-counter workload.
     r.maxAtomicCounterBindings = 8;
     r.maxAtomicCounterBufferSize = 256;
-    // Lockstep with GLCapabilities.mm.
+    // Lockstep with GLCapabilities.mm (4 buffers / 8 counters in each
+    // tessellation stage).
     r.maxTessControlAtomicCounters = 8;
     r.maxTessControlAtomicCounterBuffers = 4;
-    r.maxTessEvaluationAtomicCounters = 0;
+    r.maxTessEvaluationAtomicCounters = 8;
+    r.maxTessEvaluationAtomicCounterBuffers = 4;
     r.maxGeometryAtomicCounters = 4;
     r.maxGeometryAtomicCounterBuffers = 4;
     r.maxCombinedAtomicCounters = 24;

@@ -8450,10 +8450,10 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 impl_->capabilities->queryInteger(sc.counters, &maxCounters);
                 impl_->capabilities->queryInteger(sc.buffers, &maxBuffers);
             }
-            // A stage whose caps are published as zero still runs counters
-            // on this implementation (the tessellation stages do); the
-            // published number is the defect there, not the program, so the
-            // check stays out of it until the caps say what the stage does.
+            // A stage whose caps read zero is one this context does not
+            // offer (the task and mesh stages without their extension); every
+            // stage it runs publishes what it serves, and the check holds a
+            // program to that.
             if (maxCounters <= 0 && maxBuffers <= 0) continue;
             const char* what = nullptr;
             std::string message;

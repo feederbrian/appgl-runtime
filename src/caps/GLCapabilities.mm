@@ -1584,14 +1584,15 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTERS] = 20;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTER_BUFFERS] = 4;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTERS] = 4;
-    // The control stage runs on the CPU interpreter, which serves counters
-    // through the same buffer map as the vertex pre-pass. The evaluation
-    // stage is served the same way but stays unpublished until the
-    // programs that publishing it makes runnable draw as GL requires.
+    // The control and evaluation stages of a program with a counter run on
+    // the CPU interpreter (the Metal tessellation route binds no counter
+    // buffer, so the draw keeps such a program off it), which serves
+    // counters through the same buffer map as the vertex pre-pass and runs
+    // the evaluation stage once for each tessellated vertex.
     integerLimits_[GL_MAX_TESS_CONTROL_ATOMIC_COUNTER_BUFFERS] = 4;
     integerLimits_[GL_MAX_TESS_CONTROL_ATOMIC_COUNTERS] = 8;
-    integerLimits_[GL_MAX_TESS_EVALUATION_ATOMIC_COUNTER_BUFFERS] = 0;
-    integerLimits_[GL_MAX_TESS_EVALUATION_ATOMIC_COUNTERS] = 0;
+    integerLimits_[GL_MAX_TESS_EVALUATION_ATOMIC_COUNTER_BUFFERS] = 4;
+    integerLimits_[GL_MAX_TESS_EVALUATION_ATOMIC_COUNTERS] = 8;
 
     // Image uniforms — per-stage and combined.
     integerLimits_[GL_MAX_IMAGE_UNITS] = 16;
