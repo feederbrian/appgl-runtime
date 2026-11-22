@@ -1172,6 +1172,14 @@ struct TranslatedDrawInfo {
     // once per draw.
     std::string* pipelineBuildErrorOut = nullptr;
 
+    // Set by the serial encoder when it returns true without encoding
+    // anything: a draw it refuses by name, or one whose primitives assemble
+    // nothing. Such a draw writes no image of the framebuffer, so the caller
+    // records no write for it: the images, their deferred clears and their
+    // row order stay as they were (GL 4.6 core section 17.4.3: a cleared
+    // buffer holds the clear until a fragment writes it).
+    bool encodedNothing = false;
+
     // FBO render target override.  When non-null, encodeTranslatedDraw
     // renders into this texture instead of the default framebuffer's
     // drawable/offscreen texture.  The caller (GLContext::drawArrays etc.)

@@ -16049,6 +16049,14 @@ struct MetalFrameGraph::Impl {
                 return pixelRateResult;
             }
         }
+        // A draw this encoder ends before its render pass without encoding
+        // anything (refused by name, or with primitives that assemble
+        // nothing) says so: the deferred clears of its targets have not been
+        // folded into a pass, and the caller records no write for it.
+        auto endWithoutDrawing = [&info]() {
+            info.encodedNothing = true;
+            return true;
+        };
         DrawSubmitProfileSample profileSample;
         const bool profileDraw = drawSubmitProfile.enabled;
         EncodeSubtimeProfileSample encodeSubtimeSample;
@@ -16109,7 +16117,7 @@ struct MetalFrameGraph::Impl {
             if (((info.mode == GL_QUADS || info.mode == GL_QUAD_STRIP) &&
                  assembledVertices < 4) ||
                 (info.mode == GL_POLYGON && assembledVertices < 3)) {
-                return true;
+                return endWithoutDrawing();
             }
         }
         // GL 4.6 compatibility section 14.6.4: in polygon mode POINT the
@@ -16200,7 +16208,7 @@ struct MetalFrameGraph::Impl {
                     break;
             }
             if (polygonModePointIndices.empty()) {
-                return true;
+                return endWithoutDrawing();
             }
             info.mode = GL_POINTS;
             info.indexCount =
@@ -17005,7 +17013,7 @@ struct MetalFrameGraph::Impl {
             }
             if (refusal != nullptr) {
                 appglReportDepthBoundsRefusal("translated", refusal);
-                return true;
+                return endWithoutDrawing();
             }
             info.fragmentMSL = keepEncodedFragmentVariant(
                 info, std::move(boundsFragmentMSL));
@@ -17101,7 +17109,7 @@ struct MetalFrameGraph::Impl {
                 depthStencilRead.depthUnserved != nullptr
                     ? depthStencilRead.depthUnserved
                     : "depth-read-not-placed");
-            return true;
+            return endWithoutDrawing();
         }
         if (depthBoundsTested) {
             static const bool traceBounds =

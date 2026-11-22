@@ -68036,6 +68036,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
         prepareLazyFboCanonicalClearForTextureGpuWrite(
             texName, "translated-draw-storage-image-write");
     }
+    tdi.encodedNothing = false;
     bool ok = false;
     if (serialDeferredRecordProfile.enabled) {
         // 7K-0 records only after GL-thread hazard/boundary and Phase-2
@@ -68057,6 +68058,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
             rebindSerialDeferredTranslatedDrawForConsume(replayInfo, tdi);
             const auto consumeStart = glDrawProfileNow();
             ok = frameGraph->encodeTranslatedDraw(replayInfo);
+            tdi.encodedNothing = replayInfo.encodedNothing;
             serialDeferredRecordProfile.recordConsumed(
                 glDrawProfileElapsedUs(consumeStart, glDrawProfileNow()));
         } else {
@@ -68070,10 +68072,14 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
     tdi.translatedPlan = nullptr;
     tdi.translatedPlanOut = nullptr;
     tdi.translatedPlanRejectReasonOut = nullptr;
+    // A draw the encoder ended without encoding anything (refused by name,
+    // or with primitives that assemble nothing) ran nothing and wrote
+    // nothing: no write is recorded for it below.
+    const bool drawEncoded = ok && !tdi.encodedNothing;
     // GL_ARB_bindless_texture: the textures whose atomic copies the draw
     // used take the copies' texels back once it has run; a draw that was not
     // encoded ran nothing, and its copies are dropped.
-    if (ok) {
+    if (drawEncoded) {
         returnBindlessAtomicTwins();
     } else {
         bindlessAtomicTwinsInUse.clear();
@@ -68138,7 +68144,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                                glDrawProfileNow());
     }
     const auto postMarkStart = drawPathProfile.enabled ? glDrawProfileNow() : GLDrawProfileTimePoint{};
-    if (ok) {
+    if (drawEncoded) {
         evictRenderPsoTotalCacheIfNeeded();
         GpuResourceWriteSet producerWrites;
         if (drawFboName != 0) {
