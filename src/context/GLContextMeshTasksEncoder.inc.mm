@@ -950,8 +950,11 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             if (tdi.clipOrigin == GL_LOWER_LEFT) {
                 tex->wasFramebufferRenderedTo = true;
                 tex->wasViewportRenderedTo = true;
-                tex->swizzleDirty = true;
             }
+            // Under either clip origin the draw changed the contents a
+            // cached sampling copy of the texture was made from.
+            impl_->markDepthStencilSamplingCopyStale(
+                *tex, it->second.object, "mesh-draw");
         }
     }
     return true;
