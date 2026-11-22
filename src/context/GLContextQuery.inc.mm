@@ -864,6 +864,26 @@ static bool queryDepthClampSeparateState(const GLStateTracker& state,
     return true;
 }
 
+/* GL_EXT_depth_bounds_test: DEPTH_BOUNDS_TEST_EXT, the test's enable
+ * (IsEnabled state that the simple queries answer as well), and
+ * DEPTH_BOUNDS_EXT, zmin and zmax in that order (the extension's New State),
+ * while the extension is advertised; otherwise the names are unknown.
+ * Returns the number of values written, 0 for another name. */
+static int queryDepthBoundsTestState(const GLStateTracker& state, GLenum pname,
+                                     GLdouble values[2]) {
+    if ((pname != GL_DEPTH_BOUNDS_TEST_EXT && pname != GL_DEPTH_BOUNDS_EXT) ||
+        !extensions::extDepthBoundsTestRequested()) {
+        return 0;
+    }
+    if (pname == GL_DEPTH_BOUNDS_TEST_EXT) {
+        values[0] = state.isEnabled(pname) ? 1.0 : 0.0;
+        return 1;
+    }
+    values[0] = state.depthBounds().zmin;
+    values[1] = state.depthBounds().zmax;
+    return 2;
+}
+
 /* GL_NV_alpha_to_coverage_dither_control: ALPHA_TO_COVERAGE_DITHER_MODE_NV,
  * an enumerated value of the multisample state (the extension's addition to
  * table 23.11), while the extension is advertised; otherwise the name is
@@ -1000,6 +1020,20 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         if (data != nullptr &&
             queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
             data[0] = depthClampPlane != 0.0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
+    {
+        // GL_EXT_depth_bounds_test's enable and bounds.
+        GLdouble depthBounds[2] = {0.0, 0.0};
+        const int depthBoundsCount =
+            data != nullptr
+                ? queryDepthBoundsTestState(*impl_->state, pname, depthBounds)
+                : 0;
+        if (depthBoundsCount > 0) {
+            for (int i = 0; i < depthBoundsCount; ++i) {
+                data[i] = depthBounds[i] != 0.0 ? GL_TRUE : GL_FALSE;
+            }
             return true;
         }
     }
@@ -1305,6 +1339,23 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         if (data != nullptr &&
             queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
             data[0] = static_cast<GLint>(depthClampPlane);
+            return true;
+        }
+    }
+    {
+        // GL_EXT_depth_bounds_test's enable and bounds.
+        // A floating-point value is rounded to the nearest integer (GL 4.6
+        // core section 2.2.2: the bounds are not among the values mapped as
+        // DepthRange values are).
+        GLdouble depthBounds[2] = {0.0, 0.0};
+        const int depthBoundsCount =
+            data != nullptr
+                ? queryDepthBoundsTestState(*impl_->state, pname, depthBounds)
+                : 0;
+        if (depthBoundsCount > 0) {
+            for (int i = 0; i < depthBoundsCount; ++i) {
+                data[i] = static_cast<GLint>(std::lround(depthBounds[i]));
+            }
             return true;
         }
     }
@@ -2005,6 +2056,21 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         }
     }
     {
+        // GL_EXT_depth_bounds_test's enable and bounds.
+        // Rounded to the nearest integer, as by GetIntegerv.
+        GLdouble depthBounds[2] = {0.0, 0.0};
+        const int depthBoundsCount =
+            data != nullptr
+                ? queryDepthBoundsTestState(*impl_->state, pname, depthBounds)
+                : 0;
+        if (depthBoundsCount > 0) {
+            for (int i = 0; i < depthBoundsCount; ++i) {
+                data[i] = static_cast<GLint64>(std::llround(depthBounds[i]));
+            }
+            return true;
+        }
+    }
+    {
         // GL_NV_alpha_to_coverage_dither_control's dither mode.
         GLdouble ditherMode = 0.0;
         if (data != nullptr &&
@@ -2560,6 +2626,20 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
         }
     }
     {
+        // GL_EXT_depth_bounds_test's enable and bounds.
+        GLdouble depthBounds[2] = {0.0, 0.0};
+        const int depthBoundsCount =
+            data != nullptr
+                ? queryDepthBoundsTestState(*impl_->state, pname, depthBounds)
+                : 0;
+        if (depthBoundsCount > 0) {
+            for (int i = 0; i < depthBoundsCount; ++i) {
+                data[i] = static_cast<GLfloat>(depthBounds[i]);
+            }
+            return true;
+        }
+    }
+    {
         // GL_NV_alpha_to_coverage_dither_control's dither mode.
         GLdouble ditherMode = 0.0;
         if (data != nullptr &&
@@ -2852,6 +2932,20 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         if (data != nullptr &&
             queryDepthClampSeparateState(*impl_->state, pname, depthClampPlane)) {
             data[0] = depthClampPlane;
+            return true;
+        }
+    }
+    {
+        // GL_EXT_depth_bounds_test's enable and bounds.
+        GLdouble depthBounds[2] = {0.0, 0.0};
+        const int depthBoundsCount =
+            data != nullptr
+                ? queryDepthBoundsTestState(*impl_->state, pname, depthBounds)
+                : 0;
+        if (depthBoundsCount > 0) {
+            for (int i = 0; i < depthBoundsCount; ++i) {
+                data[i] = depthBounds[i];
+            }
             return true;
         }
     }

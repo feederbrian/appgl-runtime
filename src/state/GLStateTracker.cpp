@@ -696,6 +696,16 @@ const GLDepthRangeState& GLStateTracker::depthRange() const {
     return depthRange_;
 }
 
+void GLStateTracker::setDepthBounds(GLdouble zmin, GLdouble zmax) {
+    depthBounds_.zmin = zmin;
+    depthBounds_.zmax = zmax;
+    markDirty(DirtyBit::DepthStencilState);
+}
+
+const GLDepthBoundsState& GLStateTracker::depthBounds() const {
+    return depthBounds_;
+}
+
 // --- Per-viewport-index state (GL 4.1 ARB_viewport_array) ---
 
 void GLStateTracker::setViewportIndexed(GLuint index, GLfloat x, GLfloat y, GLfloat w, GLfloat h) {
@@ -1417,6 +1427,7 @@ std::uint32_t dirtyBitsForCap(GLenum cap) {
             return static_cast<std::uint32_t>(DB::BlendState);
         case GL_DEPTH_TEST:
         case GL_STENCIL_TEST:
+        case GL_DEPTH_BOUNDS_TEST_EXT:
             return static_cast<std::uint32_t>(DB::DepthStencilState);
         case GL_CULL_FACE:
         case GL_POLYGON_OFFSET_FILL:

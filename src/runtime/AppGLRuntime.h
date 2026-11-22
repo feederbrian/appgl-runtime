@@ -657,6 +657,8 @@ void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint 
 void APIENTRY glEvaluateDepthValuesARB(void);
 // GL_EXT_window_rectangles (1 function)
 void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint* box);
+// GL_EXT_depth_bounds_test (1 function)
+void APIENTRY glDepthBoundsEXT(GLclampd zmin, GLclampd zmax);
 // GL_ARB_shader_objects generic object commands (6 functions)
 void APIENTRY glDeleteObjectARB(GLhandleARB obj);
 GLhandleARB APIENTRY glGetHandleARB(GLenum pname);

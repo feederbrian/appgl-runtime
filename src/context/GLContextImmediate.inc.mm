@@ -4990,6 +4990,14 @@ void GLContext::pushAttribCompat(GLbitfield mask) {
         snapshot.hasWindowRectangles = true;
         snapshot.windowRectangles = impl_->windowRectangles;
     }
+    if ((mask & (GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT)) != 0) {
+        snapshot.hasDepthBoundsTest = true;
+        snapshot.depthBoundsTest = impl_->state->isEnabled(GL_DEPTH_BOUNDS_TEST_EXT);
+    }
+    if ((mask & GL_DEPTH_BUFFER_BIT) != 0) {
+        snapshot.hasDepthBounds = true;
+        snapshot.depthBounds = impl_->state->depthBounds();
+    }
     if ((mask & GL_TRANSFORM_BIT) != 0) {
         snapshot.hasClipControl = true;
         snapshot.clipOrigin = impl_->state->clipOrigin();
@@ -5051,6 +5059,13 @@ void GLContext::popAttribCompat() {
     }
     if (snapshot.hasWindowRectangles) {
         impl_->windowRectangles = snapshot.windowRectangles;
+    }
+    if (snapshot.hasDepthBoundsTest) {
+        setEnabled(GL_DEPTH_BOUNDS_TEST_EXT, snapshot.depthBoundsTest);
+    }
+    if (snapshot.hasDepthBounds) {
+        impl_->state->setDepthBounds(snapshot.depthBounds.zmin,
+                                     snapshot.depthBounds.zmax);
     }
 }
 

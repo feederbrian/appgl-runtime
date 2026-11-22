@@ -1737,6 +1737,16 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_window_rectangles",
         ("appgl::extensions", "extWindowRectanglesRequested"),
     ),
+    # GL_EXT_depth_bounds_test (its New Procedures and Functions): the
+    # bounds of the depth bounds test, behind the extension's own launch
+    # flag (src/extensions/ExtensionAdvertising.h).
+    (
+        "glDepthBoundsEXT",
+        "void",
+        "GLclampd zmin, GLclampd zmax",
+        "GL_EXT_depth_bounds_test",
+        ("appgl::extensions", "extDepthBoundsTestRequested"),
+    ),
 ]
 
 # Commands of an extension that are another command of the runtime under the
@@ -2023,6 +2033,9 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_WINDOW_RECTANGLE_MODE_EXT", "0x8F13"),
     ("GL_MAX_WINDOW_RECTANGLES_EXT", "0x8F14"),
     ("GL_NUM_WINDOW_RECTANGLES_EXT", "0x8F15"),
+    # GL_EXT_depth_bounds_test: the test's enable and its bounds.
+    ("GL_DEPTH_BOUNDS_TEST_EXT", "0x8890"),
+    ("GL_DEPTH_BOUNDS_EXT", "0x8891"),
 ]
 
 # Fixed-function entry points whose silent-stub bodies in

@@ -279,6 +279,39 @@ void GLContext::setDepthRange(GLdouble nearValue, GLdouble farValue) {
     impl_->state->setDepthRange(nearValue, farValue);
 }
 
+// GL_EXT_depth_bounds_test: DepthBoundsEXT(zmin, zmax), the extension's
+// section 4.1.X. Each bound is of type clampd, clamped to [0, 1] (GL 4.6
+// core table 2.2), and the check follows the conversion (section 2.2.1):
+// zmin greater than zmax is INVALID_VALUE and leaves the bounds as they
+// were. A rendering state command, compiled into a display list under
+// construction and checked when the list executes (compatibility section
+// 21.4); inside Begin and End it is INVALID_OPERATION.
+bool GLContext::setDepthBounds(GLdouble zmin, GLdouble zmax) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([zmin, zmax](GLContext& replayContext) {
+            replayContext.setDepthBounds(zmin, zmax);
+        })) {
+        return true;
+    }
+    if (impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, "glDepthBoundsEXT",
+                  "cannot be called inside glBegin/glEnd");
+        return false;
+    }
+    auto clampd = [](GLdouble value) {
+        return value != value ? 0.0 : std::clamp(value, 0.0, 1.0);
+    };
+    const GLdouble lower = clampd(zmin);
+    const GLdouble upper = clampd(zmax);
+    if (lower > upper) {
+        pushError(GL_INVALID_VALUE, "glDepthBoundsEXT",
+                  "zmin is greater than zmax");
+        return false;
+    }
+    impl_->state->setDepthBounds(lower, upper);
+    return true;
+}
+
 #elif defined(APPGL_GLCONTEXT_STATE_VIEWPORT_ARRAY)
 static bool viewportArraySpanSafeForDisplayListPayloadCapture(GLCapabilities* caps, GLuint first, GLsizei count) {
     if (count < 0) {

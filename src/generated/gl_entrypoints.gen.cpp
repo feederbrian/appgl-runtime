@@ -7231,3 +7231,12 @@ extern "C" void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glWindowRectanglesEXT, "glWindowRectanglesEXT");
 }
+
+extern "C" void APIENTRY glDepthBoundsEXT(GLclampd zmin, GLclampd zmax) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDepthBoundsEXT, "glDepthBoundsEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glDepthBoundsEXT) {
+        fn(zmin, zmax);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDepthBoundsEXT, "glDepthBoundsEXT");
+}

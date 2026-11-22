@@ -1179,6 +1179,13 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     coverage.markImplemented(FunctionId::glWindowRectanglesEXT,
                              "GL_EXT_window_rectangles command.");
 
+    // GL_EXT_depth_bounds_test. appglGetProcAddress resolves its command only
+    // while the extension is requested at launch
+    // (extensions::extDepthBoundsTestRequested).
+    dispatch.glDepthBoundsEXT = &impl::glDepthBoundsEXT;
+    coverage.markImplemented(FunctionId::glDepthBoundsEXT,
+                             "GL_EXT_depth_bounds_test command.");
+
     // GL_ARB_vertex_program / GL_ARB_fragment_program program objects.
     // appglGetProcAddress resolves them while either extension is requested
     // (extensions::assemblyProgramCommandsRequested).

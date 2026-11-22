@@ -43,6 +43,13 @@ struct GLDepthRangeState {
     GLdouble farValue = 1.0;
 };
 
+// GL_EXT_depth_bounds_test: the bounds DepthBoundsEXT sets, each in [0, 1],
+// zmin no greater than zmax; initially 0 and 1.
+struct GLDepthBoundsState {
+    GLdouble zmin = 0.0;
+    GLdouble zmax = 1.0;
+};
+
 enum class GLClearColorType {
     Float,
     SignedInteger,
@@ -162,6 +169,14 @@ struct GLTextureUnitState {
 #define GL_DEPTH_CLAMP_FAR_AMD 0x901F
 #endif
 
+// GL_EXT_depth_bounds_test's enable and bounds.
+#ifndef GL_DEPTH_BOUNDS_TEST_EXT
+#define GL_DEPTH_BOUNDS_TEST_EXT 0x8890
+#endif
+#ifndef GL_DEPTH_BOUNDS_EXT
+#define GL_DEPTH_BOUNDS_EXT 0x8891
+#endif
+
 struct GLPixelStoreState {
     GLint packSwapBytes = GL_FALSE;
     GLint packLsbFirst = GL_FALSE;
@@ -216,6 +231,11 @@ public:
 
     void setDepthRange(GLdouble nearValue, GLdouble farValue);
     const GLDepthRangeState& depthRange() const;
+
+    // GL_EXT_depth_bounds_test: DepthBoundsEXT's bounds, set as given (the
+    // command clamps and checks them).
+    void setDepthBounds(GLdouble zmin, GLdouble zmax);
+    const GLDepthBoundsState& depthBounds() const;
 
     // Per-viewport-index state (GL 4.1 ARB_viewport_array).
     static constexpr std::size_t kMaxViewports = 16;
@@ -530,6 +550,7 @@ private:
 
     GLViewportState viewport_;
     GLDepthRangeState depthRange_;
+    GLDepthBoundsState depthBounds_;
     GLClearState clear_;
     GLScissorState scissor_;
     // Per-viewport-index arrays for GL 4.1.

@@ -44505,6 +44505,12 @@ fragment float4 appgl_scaled_resolve_array_fs(
         // (its issue 20).
         bool hasWindowRectangles = false;
         WindowRectangles windowRectangles;
+        // GL_EXT_depth_bounds_test's New State: the enable belongs to
+        // ENABLE_BIT and DEPTH_BUFFER_BIT, the bounds to DEPTH_BUFFER_BIT.
+        bool hasDepthBoundsTest = false;
+        bool depthBoundsTest = false;
+        bool hasDepthBounds = false;
+        GLDepthBoundsState depthBounds;
     };
     std::vector<CompatAttribSnapshot> compatAttribStack;
     // One client attribute stack entry (GL 4.6 compatibility 21.6).

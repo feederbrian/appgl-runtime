@@ -7287,6 +7287,15 @@
       "firstPassingTestId": "",
       "firstPassingBenchmarkId": "",
       "notes": ""
+    },
+    {
+      "name": "glDepthBoundsEXT",
+      "subsystem": "context and state",
+      "introducedVersion": "GL_EXT_depth_bounds_test",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
     }
   ]
 }

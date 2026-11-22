@@ -83,6 +83,8 @@ public:
     void setViewport(GLint x, GLint y, GLsizei width, GLsizei height);
     void setScissor(GLint x, GLint y, GLsizei width, GLsizei height);
     void setDepthRange(GLdouble nearValue, GLdouble farValue);
+    // GL_EXT_depth_bounds_test: DepthBoundsEXT; false after an error.
+    bool setDepthBounds(GLdouble zmin, GLdouble zmax);
 
     // Per-viewport-index state (GL 4.1 ARB_viewport_array).
     void setViewportIndexed(GLuint index, GLfloat x, GLfloat y, GLfloat w, GLfloat h);

@@ -129,6 +129,17 @@ bool arbDepthClampRequested();
 // tokens with INVALID_ENUM.
 bool amdDepthClampSeparateRequested();
 
+// GL_EXT_depth_bounds_test: the depth bounds test, in either profile:
+// while DEPTH_BOUNDS_TEST_EXT is enabled a fragment is discarded where the
+// depth the framebuffer holds at the fragment's position lies outside the
+// bounds DepthBoundsEXT sets (DEPTH_BOUNDS_EXT). False unless
+// APPGL_ADVERTISE_EXT_DEPTH_BOUNDS_TEST=1: while it is false the name is not
+// advertised, its shading-language macro is undefined and its directive
+// unknown, Enable, Disable, IsEnabled and the Get commands refuse the two
+// tokens with INVALID_ENUM, and appglGetProcAddress returns null for
+// DepthBoundsEXT, which returns at once through its exported symbol.
+bool extDepthBoundsTestRequested();
+
 // GL_KHR_texture_compression_astc_sliced_3d: three-dimensional images of the
 // LDR profile's ASTC formats, each image of a level a slice of
 // two-dimensional blocks (CompressedTexImage3D with target TEXTURE_3D), on a

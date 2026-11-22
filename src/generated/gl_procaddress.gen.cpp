@@ -1310,6 +1310,10 @@ bool bindlessTextureRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool extDepthBoundsTestRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool extExternalObjectsRequested();
 }  // namespace appgl::extensions
 
@@ -3297,6 +3301,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glDeleteObjectARB", reinterpret_cast<AppGLProc>(&::glDeleteObjectARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glDeleteProgramsARB", reinterpret_cast<AppGLProc>(&::glDeleteProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glDeleteSemaphoresEXT", reinterpret_cast<AppGLProc>(&::glDeleteSemaphoresEXT), &appgl::extensions::extSemaphoreRequested},
+    {"glDepthBoundsEXT", reinterpret_cast<AppGLProc>(&::glDepthBoundsEXT), &appgl::extensions::extDepthBoundsTestRequested},
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glEvaluateDepthValuesARB", reinterpret_cast<AppGLProc>(&::glEvaluateDepthValuesARB), &appgl::extensions::arbSampleLocationsRequested},

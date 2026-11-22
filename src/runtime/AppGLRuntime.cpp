@@ -680,6 +680,10 @@ bool isValidEnableCap(GLenum cap) {
         case 0x901E:  // DEPTH_CLAMP_NEAR_AMD
         case 0x901F:  // DEPTH_CLAMP_FAR_AMD
             return extensions::amdDepthClampSeparateRequested();
+        // EXT_depth_bounds_test: the depth bounds test, initially disabled,
+        // while the extension is advertised.
+        case 0x8890:  // DEPTH_BOUNDS_TEST_EXT
+            return extensions::extDepthBoundsTestRequested();
         default:
             return false;
     }
@@ -13700,6 +13704,21 @@ void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint* box
     if (ctx->setWindowRectangles(mode, count, box)) {
         markStateFunction(FunctionId::glWindowRectanglesEXT,
                           "WindowRectanglesEXT sets the window rectangles.");
+    }
+}
+// GL_EXT_depth_bounds_test: the bounds of the depth bounds test
+// (GLContextState.inc.mm). appglGetProcAddress resolves the command only
+// while extensions::extDepthBoundsTestRequested() is true; while it is false
+// a call through the exported symbol returns at once.
+void APIENTRY glDepthBoundsEXT(GLclampd zmin, GLclampd zmax) {
+    if (!extensions::extDepthBoundsTestRequested()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glDepthBoundsEXT");
+    if (!ctx) return;
+    if (ctx->setDepthBounds(zmin, zmax)) {
+        markStateFunction(FunctionId::glDepthBoundsEXT,
+                          "DepthBoundsEXT sets the depth bounds.");
     }
 }
 void APIENTRY glGetQueryBufferObjectiv(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {

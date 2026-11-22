@@ -391,6 +391,12 @@ void seedBaseExtensions(RegistryState& state) {
     if (amdDepthClampSeparateRequested()) {
         appendExtensionIfMissing(state, "GL_AMD_depth_clamp_separate");
     }
+    // GL_EXT_depth_bounds_test, in either profile, while its flag is on: a
+    // fragment's discard by the depth the framebuffer holds at its position.
+    // The shading-language macro and directive follow the name.
+    if (extDepthBoundsTestRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_depth_bounds_test");
+    }
     // GL_ARB_vertex_array_bgra and GL_EXT_vertex_array_bgra, in either
     // profile, each while its own flag is on: BGRA as the size of the
     // generic and colour arrays is core from GL 3.2.

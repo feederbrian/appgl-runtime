@@ -814,6 +814,7 @@ enum class FunctionId : std::size_t {
     glWaitSemaphoreEXT,
     glSignalSemaphoreEXT,
     glWindowRectanglesEXT,
+    glDepthBoundsEXT,
     Count,
 };
 
@@ -1634,6 +1635,7 @@ inline constexpr GLFunctionMetadata kGLFunctionMetadata[] = {
     {FunctionId::glWaitSemaphoreEXT, "glWaitSemaphoreEXT", "queries and sync", "GL_EXT_semaphore"},
     {FunctionId::glSignalSemaphoreEXT, "glSignalSemaphoreEXT", "queries and sync", "GL_EXT_semaphore"},
     {FunctionId::glWindowRectanglesEXT, "glWindowRectanglesEXT", "context and state", "GL_EXT_window_rectangles"},
+    {FunctionId::glDepthBoundsEXT, "glDepthBoundsEXT", "context and state", "GL_EXT_depth_bounds_test"},
 };
 
 inline constexpr std::size_t kGLFunctionCount = static_cast<std::size_t>(FunctionId::Count);
