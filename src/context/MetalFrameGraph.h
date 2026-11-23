@@ -327,6 +327,12 @@ inline std::uint8_t appglDepthClampClippedPlane(bool clampNear, bool clampFar) {
 // limited rate (MetalFrameGraph.mm). Nothing of the draw is drawn.
 void appglReportDepthBoundsRefusal(const char* route, const char* reason);
 
+// GL_NV_viewport_swizzle: names, on stderr, a draw whose viewports swizzle
+// the positions it sends that a route cannot swizzle and refuses (route: the
+// route; reason: why), at a limited rate (MetalFrameGraph.mm). Nothing of the
+// draw is drawn.
+void appglReportViewportSwizzleRefusal(const char* route, const char* reason);
+
 // Describes a single draw call. Phase A Group 7 delivers a minimal draw path:
 // one vertex attribute (vec3 position at attribute 0) and one fragment uniform
 // (vec4 color). Later groups extend this to cover the full vertex/fragment
@@ -818,6 +824,9 @@ struct TranslatedDrawInfo {
     // framebuffer object (the initial state, which passes every fragment,
     // for a draw into the default framebuffer).
     WindowRectangles windowRectangles;
+    // GL_NV_viewport_swizzle: the swizzle of each viewport, applied to the
+    // positions the draw's last vertex processing stage hands on.
+    ViewportSwizzle viewportSwizzle;
     // GL 4.6 core section 13.7: the client-defined clip half-spaces enabled
     // through CLIP_DISTANCEi, bit i for half-space i. Metal clips by every
     // element of a vertex function's clip distance array, so a draw whose
@@ -1847,6 +1856,9 @@ struct MetalTessDrawInfo {
     DrawSampleLocations sampleLocations;
     // GL_EXT_window_rectangles: as TranslatedDrawInfo::windowRectangles.
     WindowRectangles windowRectangles;
+    // GL_NV_viewport_swizzle: as TranslatedDrawInfo::viewportSwizzle, for
+    // the positions of the evaluation stage.
+    ViewportSwizzle viewportSwizzle;
 
     bool depthTestEnabled = false;
     GLenum depthFunc = GL_LESS;

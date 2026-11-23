@@ -962,6 +962,17 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
                                            bool viewportArrayBound = false,
                                            float fixedPointSize = 1.0f);
 
+// GL_NV_viewport_swizzle: swizzles the clip coordinates of each vertex of the
+// payload synthesisePassThroughVertexMSL reads (its first four floats) as the
+// viewport its viewport index names swizzles them: viewport 0's when no stage
+// wrote gl_ViewportIndex, the last viewport's for an index past it, and
+// viewport 0's for a negative one, as the pass-through function selects the
+// viewport. `codes` holds each viewport's four values as ViewportSwizzle
+// (src/context/MetalFrameGraph.h) holds them.
+void applyViewportSwizzleToReplay(
+    EmulatedDraw& draw,
+    const std::array<std::array<std::uint8_t, 4>, 16>& codes);
+
 // Post-process the fragment shader MSL that SPIRV-Cross produced
 // for a GS-emulated program so it reads the GS-supplied
 // gl_PrimitiveID override from a flat user varying instead of

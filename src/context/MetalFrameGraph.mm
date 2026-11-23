@@ -4839,6 +4839,337 @@ static bool translatedDrawTakesClipControlEpilogue(
         (info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE);
 }
 
+// GL_NV_viewport_swizzle (the extension's section 13.X): each primitive sent
+// to a viewport has the viewport's swizzle applied to its clip coordinates,
+// after transform feedback and before clipping and perspective division. A
+// vertex text writes the clip coordinates its stage hands on and then, before
+// each return of its entry function, the statements that map them to Metal's
+// clip volume and window rows for the window coordinates of sections 13.7,
+// 13.8 and 13.8.1: the depth mapping of the NEGATIVE_ONE_TO_ONE mode
+// (kClipSpaceDepthMarker), the UPPER_LEFT origin's negation
+// (kClipSpaceUpperLeftMarker) and the draw-time Y sign. The swizzle comes
+// before all of them. A text whose [[viewport_array_index]] output selects
+// the viewport takes the swizzle of the viewport its vertex names (the last
+// one for an index past MAX_VIEWPORTS, whose transformation section 13.6.1
+// leaves undefined), and every other text viewport 0's. Transform feedback
+// is captured apart from the vertex function that is drawn, so it records
+// the coordinates the stage wrote.
+static constexpr const char kViewportSwizzleMarker[] =
+    "// Apply the viewport swizzle";
+
+// Whether a line of a vertex text is a statement of the clip-space epilogue
+// that follows the stage's own writes of its position.
+static bool vertexMslLineIsClipSpaceEpilogue(const std::string& msl,
+                                             std::size_t lineBegin,
+                                             std::size_t lineEnd)
+{
+    const std::string line = msl.substr(lineBegin, lineEnd - lineBegin);
+    return line.find(kClipSpaceDepthMarker) != std::string::npos ||
+           line.find(kClipSpaceUpperLeftMarker) != std::string::npos ||
+           line.find("*= _appgl_ClipControlYSign;") != std::string::npos;
+}
+
+// The block written before the line at `indent` that swizzles `position` (the
+// vertex's [[position]] member, "out.gl_Position"): by the swizzle every
+// viewport takes when `viewportIndex` is empty or the swizzle is the same for
+// every viewport, else by the swizzle of the viewport `viewportIndex` names.
+static std::string viewportSwizzleBlock(const ViewportSwizzle& swizzle,
+                                        const std::string& position,
+                                        const std::string& viewportIndex,
+                                        const std::string& indent)
+{
+    std::string block = std::string("{       ") + kViewportSwizzleMarker + "\n";
+    block += indent + "    const float4 _appglVpsIn = " + position + ";\n";
+    if (viewportIndex.empty() || swizzle.uniform()) {
+        static constexpr const char kComponent[] = "xyzw";
+        std::string value = "float4(";
+        for (std::size_t c = 0; c < 4; ++c) {
+            const std::uint8_t code = swizzle.codes[0][c];
+            value += c == 0 ? "" : ", ";
+            value += (code & 1u) != 0 ? "-_appglVpsIn." : "_appglVpsIn.";
+            value += kComponent[code >> 1];
+        }
+        block += indent + "    " + position + " = " + value + ");\n";
+    } else {
+        std::string words;
+        char word[16];
+        for (std::size_t v = 0; v < ViewportSwizzle::kViewports; ++v) {
+            std::snprintf(word, sizeof(word), "%s0x%03Xu", v == 0 ? "" : ", ",
+                          static_cast<unsigned>(swizzle.word(v)));
+            words += word;
+        }
+        block += indent + "    const uint _appglVpsWords[16] = {" + words + "};\n";
+        block += indent + "    const uint _appglVpsWord = _appglVpsWords[min(uint(" +
+                 viewportIndex + "), 15u)];\n";
+        block += indent + "    float4 _appglVpsOut = _appglVpsIn;\n";
+        block += indent + "    for (uint _appglVpsC = 0u; _appglVpsC < 4u; ++_appglVpsC) {\n";
+        block += indent + "        const uint _appglVpsCode = (_appglVpsWord >> (3u * _appglVpsC)) & 7u;\n";
+        block += indent + "        const float _appglVpsValue = _appglVpsIn[_appglVpsCode >> 1u];\n";
+        block += indent + "        _appglVpsOut[_appglVpsC] = (_appglVpsCode & 1u) != 0u ? -_appglVpsValue : _appglVpsValue;\n";
+        block += indent + "    }\n";
+        block += indent + "    " + position + " = _appglVpsOut;\n";
+    }
+    block += indent + "}\n" + indent;
+    return block;
+}
+
+// The member of an output structure that carries `attribute` ("[[position",
+// "[[viewport_array_index]]") in `msl` from `from` on: the identifier before
+// the attribute; empty when there is none.
+static std::string vertexMslMemberWithAttribute(const std::string& msl,
+                                                const char* attribute,
+                                                std::size_t from = 0,
+                                                std::size_t to = std::string::npos)
+{
+    const std::size_t length = std::strlen(attribute);
+    for (std::size_t at = msl.find(attribute, from);
+         at != std::string::npos && at < to && at + length <= msl.size();
+         at = msl.find(attribute, at + 1)) {
+        if (attribute[length - 1] != ']' &&
+            (at + length >= msl.size() ||
+             (msl[at + length] != ']' && msl[at + length] != ','))) {
+            continue;
+        }
+        std::size_t end = at;
+        while (end > 0 && msl[end - 1] == ' ') {
+            --end;
+        }
+        std::size_t begin = end;
+        while (begin > 0 &&
+               (std::isalnum(static_cast<unsigned char>(msl[begin - 1])) ||
+                msl[begin - 1] == '_')) {
+            --begin;
+        }
+        if (begin < end) {
+            return msl.substr(begin, end - begin);
+        }
+    }
+    return std::string();
+}
+
+// The vertex text (a vertex function, or the post-tessellation vertex
+// function of an evaluation stage) with the swizzle block written before the
+// clip-space epilogue of each `return out;` of its entry function. An empty
+// string when the swizzle changes no position the text can send (*declined
+// null), and when its entry function, its [[position]] output or a return
+// that begins its line is not found (*declined names which).
+static std::string translatedVertexMslWithViewportSwizzle(
+    const std::string& vertexMSL,
+    const ViewportSwizzle& swizzle,
+    const char** declined)
+{
+    *declined = nullptr;
+    const std::string viewportIndex =
+        vertexMslMemberWithAttribute(vertexMSL, "[[viewport_array_index]]");
+    if (viewportIndex.empty() ? swizzle.identityAt(0) : !swizzle.active()) {
+        return std::string();
+    }
+    if (vertexMSL.find(kViewportSwizzleMarker) != std::string::npos) {
+        *declined = "swizzled-twice";
+        return std::string();
+    }
+    const std::string position =
+        vertexMslMemberWithAttribute(vertexMSL, "[[position");
+    std::size_t bodyBegin = std::string::npos;
+    std::size_t bodyEnd = std::string::npos;
+    if (position.empty()) {
+        // A function that hands on no position draws nothing to swizzle.
+        return std::string();
+    }
+    if (!translatedVertexMslEntryBody(vertexMSL, bodyBegin, bodyEnd)) {
+        *declined = "no-entry-function";
+        return std::string();
+    }
+    const std::string field = "out." + position;
+    const std::string index = viewportIndex.empty() ? std::string()
+                                                    : "out." + viewportIndex;
+    std::string rewritten;
+    rewritten.reserve(vertexMSL.size() + 1024);
+    std::size_t copied = 0;
+    bool inserted = false;
+    for (std::size_t at = vertexMSL.find("return out;", bodyBegin);
+         at != std::string::npos && at < bodyEnd;
+         at = vertexMSL.find("return out;", at + 1)) {
+        const std::size_t newline = vertexMSL.rfind('\n', at);
+        std::size_t lineBegin = newline == std::string::npos ? 0 : newline + 1;
+        if (vertexMSL.substr(lineBegin, at - lineBegin)
+                .find_first_not_of(" \t") != std::string::npos) {
+            *declined = "return-form";
+            return std::string();
+        }
+        // The first line of the epilogue run that ends at this return.
+        while (lineBegin > bodyBegin + 1) {
+            const std::size_t previousEnd = lineBegin - 1;
+            const std::size_t previousNewline =
+                vertexMSL.rfind('\n', previousEnd - 1);
+            const std::size_t previousBegin =
+                previousNewline == std::string::npos ? 0 : previousNewline + 1;
+            if (!vertexMslLineIsClipSpaceEpilogue(vertexMSL, previousBegin,
+                                                  previousEnd)) {
+                break;
+            }
+            lineBegin = previousBegin;
+        }
+        std::size_t statement = lineBegin;
+        while (statement < at &&
+               (vertexMSL[statement] == ' ' || vertexMSL[statement] == '\t')) {
+            ++statement;
+        }
+        const std::string indent =
+            vertexMSL.substr(lineBegin, statement - lineBegin);
+        rewritten.append(vertexMSL, copied, statement - copied);
+        rewritten += viewportSwizzleBlock(swizzle, field, index, indent);
+        copied = statement;
+        inserted = true;
+    }
+    if (!inserted) {
+        *declined = "no-return";
+        return std::string();
+    }
+    rewritten.append(vertexMSL, copied, std::string::npos);
+    return rewritten;
+}
+
+// The mesh function with the swizzle block written after the statement that
+// copies the position of each vertex it hands over
+// (`spvMesh.set_vertex(<index>, <vertex>);`, see
+// meshTasksMslWithClipControlEpilogue), ahead of that vertex's clip-space
+// epilogue: the mesh stage is the last vertex processing stage. Its viewport
+// index is a primitive's, which a vertex several primitives share cannot
+// follow, so a text that writes one is declined unless every viewport takes
+// the same swizzle. An empty string as translatedVertexMslWithViewportSwizzle
+// returns one.
+static std::string meshTasksMslWithViewportSwizzle(
+    const std::string& meshMSL,
+    const ViewportSwizzle& swizzle,
+    const char** declined)
+{
+    *declined = nullptr;
+    const bool selects =
+        meshMSL.find("[[viewport_array_index]]") != std::string::npos;
+    if (selects ? !swizzle.active() : swizzle.identityAt(0)) {
+        return std::string();
+    }
+    if (selects && !swizzle.uniform()) {
+        *declined = "viewport-of-a-primitive";
+        return std::string();
+    }
+    if (meshMSL.find(kViewportSwizzleMarker) != std::string::npos) {
+        *declined = "swizzled-twice";
+        return std::string();
+    }
+    auto identifierChar = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+    };
+    // V, and the member of V that carries [[position]].
+    static constexpr const char kMeshType[] = "using spvMesh_t = mesh<";
+    const std::size_t meshType = meshMSL.find(kMeshType);
+    std::size_t typeEnd = meshType == std::string::npos
+        ? std::string::npos
+        : meshType + sizeof(kMeshType) - 1;
+    while (typeEnd != std::string::npos && typeEnd < meshMSL.size() &&
+           identifierChar(meshMSL[typeEnd])) {
+        ++typeEnd;
+    }
+    const std::size_t typeBegin = meshType == std::string::npos
+        ? std::string::npos
+        : meshType + sizeof(kMeshType) - 1;
+    if (meshType == std::string::npos || typeEnd == typeBegin) {
+        *declined = "no-mesh-type";
+        return std::string();
+    }
+    const std::string vertexStruct =
+        "struct " + meshMSL.substr(typeBegin, typeEnd - typeBegin) + "\n";
+    const std::size_t structAt = meshMSL.find(vertexStruct);
+    const std::size_t structOpen = structAt == std::string::npos
+        ? std::string::npos
+        : meshMSL.find('{', structAt);
+    const std::size_t structClose = structOpen == std::string::npos
+        ? std::string::npos
+        : meshMSL.find("};", structOpen);
+    const std::string position = structClose == std::string::npos
+        ? std::string()
+        : vertexMslMemberWithAttribute(meshMSL, "[[position", structOpen,
+                                       structClose);
+    if (position.empty()) {
+        *declined = "no-position-output";
+        return std::string();
+    }
+    static constexpr const char kSetVertex[] = "spvMesh.set_vertex(";
+    std::string rewritten;
+    rewritten.reserve(meshMSL.size() + 512);
+    std::size_t copied = 0;
+    std::size_t previousHandover = 0;
+    bool inserted = false;
+    for (std::size_t at = meshMSL.find(kSetVertex); at != std::string::npos;
+         at = meshMSL.find(kSetVertex, at + 1)) {
+        const std::size_t comma = meshMSL.find(',', at);
+        const std::size_t close = meshMSL.find(')', at);
+        if (comma == std::string::npos || close == std::string::npos ||
+            comma > close) {
+            *declined = "handover-form";
+            return std::string();
+        }
+        std::size_t valueBegin = comma + 1;
+        while (valueBegin < close && meshMSL[valueBegin] == ' ') {
+            ++valueBegin;
+        }
+        const std::string field =
+            meshMSL.substr(valueBegin, close - valueBegin) + "." + position;
+        // The last line from the previous handover on that assigns the
+        // whole position: `<field> = ...;` at the start of its line.
+        std::size_t copyLine = std::string::npos;
+        for (std::size_t line = meshMSL.find(field + " = ", previousHandover);
+             line != std::string::npos && line < at;
+             line = meshMSL.find(field + " = ", line + 1)) {
+            const std::size_t newline = meshMSL.rfind('\n', line);
+            const std::size_t lineBegin =
+                newline == std::string::npos ? 0 : newline + 1;
+            if (meshMSL.substr(lineBegin, line - lineBegin)
+                    .find_first_not_of(" \t") == std::string::npos) {
+                copyLine = line;
+            }
+        }
+        const std::size_t copyEnd = copyLine == std::string::npos
+            ? std::string::npos
+            : meshMSL.find('\n', copyLine);
+        if (copyEnd == std::string::npos || copyEnd > at) {
+            *declined = "position-copy";
+            return std::string();
+        }
+        const std::size_t lineBegin = copyEnd + 1;
+        std::size_t statement = lineBegin;
+        while (statement < at &&
+               (meshMSL[statement] == ' ' || meshMSL[statement] == '\t')) {
+            ++statement;
+        }
+        const std::string indent = meshMSL.substr(lineBegin, statement - lineBegin);
+        rewritten.append(meshMSL, copied, statement - copied);
+        rewritten += viewportSwizzleBlock(swizzle, field, std::string(), indent);
+        copied = statement;
+        previousHandover = at + 1;
+        inserted = true;
+    }
+    if (!inserted) {
+        *declined = "no-handover";
+        return std::string();
+    }
+    rewritten.append(meshMSL, copied, std::string::npos);
+    return rewritten;
+}
+
+// Whether a translated draw takes the viewport swizzle variant of its vertex
+// text: a viewport its primitives can be sent to swizzles them.
+static bool translatedDrawTakesViewportSwizzle(const TranslatedDrawInfo& info)
+{
+    if (info.vertexMSL == nullptr || info.rasterizerDiscard ||
+        !info.viewportSwizzle.active()) {
+        return false;
+    }
+    return !info.viewportSwizzle.identityAt(0) ||
+        info.vertexMSL->find("[[viewport_array_index]]") != std::string::npos;
+}
+
 // GL 4.6 core section 14.4.1: a point produces "a fragment for each
 // framebuffer pixel whose center lies inside a square centered at the
 // point's (xw, yw), with side length equal to the current point size". For
@@ -5210,6 +5541,12 @@ static bool translatedDrawParallelCaptureEligible(
     // the batched encoders do not take.
     if (translatedDrawTakesClipControlEpilogue(info) ||
         translatedDrawMapsUpperLeftInClipSpace(info)) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return false;
+    }
+    // The same for a draw that takes the viewport swizzle's variant
+    // (translatedDrawTakesViewportSwizzle).
+    if (translatedDrawTakesViewportSwizzle(info)) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return false;
     }
@@ -12514,6 +12851,20 @@ void appglReportDepthBoundsRefusal(const char* route, const char* reason)
     }
 }
 
+void appglReportViewportSwizzleRefusal(const char* route, const char* reason)
+{
+    static std::atomic<std::uint64_t> refusals{0};
+    const std::uint64_t count = refusals.fetch_add(1) + 1;
+    if (count <= 8 || count % 256 == 0) {
+        std::fprintf(stderr,
+                     "[APPGL viewport-swizzle-refused] route=%s reason=%s count=%llu\n",
+                     route != nullptr ? route : "(none)",
+                     reason != nullptr ? reason : "(none)",
+                     static_cast<unsigned long long>(count));
+        std::fflush(stderr);
+    }
+}
+
 // GL numbers primitives as the application issued them; Metal numbers the
 // primitives the encoder emitted. The expansion of GL_QUADS / GL_QUAD_STRIP
 // emits two triangles per quad and a GL_POLYGON becomes one fan of n-2
@@ -16688,6 +17039,31 @@ struct MetalFrameGraph::Impl {
                 singleViewMultiviewLayerRewritten = true;
             }
         }
+        // GL_NV_viewport_swizzle: a draw whose viewports swizzle the positions
+        // it sends takes the variant with the swizzle written ahead of the
+        // clip-space epilogue (translatedVertexMslWithViewportSwizzle), and
+        // the clip control's variant below is made from it. The variant keys
+        // its own pipeline, and no plan is kept for it. A text the rewrite
+        // cannot take is refused by name: nothing is drawn.
+        bool viewportSwizzleVertexRewritten = false;
+        if (translatedDrawTakesViewportSwizzle(info)) {
+            const char* declined = nullptr;
+            std::string swizzledVertexMSL = translatedVertexMslWithViewportSwizzle(
+                *info.vertexMSL, info.viewportSwizzle, &declined);
+            if (declined != nullptr) {
+                appglReportViewportSwizzleRefusal("translated", declined);
+                return endWithoutDrawing();
+            }
+            if (!swizzledVertexMSL.empty()) {
+                info.vertexMSL = keepEncodedVertexVariant(
+                    info, std::move(swizzledVertexMSL));
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.metalVertexFunction = nullptr;
+                info.metalVertexFunctionOut = nullptr;
+                viewportSwizzleVertexRewritten = true;
+            }
+        }
         // GL 4.6 core sections 13.7 and 13.8.1: the clip depth mode current at
         // the draw decides the clip volume and the depth mapping. The vertex
         // text maps z for the mode its program was linked under, so a draw
@@ -17756,6 +18132,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("depth_clamp");
             } else if (depthClampPlaneVertexRewritten) {
                 rejectTranslatedPlan("depth_clamp_plane");
+            } else if (viewportSwizzleVertexRewritten) {
+                rejectTranslatedPlan("viewport_swizzle");
             } else if (pointPixelCentreVertexRewritten) {
                 rejectTranslatedPlan("point_pixel_centre");
             } else if (depthStencilReadRewritten) {
@@ -41299,6 +41677,24 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // into the default framebuffer under the UPPER_LEFT origin takes yd's
         // sign there too and maps its window coordinates as under LOWER_LEFT
         // (see translatedDrawMapsUpperLeftInClipSpace).
+        // GL_NV_viewport_swizzle: the evaluation stage is the last vertex
+        // processing stage of the draw, and its text takes the swizzle ahead
+        // of its clip-space epilogue as a vertex text does
+        // (translatedVertexMslWithViewportSwizzle). A text the rewrite cannot
+        // take is refused by name.
+        std::string viewportSwizzleTessEvalMSL;
+        {
+            const char* declined = nullptr;
+            viewportSwizzleTessEvalMSL = translatedVertexMslWithViewportSwizzle(
+                *tessEvalSource, info.viewportSwizzle, &declined);
+            if (declined != nullptr) {
+                appglReportViewportSwizzleRefusal("tessellation", declined);
+                return false;
+            }
+            if (!viewportSwizzleTessEvalMSL.empty()) {
+                tessEvalSource = &viewportSwizzleTessEvalMSL;
+            }
+        }
         const bool tessUpperLeftDraw =
             info.clipOrigin == GL_UPPER_LEFT && info.fboColorTexture == nullptr;
         bool tessUpperLeftInClipSpace = false;
@@ -43360,6 +43756,20 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             state.fboDepthStencilTexture == nullptr &&
             !hasAdditionalColorTargets(state) && !state.fboAttachmentless;
         bool meshUpperLeftInClipSpace = false;
+        // GL_NV_viewport_swizzle: the positions the mesh stage hands over
+        // take the swizzle ahead of their clip-space epilogue
+        // (meshTasksMslWithViewportSwizzle), and the clip control's variant
+        // is made from that text. A text the rewrite cannot take is refused
+        // by name, and so is a draw whose swizzled variant is not made (below).
+        const char* swizzleDeclined = nullptr;
+        const std::string swizzledMeshMSL = meshTasksMslWithViewportSwizzle(
+            *meshMSLForDraw, state.viewportSwizzle, &swizzleDeclined);
+        if (swizzleDeclined != nullptr) {
+            appglReportViewportSwizzleRefusal("mesh-tasks", swizzleDeclined);
+            return refuse("viewport-swizzle-refused", swizzleDeclined);
+        }
+        const std::string& clipControlSourceMSL =
+            swizzledMeshMSL.empty() ? *meshMSLForDraw : swizzledMeshMSL;
         std::string clipControlMeshMSL;
         if (state.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
             state.clipDepthMode == GL_ZERO_TO_ONE || meshUpperLeftDraw) {
@@ -43367,10 +43777,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 (state.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
                  state.clipDepthMode == GL_ZERO_TO_ONE)
                     ? state.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE
-                    : translatedVertexMslMapsDepthNegativeOneToOne(*meshMSLForDraw);
+                    : translatedVertexMslMapsDepthNegativeOneToOne(clipControlSourceMSL);
             clipControlMeshMSL = meshTasksMslWithClipControlEpilogue(
-                *meshMSLForDraw, mapDepth, meshUpperLeftDraw,
+                clipControlSourceMSL, mapDepth, meshUpperLeftDraw,
                 &meshUpperLeftInClipSpace);
+        }
+        if (clipControlMeshMSL.empty() && !swizzledMeshMSL.empty()) {
+            clipControlMeshMSL = swizzledMeshMSL;
         }
         // GL_AMD_depth_clamp_separate: the mesh stage writes the distance to
         // the plane that stays clipped while depth clamping is enabled at the
@@ -43413,6 +43826,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             }
         } else if (!clipControlMeshMSL.empty()) {
             meshUpperLeftInClipSpace = false;
+        }
+        if (!swizzledMeshMSL.empty() &&
+            meshMSLForDraw->find(kViewportSwizzleMarker) == std::string::npos) {
+            appglReportViewportSwizzleRefusal("mesh-tasks", "variant-not-made");
+            return refuse("viewport-swizzle-refused",
+                          "the swizzled mesh function was not made");
         }
         // A layer and a viewport index written per primitive select, as a
         // geometry shader's do, the layer of a layered framebuffer and the
@@ -47675,7 +48094,8 @@ private:
         // and so does a draw that maps the UPPER_LEFT origin in clip space
         // (its winding is not the one this plan would record).
         if (translatedDrawTakesClipControlEpilogue(source) ||
-            translatedDrawMapsUpperLeftInClipSpace(source)) {
+            translatedDrawMapsUpperLeftInClipSpace(source) ||
+            translatedDrawTakesViewportSwizzle(source)) {
             return false;
         }
         const std::uint64_t pipelineCacheKey =
@@ -48112,7 +48532,8 @@ private:
         // UPPER_LEFT origin in clip space, is drawn by the serial encoder,
         // which keys its plan by what it draws.
         if (translatedDrawTakesClipControlEpilogue(info) ||
-            translatedDrawMapsUpperLeftInClipSpace(info)) {
+            translatedDrawMapsUpperLeftInClipSpace(info) ||
+            translatedDrawTakesViewportSwizzle(info)) {
             return;
         }
         const TranslatedDrawTargetState target =

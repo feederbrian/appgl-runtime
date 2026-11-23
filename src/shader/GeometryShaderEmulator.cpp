@@ -18645,6 +18645,47 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
     return src;
 }
 
+void applyViewportSwizzleToReplay(
+    EmulatedDraw& draw,
+    const std::array<std::array<std::uint8_t, 4>, 16>& codes)
+{
+    // The payload as synthesisePassThroughVertexMSL reads it: the clip
+    // coordinates first in each vertex, the viewport index (an int's bits)
+    // in the last slot, the vertices floatsPerVertex apart.
+    std::uint32_t totalVaryingWidth = 0;
+    for (auto w : draw.varyingWidths) totalVaryingWidth += w;
+    const std::size_t strideFloats =
+        4 + totalVaryingWidth + draw.clipDistanceLen + draw.cullDistanceLen
+        + (draw.hasLayer ? 1u : 0u)
+        + (draw.hasPointSize ? 1u : 0u)
+        + (draw.hasPrimitiveID ? 1u : 0u)
+        + (draw.hasViewportIndex ? 1u : 0u);
+    const std::size_t viewportIndexOffset = strideFloats - 1;
+    const std::size_t vertexFloats = draw.floatsPerVertex;
+    if (vertexFloats < 4) {
+        return;
+    }
+    for (std::size_t v = 0; v < draw.vertexCount; ++v) {
+        if ((v + 1) * vertexFloats > draw.expandedVertexData.size()) {
+            break;
+        }
+        float* position = draw.expandedVertexData.data() + v * vertexFloats;
+        std::size_t viewport = 0;
+        const std::size_t indexAt = v * strideFloats + viewportIndexOffset;
+        if (draw.hasViewportIndex && indexAt < draw.expandedVertexData.size()) {
+            std::int32_t index = 0;
+            std::memcpy(&index, &draw.expandedVertexData[indexAt], sizeof(index));
+            viewport = static_cast<std::size_t>(std::max<std::int32_t>(index, 0));
+        }
+        const auto& c = codes[std::min<std::size_t>(viewport, codes.size() - 1)];
+        const float in[4] = {position[0], position[1], position[2], position[3]};
+        for (std::size_t k = 0; k < 4; ++k) {
+            const float value = in[c[k] >> 1];
+            position[k] = (c[k] & 1u) != 0 ? -value : value;
+        }
+    }
+}
+
 std::string rewriteFragmentMSLForPrimitiveID(const std::string& fsMsl,
                                               const EmulatedDraw& draw)
 {

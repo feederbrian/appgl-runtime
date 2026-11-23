@@ -4651,6 +4651,13 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     if (tdi.depthClampClippedPlane != kDepthClampClipsNoPlane) {
         phase2PlanHashU64(hash, tdi.depthClampClippedPlane);
     }
+    // GL_NV_viewport_swizzle: the swizzles choose the vertex function
+    // variant; draws whose viewports all swizzle nothing keep their keys.
+    if (tdi.viewportSwizzle.active()) {
+        for (std::size_t v = 0; v < ViewportSwizzle::kViewports; ++v) {
+            phase2PlanHashU64(hash, tdi.viewportSwizzle.word(v));
+        }
+    }
     phase2PlanHashBool(hash, tdi.polygonModePoints);
     phase2PlanHashU64(hash, tdi.sampleMask);
     phase2PlanHashBool(hash, tdi.stencilTestEnabled);
@@ -4741,6 +4748,13 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     // vertex function variant; draws that clip neither keep their keys.
     if (tdi.depthClampClippedPlane != kDepthClampClipsNoPlane) {
         phase2PlanHashU64(hash, tdi.depthClampClippedPlane);
+    }
+    // GL_NV_viewport_swizzle: the swizzles choose the vertex function
+    // variant; draws whose viewports all swizzle nothing keep their keys.
+    if (tdi.viewportSwizzle.active()) {
+        for (std::size_t v = 0; v < ViewportSwizzle::kViewports; ++v) {
+            phase2PlanHashU64(hash, tdi.viewportSwizzle.word(v));
+        }
     }
     phase2PlanHashBool(hash, tdi.polygonModePoints);
     phase2PlanHashU64(hash, tdi.sampleMask);
@@ -5302,6 +5316,7 @@ struct Phase2PlanKeyMemoSignature {
     bool wireframe = false;
     bool depthClampEnabled = false;
     std::uint8_t depthClampClippedPlane = kDepthClampClipsNoPlane;
+    ViewportSwizzle viewportSwizzle;
     bool polygonModePoints = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     bool multisampleRasterizationEnabled = true;
@@ -5448,6 +5463,7 @@ struct Phase2PlanKeyMemoSignature {
                wireframe == other.wireframe &&
                depthClampEnabled == other.depthClampEnabled &&
                depthClampClippedPlane == other.depthClampClippedPlane &&
+               viewportSwizzle == other.viewportSwizzle &&
                polygonModePoints == other.polygonModePoints &&
                sampleMask == other.sampleMask &&
                multisampleRasterizationEnabled ==
@@ -5768,6 +5784,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.wireframe = tdi.wireframe;
     out.depthClampEnabled = tdi.depthClampEnabled;
     out.depthClampClippedPlane = tdi.depthClampClippedPlane;
+    out.viewportSwizzle = tdi.viewportSwizzle;
     out.polygonModePoints = tdi.polygonModePoints;
     out.sampleMask = tdi.sampleMask;
     out.multisampleRasterizationEnabled = tdi.multisampleRasterizationEnabled;
@@ -59489,6 +59506,9 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.windowRectangles = context != nullptr && state.boundDrawFramebuffer() != 0
         ? context->windowRectanglesState()
         : WindowRectangles{};
+    // GL_NV_viewport_swizzle: the swizzle of each viewport.
+    tdi.viewportSwizzle = context != nullptr ? context->viewportSwizzleState()
+                                             : ViewportSwizzle{};
     tdi.rasterizerDiscard = state.isEnabled(GL_RASTERIZER_DISCARD);
     // Phase 6-1d: sample-shading snapshot. The Metal side uses this
     // to force per-sample FS invocation when the bound attachment
@@ -64147,6 +64167,8 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     info.windowRectangles = state->boundDrawFramebuffer() != 0
         ? windowRectangles
         : WindowRectangles{};
+    // GL_NV_viewport_swizzle: the swizzle of each viewport.
+    info.viewportSwizzle = viewportSwizzle;
     // Sprint 7 Phase 1 #11 (CKPT57): tess Phase-2 render encoder
     // stencil state — required for primitive_coverage's two-phase
     // stencil-replace + stencil-notequal pattern. Same shape as the
@@ -64671,6 +64693,12 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     // route the caller falls back to draws its output through the translated
     // route, which tests each fragment.
     if (state->boundDrawFramebuffer() != 0 && windowRectangles.restricts()) {
+        return false;
+    }
+    // GL_NV_viewport_swizzle: this route's mesh function is built with the
+    // program and hands on the positions unswizzled; the interpreted route
+    // swizzles the positions it replays (encodeEmulatedGsDraw).
+    if (viewportSwizzle.active()) {
         return false;
     }
     // GL_AMD_depth_clamp_separate: this route's mesh function is built with
@@ -67160,6 +67188,15 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
         (void)cullBaseLoc;
     }
 
+    // GL_NV_viewport_swizzle: the stages emulated on the CPU hand on the
+    // clip coordinates of each vertex in the replay's packed payload, and
+    // transform feedback has recorded them already (writeGsXfbAndCheckDiscard
+    // runs before this replay). Each vertex takes the swizzle of the viewport
+    // its viewport index names, or viewport 0's when no stage wrote one, and
+    // the encoder is handed no swizzle of its own (below).
+    if (viewportSwizzle.active()) {
+        appgl::applyViewportSwizzleToReplay(replayDraw, viewportSwizzle.codes);
+    }
     TranslatedDrawInfo& tdi = reusableTranslatedDrawInfo();
     tdi.fallbackSubgroupKind =
         fallbackSubgroupKind != AppGLSubmissionGroupKind::None
@@ -67269,6 +67306,11 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     }
 
     populateTranslatedDrawFixedFunctionState(tdi, *state, GL_SHADING_RATE_1X1_PIXELS_EXT, owner);
+    // The replay's positions are swizzled already (above).
+    if (tdi.viewportSwizzle.active()) {
+        tdi.viewportSwizzle = ViewportSwizzle{};
+        phase2PlanInvalidateFixedStateSegmentHash(tdi);
+    }
     // The CPU GS path replays GS output through a synthetic VS/FS pair.
     // Keep that replay at the GL default rate so FSR state from a prior
     // suite cannot attach a Metal rate map to the emulated GS render pass.
