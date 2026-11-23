@@ -7652,6 +7652,18 @@ std::uint32_t combinedFragmentSampleMask(const GLStateTracker& state) {
     return static_cast<std::uint32_t>(mask);
 }
 
+// The sample mask of a draw into a framebuffer whose SAMPLES is `samples`,
+// over the samples its images store (GL 4.6 core section 14.9.3). An image
+// of one sample stores two, both at the pixel's centre: bit 0 decides for
+// both, as for the one sample they hold.
+std::uint32_t sampleMaskForFramebufferSamples(std::uint32_t mask,
+                                              GLsizei samples) {
+    if (samples != 1) {
+        return mask;
+    }
+    return (mask & 1u) != 0u ? 0xFFFFFFFFu : 0u;
+}
+
 bool isFramebufferColorBuffer(GLenum buffer) {
     return buffer >= GL_COLOR_ATTACHMENT0 && buffer < GL_COLOR_ATTACHMENT0 + 8;
 }
@@ -17932,22 +17944,15 @@ struct GLContext::Impl {
             // Metal's `MTLTextureType2DMultisample(Array)` requires
             // `sampleCount >= 2` — the descriptor validator asserts
             // "sampleCount must be > 1 for multisample textures". GL
-            // permits `samples == 1` on an MS target though, and tests
-            // like DSA `textures_storage_multisample_*` pass samples=1
-            // into `glTextureStorage2DMultisample`. Bump to 2 so the
-            // texture is a real MS texture with Metal's minimum
-            // sampleCount; GL 4.6 §8.6 explicitly allows the
-            // implementation to choose a sample count >= requested.
-            // Mirror the bump into `object.desc.samples` so
-            // `glGetTexLevelParameteriv(GL_TEXTURE_SAMPLES, ...)`
-            // reports the actual count. Downstream shaders that
-            // declare `sampler2DMS` + `texelFetch(tex, coord, 0)`
-            // continue to work — sample 0 is always a valid index
-            // and the MS draw writes the same fragment value to every
-            // sample when per-sample FS isn't active.
+            // permits `samples == 1` on an MS target though. Such an
+            // image is stored with two samples, Metal's minimum, and keeps
+            // the count it reports (TEXTURE_SAMPLES one, GL 4.6 core
+            // section 8.8): every pass that draws into it places both
+            // stored samples at the pixel's centre, the location of its one
+            // sample, so both hold that sample's value, and a shader's
+            // `texelFetch(tex, coord, 0)` reads it.
             if (samples < 2) {
                 samples = 2;
-                object.desc.samples = 2;
             }
 
             MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
@@ -19029,10 +19034,17 @@ struct GLContext::Impl {
             return false;
         }
 
+        // The samples the storage holds. RENDERBUFFER_SAMPLES stays the
+        // count asked for (GL 4.6 core section 9.2.4), and a renderbuffer of
+        // one sample is stored with two, as a multisample texture of one
+        // sample is: every pass that draws into it places both at the
+        // pixel's centre, the location of its one sample, so both hold that
+        // sample's value, and it renders in one pass with such a texture.
+        const GLsizei storedSamples = samples == 1 ? 2 : samples;
         const std::size_t texelCount =
             static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
         const bool deferHugeShadow =
-            samples <= 1 && texelCount >= 64u * 1024u * 1024u;
+            storedSamples <= 1 && texelCount >= 64u * 1024u * 1024u;
         void* retainedTexture = nullptr;
         const MTLPixelFormat pixelFormat = metalRenderbufferFormat(internalFormat);
         if (device != nil && width > 0 && height > 0 &&
@@ -19053,12 +19065,12 @@ struct GLContext::Impl {
                 // `bytes_per_row >= used_bytes_per_row` assertion when it is
                 // cleared/rendered (clearLayeredTextureImpl). MSAA must be Private.
                 descriptor.storageMode =
-                    (samples > 1) ? MTLStorageModePrivate : MTLStorageModeShared;
+                    (storedSamples > 1) ? MTLStorageModePrivate : MTLStorageModeShared;
                 // Enable ShaderWrite for non-MSAA renderbuffers as well so the
                 // renderbuffer can back a storage image binding through a
                 // framebuffer view later (imageStore from fragment stages).
                 MTLTextureUsage rbUsage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-                if (samples <= 1) {
+                if (storedSamples <= 1) {
                     rbUsage |= MTLTextureUsageShaderWrite;
                 }
                 // ARB_framebuffer_sRGB §17.3.9 — an sRGB renderbuffer must
@@ -19073,9 +19085,9 @@ struct GLContext::Impl {
                     rbUsage |= MTLTextureUsagePixelFormatView;
                 }
                 descriptor.usage = rbUsage;
-                if (samples > 1) {
+                if (storedSamples > 1) {
                     descriptor.textureType = MTLTextureType2DMultisample;
-                    descriptor.sampleCount = static_cast<NSUInteger>(samples);
+                    descriptor.sampleCount = static_cast<NSUInteger>(storedSamples);
                 }
                 texture = [device newTextureWithDescriptor:descriptor];
             }
@@ -29641,6 +29653,17 @@ struct GLContext::Impl {
             }
         }
         return 0;
+    }
+
+    // SAMPLES of the framebuffer bound for drawing (GL 4.6 core section
+    // 9.2.3.1).
+    GLsizei drawFramebufferSamples() const {
+        if (state == nullptr) {
+            return 0;
+        }
+        const GLuint drawName = state->boundDrawFramebuffer();
+        return drawName == 0 ? defaultFramebufferSampleCount()
+                             : framebufferObjectSampleCount(drawName);
     }
 
     // GL 4.6 section 14.9.3: with multisample rasterization enabled and a
@@ -43817,11 +43840,37 @@ fragment float4 appgl_scaled_resolve_array_fs(
             maxSamples, 1,
             static_cast<GLint>(GLSampleLocationState::kTableCapacity)));
     }
+    // GL 4.6 core section 14.3.1: SAMPLE_POSITION reports the one sample of
+    // a framebuffer object whose SAMPLES is one at the pixel's centre, and
+    // its images store two samples (Metal has no multisample image of one
+    // sample). A draw into it rasterizes both at that centre, the
+    // framebuffer's location for its sample, so that a primitive covers
+    // both or neither and both hold that sample's value: a resolve, a copy
+    // and a fetch of sample 0 read it. The draw's passes take the location
+    // as they take programmed ones; a framebuffer without images keeps the
+    // default locations of the stand-in it draws into.
+    DrawSampleLocations oneSampleFramebufferLocations(GLuint drawName) const {
+        DrawSampleLocations out;
+        if (drawName == 0 || objects == nullptr) {
+            return out;
+        }
+        const GLFramebufferObject* framebuffer =
+            objects->framebuffers().get(drawName);
+        if (framebuffer == nullptr || framebufferHasNoImages(*framebuffer) ||
+            framebufferObjectSampleCount(drawName) != 1) {
+            return out;
+        }
+        out.samples = 1;
+        out.sixteenths[0] = 8;
+        out.sixteenths[1] = 8;
+        return out;
+    }
     // The sample locations a draw into the framebuffer bound for drawing
     // rasterizes with: its programmable table while
     // FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB is enabled and the
     // framebuffer is multisample (SAMPLES above zero), each coordinate
-    // rounded to the nearest sixteenth; else none, the default locations.
+    // rounded to the nearest sixteenth; else, for a framebuffer object of
+    // one sample, the pixel's centre; else none, the default locations.
     // With a grid of one pixel sample i takes entry i whether or not
     // FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB is enabled (the
     // extension's selection rules in section 14.3.1).
@@ -43833,7 +43882,7 @@ fragment float4 appgl_scaled_resolve_array_fs(
         const GLuint drawName = state->boundDrawFramebuffer();
         const GLSampleLocationState* locations = sampleLocationState(drawName);
         if (locations == nullptr || !locations->programmable) {
-            return out;
+            return oneSampleFramebufferLocations(drawName);
         }
         const GLsizei samples = drawName == 0
             ? defaultFramebufferSampleCount()
@@ -60034,7 +60083,9 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.depthBoundsTestEnabled = state.isEnabled(GL_DEPTH_BOUNDS_TEST_EXT);
     tdi.depthBoundsMin = static_cast<float>(state.depthBounds().zmin);
     tdi.depthBoundsMax = static_cast<float>(state.depthBounds().zmax);
-    tdi.sampleMask = combinedFragmentSampleMask(state);
+    tdi.sampleMask = sampleMaskForFramebufferSamples(
+        combinedFragmentSampleMask(state),
+        context != nullptr ? context->drawFramebufferSampleCount() : 0);
     tdi.multisampleRasterizationEnabled = state.isEnabled(GL_MULTISAMPLE);
     tdi.sampleLocations = DrawSampleLocations{};
     if (context != nullptr) {
@@ -61121,6 +61172,8 @@ static void populateSolidColorFboTargetAndMaskDepthStencil(ImplT& impl,
     populateSolidColorFboTarget(impl, info);
     maskMissingFboDepthStencilAttachmentsForDraw(impl, info);
     info.sampleLocations = impl.drawFramebufferSampleLocations();
+    info.sampleMask =
+        sampleMaskForFramebufferSamples(info.sampleMask, impl.drawFramebufferSamples());
 }
 
 }  // namespace
@@ -64762,7 +64815,8 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     info.depthClampClippedPlane = appglDepthClampClippedPlane(
         state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
         state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD));
-    info.sampleMask = combinedFragmentSampleMask(*state);
+    info.sampleMask = sampleMaskForFramebufferSamples(
+        combinedFragmentSampleMask(*state), drawFramebufferSamples());
     info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
     info.sampleLocations = drawFramebufferSampleLocations();
     info.windowRectangles = state->boundDrawFramebuffer() != 0
@@ -65562,7 +65616,8 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     info.frontFace = state->rasterState().frontFace;
     info.wireframe = (state->rasterState().polygonFillMode == GL_LINE);
     info.depthClampEnabled = state->isEnabled(GL_DEPTH_CLAMP);
-    info.sampleMask = combinedFragmentSampleMask(*state);
+    info.sampleMask = sampleMaskForFramebufferSamples(
+        combinedFragmentSampleMask(*state), drawFramebufferSamples());
     info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
     info.sampleLocations = drawFramebufferSampleLocations();
     info.polygonOffsetEnabled =

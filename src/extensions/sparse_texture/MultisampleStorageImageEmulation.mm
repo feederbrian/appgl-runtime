@@ -209,8 +209,9 @@ bool requestForTexture(ExtensionContext& ctx,
                                              texture.desc.depth),
                                     1))
             : 1u;
+        // The count the image stores: an image of one sample stores two.
         request.samples = static_cast<NSUInteger>(
-            std::max<GLsizei>(texture.desc.samples, 1));
+            std::max<GLsizei>(texture.desc.samples, 2));
     }
 
     if (request.pixelFormat == MTLPixelFormatInvalid ||

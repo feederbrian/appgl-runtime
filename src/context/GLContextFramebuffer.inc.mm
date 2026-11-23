@@ -115,9 +115,8 @@ bool GLContext::renderbufferStorage(GLenum target, GLenum internalformat, GLsize
     // supported by the implementation", and requires
     // RENDERBUFFER_SAMPLES >= <samples>; reporting 0 for a request of 1
     // failed piglit ext_framebuffer_multisample-renderbuffer-samples.
-    // Metal rejects sampleCount == 1 for MTLTextureType2DMultisample, so
-    // a request of 1 is promoted into the supported-count search below
-    // (which lands on the smallest count Metal actually supports).
+    // Metal rejects sampleCount == 1 for MTLTextureType2DMultisample: a
+    // request of 1 is stored with two samples (below).
     if (samples < 1) {
         samples = 0;
     } else {
@@ -129,17 +128,12 @@ bool GLContext::renderbufferStorage(GLenum target, GLenum internalformat, GLsize
             pushError(GL_INVALID_OPERATION);
             return false;
         }
-        // A request of 1 is served by a genuinely single-sample image:
-        // GL 4.6 §9.2.4 only requires RENDERBUFFER_SAMPLES >= samples, and
-        // a 1-sample image satisfies a request for 1. Promoting it to 2
-        // made glRenderbufferStorageMultisample(1) and (2) allocate the
-        // same sample count, so a framebuffer carrying one of each read
-        // back FRAMEBUFFER_COMPLETE where GL 4.6 §9.4.2 owes
-        // FRAMEBUFFER_INCOMPLETE_MULTISAMPLE — the assertion in CTS
-        // direct_state_access.framebuffers_check_status. The Metal side
-        // needs no promotion: replaceRenderbufferStorage already builds a
-        // plain (non-MTLTextureType2DMultisample) texture for samples <= 1,
-        // which is what Metal wants for a one-sample attachment.
+        // A request of 1 keeps RENDERBUFFER_SAMPLES 1, which section 9.2.4
+        // allows (at least the request): a renderbuffer of one sample and
+        // one of two then differ, and a framebuffer holding one of each is
+        // FRAMEBUFFER_INCOMPLETE_MULTISAMPLE (section 9.4.2). Its storage
+        // holds two samples (replaceRenderbufferStorage), as a multisample
+        // texture of one sample does, so that the two render in one pass.
         // Metal only supports a sparse set of sample counts (typically
         // powers of two), while GL callers are allowed to request any
         // count up to GL_MAX_SAMPLES. Choose the next supported Metal

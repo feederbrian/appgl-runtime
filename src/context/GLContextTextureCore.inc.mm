@@ -4431,6 +4431,16 @@ bool GLContext::texStorageMultisample(
     } else if (samples > 2) {
         clampedSamples = 4;
     }
+    // TEXTURE_SAMPLES (GL 4.6 core section 8.8) is at least the request and
+    // no more than the next larger supported count; clampedSamples is the
+    // count the image stores. An image of one sample stores two, and every
+    // pass that draws into it places both at the pixel's centre, the one
+    // sample's location (drawFramebufferSampleLocations), so that both hold
+    // the value of that sample: its count is the one asked for, and a
+    // framebuffer holding it beside a renderbuffer of one sample is complete
+    // (section 9.4.2). A sparse image keeps the count it stores, by which
+    // its pages are sized.
+    const GLsizei requestedSamples = samples == 1 ? 1 : clampedSamples;
 
     // GL 4.6 §8.22: a multisample proxy that needs more memory than the
     // system allows is not supported; it reads back as zeros, without an
@@ -4451,7 +4461,7 @@ bool GLContext::texStorageMultisample(
         image.desc.layers = fitsProxyLimits ?
             (target == GL_PROXY_TEXTURE_2D_MULTISAMPLE_ARRAY ? depth : 1) : 0;
         image.desc.levels = 1;
-        image.desc.samples = fitsProxyLimits ? clampedSamples : 0;
+        image.desc.samples = fitsProxyLimits ? requestedSamples : 0;
         image.desc.immutable = false;
         image.defined = true;
 
@@ -4563,7 +4573,7 @@ bool GLContext::texStorageMultisample(
     object->desc.layers = (target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY)
         ? depth : 1;
     object->desc.levels = 1;
-    object->desc.samples = clampedSamples;
+    object->desc.samples = allocateSparse ? clampedSamples : requestedSamples;
     object->desc.immutable = true;
     // TEXTURE_FIXED_SAMPLE_LOCATIONS is the command's fixedsamplelocations
     // argument (GL 4.6 core section 8.8); the base level below copies it.
