@@ -79,6 +79,7 @@ class GLContext;
 class GLObjectStore;
 class GLStateTracker;
 class MetalCommandSubmission;
+struct AstcVolumeDecodeRegion;
 
 // GL_ARB_sample_locations: the locations a draw's multisample rasterization
 // uses while its framebuffer's programmable sample locations are enabled
@@ -2153,6 +2154,12 @@ public:
                                     std::uint32_t slice);
     // Cumulative count of ordered (hazard-routed) texture uploads.
     std::uint64_t orderedTextureUploadCount() const;
+    // OES_texture_compression_astc: decodes the three-dimensional ASTC
+    // blocks of `region` into its level of `mtlTexture`, a three-dimensional
+    // texture of the decoded pixel format (AstcVolumeDecode.h), on the GPU,
+    // ordered with the draws as encodeOrderedTextureUpload orders an upload.
+    // False when the kernel or a buffer could not be made.
+    bool encodeAstcVolumeDecode(void* mtlTexture, const AstcVolumeDecodeRegion& region);
     // Encodes a single draw call against the current default framebuffer using
     // the prebaked "solid color" pipeline state. Phase A Group 7 MVP. Returns
     // true on success. If the provided layout cannot be handled the caller is

@@ -342,6 +342,10 @@ public:
     bool compressedLevelImageSize(GLenum internalFormat,
                                   GLsizei width, GLsizei height, GLsizei depth,
                                   GLint* outCompressed, GLint* outImageSize) const;
+    // OES_texture_compression_astc: whether internalFormat is a format of
+    // three-dimensional ASTC blocks while the extension is offered. Exposed
+    // to the same plain-C++ callers as compressedLevelImageSize.
+    bool astcVolumeFormatAccepted(GLenum internalFormat) const;
     // GL_TEXTURE_INTERNAL_FORMAT of a level from its stored and requested
     // internal formats: a generic compressed request stored uncompressed
     // reports the generic's base internal format (GL 4.6 section 8.5).
@@ -1778,6 +1782,20 @@ private:
     bool linkProgramFromBinaryInputs(GLuint program, const GLProgramBinaryLinkInputs* inputs, const std::string& failure);
     void flushSelectHitCompat();
     void recordSelectHitCompat(GLuint minDepth, GLuint maxDepth);
+    // OES_texture_compression_astc (GLContextTextureCore.inc.mm): images of
+    // three-dimensional ASTC blocks, decoded on the GPU when specified.
+    void astcVolumeImage(GLTextureObject& object, GLenum effectiveTarget, GLint level,
+                         GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth,
+                         GLsizei imageSize, const void* data);
+    void astcVolumeSubImage(GLTextureObject& object, GLint level, GLint xoffset, GLint yoffset,
+                            GLint zoffset, GLsizei width, GLsizei height, GLsizei depth,
+                            GLenum format, GLsizei imageSize, const void* data);
+    bool astcVolumeStorage(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width,
+                           GLsizei height, GLsizei depth);
+    bool astcVolumeStore(GLTextureObject& object, GLint level);
+    void astcVolumeDecode(GLTextureObject& object, GLint level, GLint x, GLint y, GLint z,
+                          GLsizei width, GLsizei height, GLsizei depth,
+                          const std::uint8_t* blocks, std::size_t blockBytes);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

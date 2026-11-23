@@ -4,6 +4,7 @@
 #include "../runtime/AppGLProfile.h"
 #include "../runtime/AppGLLog.h"
 #include "MetalFrameGraph.h"
+#include "AstcVolumeDecode.h"
 #include "MetalCommandSubmission.h"
 #include "MetalShaderLanguage.h"
 #include "../../third_party/SPIRV-Cross/spirv_cross.hpp"

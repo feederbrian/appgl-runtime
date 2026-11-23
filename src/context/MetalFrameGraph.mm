@@ -1,4 +1,5 @@
 #include "MetalFrameGraph.h"
+#include "AstcVolumeDecode.h"
 #include "MetalCommandSubmission.h"
 #include "MetalShaderLanguage.h"
 
@@ -14204,6 +14205,8 @@ struct MetalFrameGraph::Impl {
         releaseOwnedObjCObject(tessDomainPortLibrary);
         releaseOwnedObjCObject(tessDomainPortTrianglesPSO);
         releaseOwnedObjCObject(tessDomainPortQuadsPSO);
+        releaseOwnedObjCObject(astcVolumeDecodeLibrary);
+        releaseOwnedObjCObject(astcVolumeDecodePipelineState);
         releasePixelRectangleResources();
         releaseOwnedObjCObject(immediateModeLibrary);
         releaseOwnedObjCObject(immediateModeVertexFn);
@@ -27676,6 +27679,160 @@ struct MetalFrameGraph::Impl {
         }
         ++orderedTextureUploads;
         return true;
+    }
+
+    // OES_texture_compression_astc: the decode kernel of AstcVolumeDecode.h,
+    // built at its first use.
+    id<MTLLibrary> astcVolumeDecodeLibrary = nil;
+    id<MTLComputePipelineState> astcVolumeDecodePipelineState = nil;
+    bool astcVolumeDecodePipelineFailed = false;
+
+    id<MTLComputePipelineState> astcVolumeDecodePipeline() {
+        if (astcVolumeDecodePipelineState != nil || astcVolumeDecodePipelineFailed ||
+            device == nil) {
+            return astcVolumeDecodePipelineState;
+        }
+        astcVolumeDecodePipelineFailed = true;
+        @autoreleasepool {
+            NSError* error = nil;
+            NSString* source =
+                [NSString stringWithUTF8String:astcVolumeDecodeKernelSource()];
+            astcVolumeDecodeLibrary = [device newLibraryWithSource:source
+                                                           options:appgl::metalCompileOptions()
+                                                             error:&error];
+            if (astcVolumeDecodeLibrary == nil) {
+                NSLog(@"[AppGL] ASTC volume decode library failed: %@", error);
+                return nil;
+            }
+            id<MTLFunction> function = [astcVolumeDecodeLibrary
+                newFunctionWithName:[NSString stringWithUTF8String:astcVolumeDecodeKernelName()]];
+            if (function == nil) {
+                return nil;
+            }
+            NSError* pipelineError = nil;
+            astcVolumeDecodePipelineState =
+                [device newComputePipelineStateWithFunction:function error:&pipelineError];
+            releaseOwnedObjCObject(function);
+            if (astcVolumeDecodePipelineState == nil) {
+                NSLog(@"[AppGL] ASTC volume decode pipeline failed: %@", pipelineError);
+                return nil;
+            }
+        }
+        astcVolumeDecodePipelineFailed = false;
+        return astcVolumeDecodePipelineState;
+    }
+
+    // The kernel writes the region's texels to a buffer and a blit copies
+    // them into the level, slab by slab of whole layers of blocks (at most
+    // 64 MiB of texels a slab). Ordered as encodeOrderedTextureUploadImpl
+    // orders an upload: into the open command buffer, after its render pass
+    // is closed, when a draw already encoded there reads the texture;
+    // otherwise in a command buffer of its own, committed at once.
+    bool encodeAstcVolumeDecodeImpl(void* texturePtr, const AstcVolumeDecodeRegion& region) {
+        if (device == nil || texturePtr == nullptr || region.blocks == nullptr ||
+            region.blockWidth == 0 || region.blockHeight == 0 || region.blockDepth == 0 ||
+            region.width == 0 || region.height == 0 || region.depth == 0) {
+            return false;
+        }
+        const std::uint32_t blocksX =
+            (region.width + region.blockWidth - 1u) / region.blockWidth;
+        const std::uint32_t blocksY =
+            (region.height + region.blockHeight - 1u) / region.blockHeight;
+        const std::uint32_t blocksZ =
+            (region.depth + region.blockDepth - 1u) / region.blockDepth;
+        const std::size_t layerBlockBytes =
+            static_cast<std::size_t>(blocksX) * blocksY * 16u;
+        if (region.blockBytes < layerBlockBytes * blocksZ) {
+            return false;
+        }
+        id<MTLComputePipelineState> pipeline = astcVolumeDecodePipeline();
+        if (pipeline == nil) {
+            return false;
+        }
+        id<MTLTexture> texture = (__bridge id<MTLTexture>)texturePtr;
+        const std::size_t texelBytes = region.srgb ? 4u : 8u;
+        const std::size_t rowBytes = static_cast<std::size_t>(region.width) * texelBytes;
+        const std::size_t imageBytes = rowBytes * region.height;
+        const std::size_t slabLimit = std::size_t{64} << 20;
+        std::uint32_t slabLayers = static_cast<std::uint32_t>(std::max<std::size_t>(
+            slabLimit / std::max<std::size_t>(imageBytes * region.blockDepth, 1u), 1u));
+        slabLayers = std::min(slabLayers, blocksZ);
+        const std::uint32_t slabDepth = slabLayers * region.blockDepth;
+
+        const bool openCbHazard =
+            currentCommandBuffer != nil &&
+            (__bridge const void*)currentCommandBuffer == cbTextureReadSetOwner &&
+            cbTextureReadSet.count(texturePtr) != 0;
+        id<MTLCommandBuffer> commandBuffer = nil;
+        MetalCommandBufferLease separateLease;
+        if (openCbHazard) {
+            endCurrentRenderPassOnly();
+            commandBuffer = currentCommandBuffer;
+        } else {
+            separateLease = makeCommandBuffer(AppGLCommandReason::TextureUpload);
+            commandBuffer = separateLease.get();
+        }
+        if (commandBuffer == nil) {
+            return false;
+        }
+        const NSUInteger threadsWide = 8u;
+        const NSUInteger threadsHigh = std::max<NSUInteger>(
+            std::min<NSUInteger>(pipeline.maxTotalThreadsPerThreadgroup / threadsWide, 8u), 1u);
+        bool encoded = true;
+        for (std::uint32_t z0 = 0; z0 < region.depth; z0 += slabDepth) {
+            const std::uint32_t depth = std::min(slabDepth, region.depth - z0);
+            const std::uint32_t layers = (depth + region.blockDepth - 1u) / region.blockDepth;
+            const std::size_t firstLayer = z0 / region.blockDepth;
+            id<MTLBuffer> input = [device
+                newBufferWithBytes:static_cast<const std::uint8_t*>(region.blocks) +
+                                   firstLayer * layerBlockBytes
+                            length:layerBlockBytes * layers
+                           options:MTLResourceStorageModeShared];
+            id<MTLBuffer> output = [device newBufferWithLength:imageBytes * depth
+                                                       options:MTLResourceStorageModePrivate];
+            if (input == nil || output == nil) {
+                releaseOwnedObjCObject(input);
+                releaseOwnedObjCObject(output);
+                encoded = false;
+                break;
+            }
+            AstcVolumeDecodeParams params;
+            params.blockWidth = region.blockWidth;
+            params.blockHeight = region.blockHeight;
+            params.blockDepth = region.blockDepth;
+            params.blocksPerRow = blocksX;
+            params.blocksPerImage = blocksX * blocksY;
+            params.width = region.width;
+            params.height = region.height;
+            params.depth = depth;
+            params.srgb = region.srgb ? 1u : 0u;
+            id<MTLComputeCommandEncoder> compute = [commandBuffer computeCommandEncoder];
+            [compute setComputePipelineState:pipeline];
+            [compute setBuffer:input offset:0 atIndex:0];
+            [compute setBuffer:output offset:0 atIndex:1];
+            [compute setBytes:&params length:sizeof(params) atIndex:2];
+            [compute dispatchThreads:MTLSizeMake(region.width, region.height, depth)
+               threadsPerThreadgroup:MTLSizeMake(threadsWide, threadsHigh, 1)];
+            [compute endEncoding];
+            id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
+            [blit copyFromBuffer:output
+                    sourceOffset:0
+               sourceBytesPerRow:rowBytes
+             sourceBytesPerImage:imageBytes
+                      sourceSize:MTLSizeMake(region.width, region.height, depth)
+                       toTexture:texture
+                destinationSlice:0
+                destinationLevel:region.level
+               destinationOrigin:MTLOriginMake(region.x, region.y, region.z + z0)];
+            [blit endEncoding];
+            // The command buffer keeps the two buffers until it completes.
+            releaseOwnedObjCObject(input);
+            releaseOwnedObjCObject(output);
+        }
+        if (!openCbHazard) {
+            separateLease.commit(AppGLCommandReason::TextureUpload);
+        }
+        return encoded;
     }
 
     bool encodeTranslatedDraw(TranslatedDrawInfo& info) {
@@ -51427,6 +51584,11 @@ bool MetalFrameGraph::encodeOrderedTextureUpload(void* mtlTexture,
 
 std::uint64_t MetalFrameGraph::orderedTextureUploadCount() const {
     return impl_->orderedTextureUploads;
+}
+
+bool MetalFrameGraph::encodeAstcVolumeDecode(void* mtlTexture,
+                                             const AstcVolumeDecodeRegion& region) {
+    return impl_->encodeAstcVolumeDecodeImpl(mtlTexture, region);
 }
 
 void MetalFrameGraph::flushParallelEncodeBoundary() {

@@ -1,4 +1,5 @@
 #include "GLContextTextureHelpers.h"
+#include "../extensions/ExtensionRegistry.h"
 #include "../runtime/AppGLProfile.h"
 
 namespace appgl {
@@ -69,6 +70,32 @@ bool isASTCCompressedInternalFormat(GLenum internalFormat) {
         default:
             return false;
     }
+}
+
+bool isASTCVolumeInternalFormat(GLenum internalFormat) {
+    return (internalFormat >= GL_COMPRESSED_RGBA_ASTC_3x3x3_OES &&
+            internalFormat <= GL_COMPRESSED_RGBA_ASTC_6x6x6_OES) ||
+           isASTCVolumeSRGBInternalFormat(internalFormat);
+}
+
+bool isASTCVolumeSRGBInternalFormat(GLenum internalFormat) {
+    return internalFormat >= GL_COMPRESSED_SRGB8_ALPHA8_ASTC_3x3x3_OES &&
+           internalFormat <= GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6x6_OES;
+}
+
+bool astcVolumeFormatsActive() {
+    return extensions::ExtensionRegistry::isExtensionActive(
+        "GL_OES_texture_compression_astc");
+}
+
+// The block of a three-dimensional ASTC format, while those formats are
+// offered (OES_texture_compression_astc, table 3.17).
+static CompressedBlockInfo astcVolumeBlock(NSUInteger width, NSUInteger height,
+                                           NSUInteger depth) {
+    if (!astcVolumeFormatsActive()) {
+        return {};
+    }
+    return {width, height, depth, 16};
 }
 
 CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat) {
@@ -152,6 +179,36 @@ CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat) 
         case GL_COMPRESSED_RG11_EAC:
         case GL_COMPRESSED_SIGNED_RG11_EAC:
             return {4, 4, 1, 16};
+        case GL_COMPRESSED_RGBA_ASTC_3x3x3_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_3x3x3_OES:
+            return astcVolumeBlock(3, 3, 3);
+        case GL_COMPRESSED_RGBA_ASTC_4x3x3_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x3x3_OES:
+            return astcVolumeBlock(4, 3, 3);
+        case GL_COMPRESSED_RGBA_ASTC_4x4x3_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4x3_OES:
+            return astcVolumeBlock(4, 4, 3);
+        case GL_COMPRESSED_RGBA_ASTC_4x4x4_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4x4_OES:
+            return astcVolumeBlock(4, 4, 4);
+        case GL_COMPRESSED_RGBA_ASTC_5x4x4_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4x4_OES:
+            return astcVolumeBlock(5, 4, 4);
+        case GL_COMPRESSED_RGBA_ASTC_5x5x4_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5x4_OES:
+            return astcVolumeBlock(5, 5, 4);
+        case GL_COMPRESSED_RGBA_ASTC_5x5x5_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5x5_OES:
+            return astcVolumeBlock(5, 5, 5);
+        case GL_COMPRESSED_RGBA_ASTC_6x5x5_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x5x5_OES:
+            return astcVolumeBlock(6, 5, 5);
+        case GL_COMPRESSED_RGBA_ASTC_6x6x5_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6x5_OES:
+            return astcVolumeBlock(6, 6, 5);
+        case GL_COMPRESSED_RGBA_ASTC_6x6x6_OES:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6x6_OES:
+            return astcVolumeBlock(6, 6, 6);
         default:
             return {};
     }

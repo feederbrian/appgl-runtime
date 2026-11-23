@@ -24,6 +24,30 @@
 #define GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI 0x8837
 #endif
 
+// OES_texture_compression_astc: the ASTC formats of three-dimensional blocks.
+#ifndef GL_COMPRESSED_RGBA_ASTC_3x3x3_OES
+#define GL_COMPRESSED_RGBA_ASTC_3x3x3_OES 0x93C0
+#define GL_COMPRESSED_RGBA_ASTC_4x3x3_OES 0x93C1
+#define GL_COMPRESSED_RGBA_ASTC_4x4x3_OES 0x93C2
+#define GL_COMPRESSED_RGBA_ASTC_4x4x4_OES 0x93C3
+#define GL_COMPRESSED_RGBA_ASTC_5x4x4_OES 0x93C4
+#define GL_COMPRESSED_RGBA_ASTC_5x5x4_OES 0x93C5
+#define GL_COMPRESSED_RGBA_ASTC_5x5x5_OES 0x93C6
+#define GL_COMPRESSED_RGBA_ASTC_6x5x5_OES 0x93C7
+#define GL_COMPRESSED_RGBA_ASTC_6x6x5_OES 0x93C8
+#define GL_COMPRESSED_RGBA_ASTC_6x6x6_OES 0x93C9
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_3x3x3_OES 0x93E0
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x3x3_OES 0x93E1
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4x3_OES 0x93E2
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4x4_OES 0x93E3
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4x4_OES 0x93E4
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5x4_OES 0x93E5
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5x5_OES 0x93E6
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x5x5_OES 0x93E7
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6x5_OES 0x93E8
+#define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6x6_OES 0x93E9
+#endif
+
 // Compat-profile upload-format enums removed from the core glcorearb.h
 // surface in GL 3.2. AppGL still accepts them as upload aliases via
 // componentCountForFormat + buildRGBA8Upload; defining them here with
@@ -201,6 +225,15 @@ inline bool isCompressedLuminanceAlphaBlockFormat(GLenum internalFormat) {
 bool isDepthFormat(GLenum internalFormat);
 bool isStencilFormat(GLenum internalFormat);
 bool isASTCCompressedInternalFormat(GLenum internalFormat);
+// The twenty formats of OES_texture_compression_astc with a block depth
+// above one, whether or not they are offered; the sRGB ten among them.
+bool isASTCVolumeInternalFormat(GLenum internalFormat);
+bool isASTCVolumeSRGBInternalFormat(GLenum internalFormat);
+// Whether those formats are offered (the extension is in the extension
+// string). While they are not, compressedBlockInfoForInternalFormat gives
+// them no block and every entry point treats them as any format it does not
+// know.
+bool astcVolumeFormatsActive();
 CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat);
 bool isSRGBTextureFormat(GLenum internalFormat);
 TextureViewClass textureViewClassForInternalFormat(GLenum internalFormat);

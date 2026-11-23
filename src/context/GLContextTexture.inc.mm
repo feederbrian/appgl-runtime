@@ -1263,6 +1263,13 @@ bool GLContext::compressedTextureSubImage3D(GLuint texture, GLint level, GLint x
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // OES_texture_compression_astc: a region of a three-dimensional ASTC
+    // image, its blocks kept and decoded on the GPU (astcVolumeSubImage).
+    if (isASTCVolumeInternalFormat(obj->desc.internalFormat) && astcVolumeFormatsActive()) {
+        astcVolumeSubImage(*obj, level, xoffset, yoffset, zoffset, width, height, depth,
+                           format, imageSize, data);
+        return true;
+    }
     if (!isCompressedInternalFormat(obj->desc.internalFormat)) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -3620,6 +3627,111 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                 materializeLevel,
                 Impl::TextureMipShadowMaterializeConsumer::GetTextureImage);
         };
+
+    // OES_texture_compression_astc: a three-dimensional ASTC level is read
+    // from its decoded texels (RGBA16Float, or RGBA8Unorm_sRGB holding the
+    // stored sRGB values), which the decode wrote on the GPU.
+    const auto tryAstcVolumeDecodedReadback = [&]() -> std::pair<bool, bool> {
+        const GLTextureImageLevel* image = levelImageForReadback();
+        if (image == nullptr ||
+            !isASTCVolumeInternalFormat(image->desc.internalFormat) ||
+            !astcVolumeFormatsActive() || obj->metalTexture == nullptr ||
+            format == GL_DEPTH_COMPONENT || format == GL_DEPTH_STENCIL ||
+            format == GL_STENCIL_INDEX) {
+            return {false, false};
+        }
+        const std::size_t dstPixelBytes = bytesPerPixel(format, type);
+        if (dstPixelBytes == 0) {
+            pushError(GL_INVALID_ENUM);
+            return {true, false};
+        }
+        id<MTLTexture> decodedTexture = (__bridge id<MTLTexture>)obj->metalTexture;
+        const NSUInteger mip = static_cast<NSUInteger>(level);
+        if (mip >= nonZeroMipLevelCount(decodedTexture.mipmapLevelCount) ||
+            static_cast<NSUInteger>(image->desc.width) !=
+                mipDimensionAtLevel(decodedTexture.width, mip) ||
+            static_cast<NSUInteger>(image->desc.height) !=
+                mipDimensionAtLevel(decodedTexture.height, mip) ||
+            static_cast<NSUInteger>(image->desc.depth) !=
+                mipDimensionAtLevel(decodedTexture.depth, mip)) {
+            return {false, false};
+        }
+        // The level is in the texture only in the pixel format its decode
+        // writes: a texture another format made again does not hold it.
+        if (decodedTexture.pixelFormat != astcVolumeDecodedPixelFormat(image->desc.internalFormat)) {
+            return {false, false};
+        }
+        // The decode ran on the GPU: everything submitted completes first.
+        if (impl_->frameGraph != nullptr) {
+            impl_->frameGraph->flushForReadback();
+        }
+        const bool srgb = decodedTexture.pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB;
+        const NSUInteger texelBytes = srgb ? 4u : 8u;
+        const NSUInteger w = mipDimensionAtLevel(decodedTexture.width, mip);
+        const NSUInteger h = mipDimensionAtLevel(decodedTexture.height, mip);
+        const NSUInteger d = mipDimensionAtLevel(decodedTexture.depth, mip);
+        const NSUInteger rowBytes = w * texelBytes;
+        const NSUInteger imageBytes = rowBytes * h;
+        std::vector<std::uint8_t> texels(imageBytes * d);
+        for (NSUInteger z = 0; z < d; ++z) {
+            [decodedTexture getBytes:texels.data() + z * imageBytes
+                         bytesPerRow:rowBytes
+                       bytesPerImage:imageBytes
+                          fromRegion:MTLRegionMake3D(0, 0, z, w, h, 1)
+                         mipmapLevel:mip
+                               slice:0];
+        }
+        GLTextureImageLevel decoded = *image;
+        decoded.compressedData.clear();
+        decoded.exactReadbackData.clear();
+        decoded.exactReadbackBpp = 0;
+        decoded.rawUploadData.clear();
+        decoded.rawUploadBpp = 0;
+        decoded.mipShadowEvicted = false;
+        decoded.mipShadowEvictedRgba8Bytes = 0;
+        decoded.mipShadowEvictedNativeBytes = 0;
+        if (srgb) {
+            decoded.rgba8 = texels;
+            decoded.nativeData = std::move(texels);
+            decoded.nativeBpp = 4u;
+        } else {
+            decoded.rgba8.clear();
+            decoded.nativeData = std::move(texels);
+            decoded.nativeBpp = 8u;
+        }
+        decoded.desc.sourceFormat = GL_RGBA;
+        decoded.desc.sourceType = srgb ? GL_UNSIGNED_BYTE : GL_HALF_FLOAT;
+        void* dst = pixels;
+        if (packPBOBound) {
+            const std::size_t requiredBytes =
+                packRequiredBytesForReadback(decoded.desc, dstPixelBytes);
+            if (bufSize > 0 && static_cast<std::size_t>(bufSize) < requiredBytes) {
+                pushError(GL_INVALID_OPERATION);
+                return {true, false};
+            }
+            auto [packDest, packOk] = impl_->resolvePackPBO(
+                pixels, std::max<std::size_t>(requiredBytes, 1),
+                std::max<std::size_t>(bytesPerComponent(type), 1));
+            if (!packOk) {
+                pushError(GL_INVALID_OPERATION);
+                return {true, false};
+            }
+            dst = packDest;
+        }
+        if (!copySimpleTextureLevelShadow(*obj, decoded, format, type, bufSize,
+                                          impl_->state->pixelStore(), dst, false)) {
+            return {false, false};
+        }
+        return {true, true};
+    };
+
+    {
+        auto [compressedHandled, compressedOk] =
+            tryAstcVolumeDecodedReadback();
+        if (compressedHandled) {
+            return compressedOk;
+        }
+    }
 
     {
         auto [compressedHandled, compressedOk] =
@@ -6632,6 +6744,48 @@ bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei b
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // OES_texture_compression_astc: a three-dimensional ASTC level returns
+    // the blocks it keeps, placed by the pack state with whole layers of
+    // blocks as its images (GL 4.6 core section 8.11.4).
+    if (isASTCVolumeInternalFormat(obj->desc.internalFormat) && astcVolumeFormatsActive()) {
+        const auto levelIt = obj->levels.find(level);
+        if (levelIt == obj->levels.end() || !levelIt->second.defined) {
+            return true;
+        }
+        const GLTextureImageLevel& image = levelIt->second;
+        const CompressedBlockInfo volumeBlock =
+            compressedBlockInfoForInternalFormat(image.desc.internalFormat);
+        if (volumeBlock.bytes == 0) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        const NSUInteger w = static_cast<NSUInteger>(std::max<GLsizei>(image.desc.width, 1));
+        const NSUInteger h = static_cast<NSUInteger>(std::max<GLsizei>(image.desc.height, 1));
+        const NSUInteger d = static_cast<NSUInteger>(std::max<GLsizei>(image.desc.depth, 1));
+        const NSUInteger blocksX = ceilDivBlocks(w, volumeBlock.width);
+        const NSUInteger blocksY = ceilDivBlocks(h, volumeBlock.height);
+        const NSUInteger blocksZ = ceilDivBlocks(d, volumeBlock.depth);
+        const NSUInteger rowBytes = blocksX * volumeBlock.bytes;
+        const CompressedPackLayout packLayout = compressedPackLayout(
+            impl_->state->pixelStore(), w, h, rowBytes, blocksY, blocksZ);
+        if (impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER) != 0) {
+            auto [packDest, packOk] = impl_->resolvePackPBO(pixels, packLayout.extentBytes, 1);
+            if (!packOk) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            pixels = packDest;
+        }
+        if (bufSize >= 0 && static_cast<NSUInteger>(bufSize) < packLayout.extentBytes) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        if (pixels != nullptr && image.compressedData.size() == rowBytes * blocksY * blocksZ) {
+            placeCompressedRows(pixels, packLayout, image.compressedData.data(), rowBytes,
+                                blocksY, blocksZ);
+        }
+        return true;
+    }
     const CompressedBlockInfo block = compressedBlockInfoForInternalFormat(obj->desc.internalFormat);
     const NSUInteger blockW = block.width != 0 ? block.width : 4u;
     const NSUInteger blockH = block.height != 0 ? block.height : 4u;
@@ -6796,6 +6950,77 @@ bool GLContext::getCompressedTextureSubImage(GLuint texture, GLint level, GLint 
     if (!validateGetTextureSubImageCommon(this, *obj, level, xoffset, yoffset, zoffset,
                                            width, height, depth)) {
         return false;
+    }
+    // OES_texture_compression_astc: a region of the blocks a three-dimensional
+    // ASTC level keeps, whole blocks in all three dimensions (section 8.11.4).
+    if (isASTCVolumeInternalFormat(obj->desc.internalFormat) && astcVolumeFormatsActive()) {
+        const auto levelIt = obj->levels.find(level);
+        if (levelIt == obj->levels.end() || !levelIt->second.defined) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        const GLTextureImageLevel& image = levelIt->second;
+        const CompressedBlockInfo volumeBlock =
+            compressedBlockInfoForInternalFormat(image.desc.internalFormat);
+        const GLsizei bw = static_cast<GLsizei>(volumeBlock.width);
+        const GLsizei bh = static_cast<GLsizei>(volumeBlock.height);
+        const GLsizei bd = static_cast<GLsizei>(volumeBlock.depth);
+        if (volumeBlock.bytes == 0) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        if ((xoffset % bw) != 0 || (yoffset % bh) != 0 || (zoffset % bd) != 0 ||
+            ((width % bw) != 0 && !(xoffset == 0 && width == image.desc.width)) ||
+            ((height % bh) != 0 && !(yoffset == 0 && height == image.desc.height)) ||
+            ((depth % bd) != 0 && !(zoffset == 0 && depth == image.desc.depth))) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
+        const NSUInteger levelBlocksX = ceilDivBlocks(
+            static_cast<NSUInteger>(std::max<GLsizei>(image.desc.width, 1)), volumeBlock.width);
+        const NSUInteger levelBlocksY = ceilDivBlocks(
+            static_cast<NSUInteger>(std::max<GLsizei>(image.desc.height, 1)), volumeBlock.height);
+        const NSUInteger levelBlocksZ = ceilDivBlocks(
+            static_cast<NSUInteger>(std::max<GLsizei>(image.desc.depth, 1)), volumeBlock.depth);
+        const NSUInteger outBlocksX = ceilDivBlocks(static_cast<NSUInteger>(width), volumeBlock.width);
+        const NSUInteger outBlocksY = ceilDivBlocks(static_cast<NSUInteger>(height), volumeBlock.height);
+        const NSUInteger outBlocksZ = ceilDivBlocks(static_cast<NSUInteger>(depth), volumeBlock.depth);
+        const NSUInteger outRowBytes = outBlocksX * volumeBlock.bytes;
+        const CompressedPackLayout volumeLayout = compressedPackLayout(
+            impl_->state->pixelStore(), static_cast<std::size_t>(width),
+            static_cast<std::size_t>(height), outRowBytes, outBlocksY, outBlocksZ);
+        if (bufSize < 0 || static_cast<NSUInteger>(bufSize) < volumeLayout.extentBytes) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        if (impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER) != 0) {
+            auto [packDest, packOk] =
+                impl_->resolvePackPBO(pixels, volumeLayout.extentBytes, 1);
+            if (!packOk) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            pixels = packDest;
+        }
+        if (pixels == nullptr || volumeLayout.extentBytes == 0 ||
+            image.compressedData.size() != levelBlocksX * levelBlocksY * levelBlocksZ * 16u) {
+            return true;
+        }
+        std::vector<std::uint8_t> gathered(outRowBytes * outBlocksY * outBlocksZ);
+        const NSUInteger x0 = static_cast<NSUInteger>(xoffset / bw);
+        const NSUInteger y0 = static_cast<NSUInteger>(yoffset / bh);
+        const NSUInteger z0 = static_cast<NSUInteger>(zoffset / bd);
+        for (NSUInteger z = 0; z < outBlocksZ; ++z) {
+            for (NSUInteger y = 0; y < outBlocksY; ++y) {
+                std::memcpy(gathered.data() + (z * outBlocksY + y) * outRowBytes,
+                            image.compressedData.data() +
+                                (((z0 + z) * levelBlocksY + (y0 + y)) * levelBlocksX + x0) * 16u,
+                            outRowBytes);
+            }
+        }
+        placeCompressedRows(pixels, volumeLayout, gathered.data(), outRowBytes, outBlocksY,
+                            outBlocksZ);
+        return true;
     }
     const CompressedBlockInfo block = compressedBlockInfoForInternalFormat(obj->desc.internalFormat);
     if (block.bytes == 0 || block.width == 0 || block.height == 0) {

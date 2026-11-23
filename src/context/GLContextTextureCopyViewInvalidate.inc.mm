@@ -355,6 +355,15 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     };
     const GLenum srcInternal = getInternalFormat(srcName, srcIsTex, srcLevel);
     const GLenum dstInternal = getInternalFormat(dstName, dstIsTex, dstLevel);
+    // OES_texture_compression_astc: a three-dimensional ASTC image is kept
+    // decoded beside its blocks. No row of table 18.4 and no entry of table
+    // 8.22 names its formats, so a copy to or from another format is refused
+    // (section 18.3.2). A copy between two images of the same such format,
+    // which that section allows, is refused as well: it is not implemented.
+    if (astcVolumeFormatAccepted(srcInternal) || astcVolumeFormatAccepted(dstInternal)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     const int srcBits = bitsPerTexel(srcInternal);
     const int dstBits = bitsPerTexel(dstInternal);
 

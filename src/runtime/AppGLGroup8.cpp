@@ -1340,6 +1340,12 @@ static void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLenum i
         ctx->pushError(GL_INVALID_ENUM);
         return;
     }
+    // OES_texture_compression_astc: an image of a three-dimensional ASTC
+    // format has no border.
+    if (border != 0 && ctx->astcVolumeFormatAccepted(internalformat)) {
+        ctx->pushError(GL_INVALID_OPERATION);
+        return;
+    }
     // GL 4.6 core section 8.19.1: no image is specified again on a texture
     // with immutable storage.
     if (compressedImageTextureIsImmutable(ctx, target)) {

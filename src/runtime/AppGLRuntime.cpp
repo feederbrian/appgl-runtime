@@ -1576,6 +1576,15 @@ bool isValidLegacyUploadInternalFormat(GLenum internalFormat) {
     }
 }
 
+// The internal formats the TexImage*D entry points pass to the context: the
+// table above and, while OES_texture_compression_astc is offered, the
+// formats of three-dimensional ASTC blocks, which the context refuses as it
+// refuses the two-dimensional ASTC formats.
+static bool isTexImageEntryInternalFormat(GLContext* context, GLenum internalFormat) {
+    return isValidLegacyUploadInternalFormat(internalFormat) ||
+           (context != nullptr && context->astcVolumeFormatAccepted(internalFormat));
+}
+
 bool isSizedStorageInternalFormat(GLenum internalFormat) {
     switch (internalFormat) {
         case GL_RED:
@@ -1616,6 +1625,11 @@ bool isValidStorageInternalFormat(GLContext* context, GLenum internalFormat) {
     }
     if (context == nullptr) {
         return false;
+    }
+    // OES_texture_compression_astc: the formats of three-dimensional ASTC
+    // blocks while the extension is offered (the storage checks the target).
+    if (context->astcVolumeFormatAccepted(internalFormat)) {
+        return true;
     }
     return context->capabilities().isSupportedInternalFormat(internalFormat);
 }
@@ -6799,7 +6813,7 @@ void APIENTRY glTexImage1D(GLenum target, GLint level, GLint internalformat, GLs
         recordValidationError(context, "glTexImage1D", GL_INVALID_ENUM, "target must be GL_TEXTURE_1D");
         return;
     }
-    if (!isValidLegacyUploadInternalFormat(static_cast<GLenum>(internalformat)) || !isValidTextureUploadFormat(format) || !isValidTextureUploadType(type)) {
+    if (!isTexImageEntryInternalFormat(context, static_cast<GLenum>(internalformat)) || !isValidTextureUploadFormat(format) || !isValidTextureUploadType(type)) {
         recordValidationError(context, "glTexImage1D", GL_INVALID_ENUM, "format/type combination is outside the Phase A RGBA8 upload path");
         warnUploadRejectionOnce("glTexImage1D", format, type, static_cast<GLenum>(internalformat));
         return;
@@ -6854,7 +6868,7 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
             requestedInternalformat = GL_DU8DV8_ATI;
         }
     }
-    if (!isValidLegacyUploadInternalFormat(static_cast<GLenum>(internalformat)) || !isValidTextureUploadFormat(format) || !isValidTextureUploadType(type)) {
+    if (!isTexImageEntryInternalFormat(context, static_cast<GLenum>(internalformat)) || !isValidTextureUploadFormat(format) || !isValidTextureUploadType(type)) {
         recordValidationError(context, "glTexImage2D", GL_INVALID_ENUM, "format/type combination is outside the Phase A RGBA8 upload path");
         warnUploadRejectionOnce("glTexImage2D", format, type, static_cast<GLenum>(internalformat));
         return;
@@ -6896,7 +6910,7 @@ void APIENTRY glTexImage3D(
         recordValidationError(context, "glTexImage3D", GL_INVALID_ENUM, "target must be GL_TEXTURE_3D");
         return;
     }
-    if (!isValidLegacyUploadInternalFormat(static_cast<GLenum>(internalformat)) || !isValidTextureUploadFormat(format) || !isValidTextureUploadType(type)) {
+    if (!isTexImageEntryInternalFormat(context, static_cast<GLenum>(internalformat)) || !isValidTextureUploadFormat(format) || !isValidTextureUploadType(type)) {
         recordValidationError(context, "glTexImage3D", GL_INVALID_ENUM, "format/type combination is outside the Phase A RGBA8 upload path");
         warnUploadRejectionOnce("glTexImage3D", format, type, static_cast<GLenum>(internalformat));
         return;

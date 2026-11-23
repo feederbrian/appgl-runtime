@@ -524,7 +524,9 @@ bool GLContext::texImage(
                 extensions::atiEnvmapBumpmapAvailable()
             ? GL_RG8_SNORM
             : requestedInternalFormatEnum;
-    if (!proxyTextureTarget && isASTCCompressedInternalFormat(internalFormatEnum)) {
+    if (!proxyTextureTarget &&
+        (isASTCCompressedInternalFormat(internalFormatEnum) ||
+         astcVolumeFormatAccepted(internalFormatEnum))) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
@@ -1310,7 +1312,8 @@ bool GLContext::copyTexImage2DImpl(
         pushError(GL_INVALID_ENUM);
         return false;
     }
-    if (isASTCCompressedInternalFormat(internalformat)) {
+    if (isASTCCompressedInternalFormat(internalformat) ||
+        astcVolumeFormatAccepted(internalformat)) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
@@ -2587,7 +2590,8 @@ bool GLContext::texSubImage(
         // TexImage*/TexSubImage* accepted-format tables. Upload ASTC through
         // glCompressedTexImage*, but reject ordinary TexSubImage into an ASTC
         // level instead of treating it like the S3TC whole-block update path.
-        if (isASTCCompressedInternalFormat(image.desc.internalFormat)) {
+        if (isASTCCompressedInternalFormat(image.desc.internalFormat) ||
+            isASTCVolumeInternalFormat(image.desc.internalFormat)) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }
@@ -3074,6 +3078,14 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // OES_texture_compression_astc: an image of a three-dimensional ASTC
+    // format is decoded on the GPU (astcVolumeImage). Handled there whether
+    // it is stored or refused, so the caller records nothing more.
+    if (isASTCVolumeInternalFormat(internalformat) && astcVolumeFormatsActive()) {
+        astcVolumeImage(*object, effectiveTarget, level, internalformat, width,
+                        height, depth, imageSize, data);
+        return true;
+    }
     if (impl_->frameGraph != nullptr) {
         impl_->frameGraph->flushParallelEncodeBoundary();
     }
@@ -3448,6 +3460,446 @@ static bool appglIsTextureStorageSizedInternalFormat(GLenum format) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// OES_texture_compression_astc: the ASTC formats of three-dimensional blocks.
+//
+// Metal has no pixel format for blocks of three dimensions. A texture of one
+// of these formats holds its images decoded, in a three-dimensional Metal
+// texture shaped by level 0 as the other compressed textures are:
+// RGBA16Float for the linear formats, holding the FP16 value the format's
+// decoding procedure gives each component, and RGBA8Unorm_sRGB for the sRGB
+// formats, holding the top 8 bits of the interpolation, which the sampler
+// converts (appendix C.2.19 of the extension). Each level keeps its blocks
+// (compressedData): GetCompressedTexImage returns them,
+// CompressedTexSubImage3D replaces them block by block, and a Metal texture
+// that is made again (another level 0, another format) is decoded again from
+// them. The decode runs on the GPU (AstcVolumeDecode.h). The formats are
+// known only while the extension is offered (astcVolumeFormatsActive).
+// ---------------------------------------------------------------------------
+
+static MTLPixelFormat astcVolumeDecodedPixelFormat(GLenum internalFormat) {
+    return isASTCVolumeSRGBInternalFormat(internalFormat) ? MTLPixelFormatRGBA8Unorm_sRGB
+                                                          : MTLPixelFormatRGBA16Float;
+}
+
+// Where the blocks of an image are in client memory or in the pixel unpack
+// buffer (GL 4.6 core section 8.7): UNPACK_ROW_LENGTH and UNPACK_SKIP_PIXELS
+// apply once UNPACK_COMPRESSED_BLOCK_SIZE and _WIDTH are both non-zero,
+// UNPACK_IMAGE_HEIGHT and UNPACK_SKIP_ROWS once _HEIGHT is non-zero too, and
+// UNPACK_SKIP_IMAGES once _DEPTH is; otherwise the blocks are packed tightly.
+struct AstcVolumeUnpackLayout {
+    std::size_t skipBytes = 0;
+    std::size_t rowStride = 0;
+    std::size_t imageStride = 0;
+    std::size_t extentBytes = 0;
+};
+
+static AstcVolumeUnpackLayout astcVolumeUnpackLayout(const GLPixelStoreState& store,
+                                                     std::size_t width, std::size_t height,
+                                                     std::size_t blocksX, std::size_t blocksY,
+                                                     std::size_t blocksZ) {
+    const auto setting = [](GLint value) {
+        return static_cast<std::size_t>(std::max<GLint>(value, 0));
+    };
+    const std::size_t blockBytes = setting(store.unpackCompressedBlockSize);
+    const std::size_t blockW = setting(store.unpackCompressedBlockWidth);
+    const std::size_t blockH = setting(store.unpackCompressedBlockHeight);
+    const std::size_t blockD = setting(store.unpackCompressedBlockDepth);
+    AstcVolumeUnpackLayout layout;
+    layout.rowStride = blocksX * 16u;
+    std::size_t rowsPerImage = blocksY;
+    if (blockBytes != 0 && blockW != 0) {
+        const std::size_t rowLength = setting(store.unpackRowLength);
+        layout.rowStride = ((rowLength != 0 ? rowLength : width) + blockW - 1) / blockW * blockBytes;
+        layout.skipBytes = setting(store.unpackSkipPixels) / blockW * blockBytes;
+        if (blockH != 0) {
+            const std::size_t imageHeight = setting(store.unpackImageHeight);
+            rowsPerImage = ((imageHeight != 0 ? imageHeight : height) + blockH - 1) / blockH;
+            layout.skipBytes += setting(store.unpackSkipRows) / blockH * layout.rowStride;
+            if (blockD != 0) {
+                layout.skipBytes += setting(store.unpackSkipImages) / blockD *
+                                    layout.rowStride * rowsPerImage;
+            }
+        }
+    }
+    layout.imageStride = layout.rowStride * rowsPerImage;
+    if (blocksX != 0 && blocksY != 0 && blocksZ != 0) {
+        layout.extentBytes = layout.skipBytes + (blocksZ - 1) * layout.imageStride +
+                             (blocksY - 1) * layout.rowStride + blocksX * 16u;
+    }
+    return layout;
+}
+
+// The image's blocks gathered from where the layout puts them: x, then y,
+// then z, 16 bytes a block.
+static void astcVolumeGatherBlocks(const std::uint8_t* source, const AstcVolumeUnpackLayout& layout,
+                                   std::size_t blocksX, std::size_t blocksY, std::size_t blocksZ,
+                                   std::vector<std::uint8_t>& out) {
+    const std::size_t rowBytes = blocksX * 16u;
+    out.resize(rowBytes * blocksY * blocksZ);
+    for (std::size_t z = 0; z < blocksZ; ++z) {
+        for (std::size_t y = 0; y < blocksY; ++y) {
+            std::memcpy(out.data() + (z * blocksY + y) * rowBytes,
+                        source + layout.skipBytes + z * layout.imageStride + y * layout.rowStride,
+                        rowBytes);
+        }
+    }
+}
+
+bool GLContext::astcVolumeFormatAccepted(GLenum internalFormat) const {
+    return isASTCVolumeInternalFormat(internalFormat) && astcVolumeFormatsActive();
+}
+
+void GLContext::astcVolumeImage(GLTextureObject& object, GLenum effectiveTarget, GLint level,
+                                GLenum internalformat, GLsizei width, GLsizei height,
+                                GLsizei depth, GLsizei imageSize, const void* data) {
+    // OES_texture_compression_astc, section 3.8.6: a three-dimensional ASTC
+    // format specifies an image of TEXTURE_3D alone. CompressedTexImage2D
+    // refuses it, and CompressedTexImage3D for any other target.
+    if (effectiveTarget != GL_TEXTURE_3D) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    GLint max3D = 0;
+    if (impl_->capabilities != nullptr) {
+        impl_->capabilities->queryInteger(GL_MAX_3D_TEXTURE_SIZE, &max3D);
+    }
+    if (max3D > 0 && (width > max3D || height > max3D || depth > max3D)) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const CompressedBlockInfo block = compressedBlockInfoForInternalFormat(internalformat);
+    const std::size_t blocksX = ceilDivBlocks(static_cast<NSUInteger>(width), block.width);
+    const std::size_t blocksY = ceilDivBlocks(static_cast<NSUInteger>(height), block.height);
+    const std::size_t blocksZ = ceilDivBlocks(static_cast<NSUInteger>(depth), block.depth);
+    const std::size_t imageBytes = blocksX * blocksY * blocksZ * block.bytes;
+    // GL 4.6 core section 8.7: imageSize is the size of the image's blocks.
+    if (imageSize < 0 || static_cast<std::size_t>(imageSize) != imageBytes) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const AstcVolumeUnpackLayout layout = astcVolumeUnpackLayout(
+        impl_->state->pixelStore(), static_cast<std::size_t>(width),
+        static_cast<std::size_t>(height), blocksX, blocksY, blocksZ);
+    auto [source, sourceOk] = impl_->resolveUnpackPBO(data, layout.extentBytes, 1);
+    if (!sourceOk) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    std::vector<std::uint8_t> blocks;
+    if (source != nullptr) {
+        astcVolumeGatherBlocks(static_cast<const std::uint8_t*>(source), layout, blocksX,
+                               blocksY, blocksZ, blocks);
+    } else {
+        // No data: an image of unspecified contents (section 8.7).
+        blocks.assign(imageBytes, 0);
+    }
+    if (impl_->frameGraph != nullptr) {
+        impl_->frameGraph->flushParallelEncodeBoundary();
+    }
+    object.target = GL_TEXTURE_3D;
+    object.desc.target = GL_TEXTURE_3D;
+    object.desc.internalFormat = internalformat;
+    object.desc.levels = std::max<GLsizei>(object.desc.levels, level + 1);
+    if (level == 0 || object.desc.width <= 0) {
+        object.desc.width = width;
+        object.desc.height = height;
+        object.desc.depth = depth;
+        object.desc.layers = 1;
+    }
+    GLTextureImageLevel image;
+    image.desc = object.desc;
+    image.desc.width = width;
+    image.desc.height = height;
+    image.desc.depth = depth;
+    image.desc.layers = 1;
+    image.desc.levels = object.desc.levels;
+    image.defined = true;
+    image.compressedData = std::move(blocks);
+    object.levels[level] = std::move(image);
+    astcVolumeStore(object, source != nullptr ? level : -1);
+}
+
+bool GLContext::astcVolumeStore(GLTextureObject& object, GLint level) {
+    id<MTLDevice> device = impl_->device;
+    if (device == nil) {
+        return true;
+    }
+    const auto baseIt = object.levels.find(0);
+    const GLTextureDesc& base = (baseIt != object.levels.end() && baseIt->second.defined)
+                                    ? baseIt->second.desc
+                                    : object.desc;
+    const NSUInteger width = static_cast<NSUInteger>(std::max<GLsizei>(base.width, 1));
+    const NSUInteger height = static_cast<NSUInteger>(std::max<GLsizei>(base.height, 1));
+    const NSUInteger depth = static_cast<NSUInteger>(std::max<GLsizei>(base.depth, 1));
+    const MTLPixelFormat pixelFormat = astcVolumeDecodedPixelFormat(object.desc.internalFormat);
+    const NSUInteger mipCount = object.desc.immutable
+        ? static_cast<NSUInteger>(std::max<GLsizei>(object.desc.levels, 1))
+        : metalNaturalMipLevelCountForTexture(GL_TEXTURE_3D, /*use2DFor1D=*/false, width,
+                                              height, depth);
+    id<MTLTexture> existing = (__bridge id<MTLTexture>)object.metalTexture;
+    const bool made = existing == nil || existing.textureType != MTLTextureType3D ||
+                      existing.pixelFormat != pixelFormat || existing.width != width ||
+                      existing.height != height || existing.depth != depth ||
+                      nonZeroMipLevelCount(existing.mipmapLevelCount) != mipCount;
+    if (made) {
+        MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
+        ScopedOwnedMetalObject descRelease(desc);
+        desc.textureType = MTLTextureType3D;
+        desc.pixelFormat = pixelFormat;
+        desc.width = width;
+        desc.height = height;
+        desc.depth = depth;
+        desc.arrayLength = 1;
+        desc.mipmapLevelCount = mipCount;
+        desc.usage = MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModeShared;
+        id<MTLTexture> created = [device newTextureWithDescriptor:desc];
+        if (created == nil) {
+            pushError(GL_OUT_OF_MEMORY);
+            return false;
+        }
+        if (object.metalTexture != nullptr) {
+            impl_->releaseDepthCompareTextureView(object);
+            object.r5DepthCompareViewEvicted = false;
+            releaseRetainedMetalObject(object.metalTexture);
+        }
+        object.metalTexture = transferRetainedMetalObject(created);
+    }
+    // A texture made now holds no level: every defined level of these
+    // formats is decoded into it from its blocks. Otherwise only the level
+    // just specified.
+    for (const auto& [index, image] : object.levels) {
+        if (!image.defined || !isASTCVolumeInternalFormat(image.desc.internalFormat) ||
+            (!made && index != level)) {
+            continue;
+        }
+        astcVolumeDecode(object, index, 0, 0, 0, image.desc.width, image.desc.height,
+                         image.desc.depth, image.compressedData.data(),
+                         image.compressedData.size());
+    }
+    return true;
+}
+
+void GLContext::astcVolumeDecode(GLTextureObject& object, GLint level, GLint x, GLint y,
+                                 GLint z, GLsizei width, GLsizei height, GLsizei depth,
+                                 const std::uint8_t* blocks, std::size_t blockBytes) {
+    id<MTLTexture> texture = (__bridge id<MTLTexture>)object.metalTexture;
+    const auto levelIt = object.levels.find(level);
+    if (impl_->frameGraph == nullptr || texture == nil || level < 0 ||
+        levelIt == object.levels.end() || width <= 0 || height <= 0 || depth <= 0 ||
+        static_cast<NSUInteger>(level) >= nonZeroMipLevelCount(texture.mipmapLevelCount)) {
+        return;
+    }
+    // A level whose size is not the size its index has in the chain of
+    // level 0, or whose format decodes to another pixel format than the
+    // texture's, cannot be held by the texture: it is kept as blocks only,
+    // and the texture is incomplete with it (section 8.17).
+    const GLTextureDesc& levelDesc = levelIt->second.desc;
+    const NSUInteger mip = static_cast<NSUInteger>(level);
+    if (static_cast<NSUInteger>(levelDesc.width) != mipDimensionAtLevel(texture.width, mip) ||
+        static_cast<NSUInteger>(levelDesc.height) != mipDimensionAtLevel(texture.height, mip) ||
+        static_cast<NSUInteger>(levelDesc.depth) != mipDimensionAtLevel(texture.depth, mip) ||
+        !isASTCVolumeInternalFormat(levelDesc.internalFormat) ||
+        astcVolumeDecodedPixelFormat(levelDesc.internalFormat) != texture.pixelFormat) {
+        return;
+    }
+    const CompressedBlockInfo block = compressedBlockInfoForInternalFormat(levelDesc.internalFormat);
+    AstcVolumeDecodeRegion region;
+    region.blocks = blocks;
+    region.blockBytes = blockBytes;
+    region.blockWidth = static_cast<std::uint32_t>(block.width);
+    region.blockHeight = static_cast<std::uint32_t>(block.height);
+    region.blockDepth = static_cast<std::uint32_t>(block.depth);
+    region.x = static_cast<std::uint32_t>(x);
+    region.y = static_cast<std::uint32_t>(y);
+    region.z = static_cast<std::uint32_t>(z);
+    region.width = static_cast<std::uint32_t>(width);
+    region.height = static_cast<std::uint32_t>(height);
+    region.depth = static_cast<std::uint32_t>(depth);
+    region.level = static_cast<std::uint32_t>(level);
+    region.srgb = isASTCVolumeSRGBInternalFormat(levelDesc.internalFormat);
+    if (!impl_->frameGraph->encodeAstcVolumeDecode(object.metalTexture, region)) {
+        static bool reported = false;
+        if (!reported) {
+            reported = true;
+            std::fprintf(stderr, "[AppGL] a three-dimensional ASTC level could not be decoded "
+                                 "(format 0x%04X)\n",
+                         static_cast<unsigned>(levelDesc.internalFormat));
+        }
+    }
+}
+
+void GLContext::astcVolumeSubImage(GLTextureObject& object, GLint level, GLint xoffset,
+                                   GLint yoffset, GLint zoffset, GLsizei width,
+                                   GLsizei height, GLsizei depth, GLenum format,
+                                   GLsizei imageSize, const void* data) {
+    auto levelIt = object.levels.find(level);
+    if (levelIt == object.levels.end() || !levelIt->second.defined) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    GLTextureImageLevel& image = levelIt->second;
+    // GL 4.6 core section 8.7: format is the image's own; no conversion.
+    if (format != image.desc.internalFormat) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    const GLsizei levelWidth = std::max<GLsizei>(image.desc.width, 1);
+    const GLsizei levelHeight = std::max<GLsizei>(image.desc.height, 1);
+    const GLsizei levelDepth = std::max<GLsizei>(image.desc.depth, 1);
+    if (xoffset + width > levelWidth || yoffset + height > levelHeight ||
+        zoffset + depth > levelDepth) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    // OES_texture_compression_astc, section 3.8.6: the region starts on a
+    // block, and a size that is not whole blocks reaches the level's edge.
+    const CompressedBlockInfo block = compressedBlockInfoForInternalFormat(format);
+    const GLsizei bw = static_cast<GLsizei>(block.width);
+    const GLsizei bh = static_cast<GLsizei>(block.height);
+    const GLsizei bd = static_cast<GLsizei>(block.depth);
+    if ((xoffset % bw) != 0 || (yoffset % bh) != 0 || (zoffset % bd) != 0 ||
+        ((width % bw) != 0 && xoffset + width != levelWidth) ||
+        ((height % bh) != 0 && yoffset + height != levelHeight) ||
+        ((depth % bd) != 0 && zoffset + depth != levelDepth)) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    const std::size_t blocksX = ceilDivBlocks(static_cast<NSUInteger>(width), block.width);
+    const std::size_t blocksY = ceilDivBlocks(static_cast<NSUInteger>(height), block.height);
+    const std::size_t blocksZ = ceilDivBlocks(static_cast<NSUInteger>(depth), block.depth);
+    if (imageSize < 0 ||
+        static_cast<std::size_t>(imageSize) != blocksX * blocksY * blocksZ * block.bytes) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const AstcVolumeUnpackLayout layout = astcVolumeUnpackLayout(
+        impl_->state->pixelStore(), static_cast<std::size_t>(width),
+        static_cast<std::size_t>(height), blocksX, blocksY, blocksZ);
+    auto [source, sourceOk] = impl_->resolveUnpackPBO(data, layout.extentBytes, 1);
+    if (!sourceOk) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    if (source == nullptr) {
+        return;
+    }
+    std::vector<std::uint8_t> blocks;
+    astcVolumeGatherBlocks(static_cast<const std::uint8_t*>(source), layout, blocksX, blocksY,
+                           blocksZ, blocks);
+    // The level keeps every block: those of the region are replaced, the
+    // others kept (section 8.7).
+    const std::size_t levelBlocksX = ceilDivBlocks(static_cast<NSUInteger>(levelWidth), block.width);
+    const std::size_t levelBlocksY = ceilDivBlocks(static_cast<NSUInteger>(levelHeight), block.height);
+    const std::size_t levelBlocksZ = ceilDivBlocks(static_cast<NSUInteger>(levelDepth), block.depth);
+    const std::size_t levelBytes = levelBlocksX * levelBlocksY * levelBlocksZ * 16u;
+    if (image.compressedData.size() != levelBytes) {
+        image.compressedData.assign(levelBytes, 0);
+    }
+    const std::size_t rowBytes = blocksX * 16u;
+    const std::size_t x0 = static_cast<std::size_t>(xoffset / bw);
+    const std::size_t y0 = static_cast<std::size_t>(yoffset / bh);
+    const std::size_t z0 = static_cast<std::size_t>(zoffset / bd);
+    for (std::size_t z = 0; z < blocksZ; ++z) {
+        for (std::size_t y = 0; y < blocksY; ++y) {
+            std::memcpy(image.compressedData.data() +
+                            (((z0 + z) * levelBlocksY + (y0 + y)) * levelBlocksX + x0) * 16u,
+                        blocks.data() + (z * blocksY + y) * rowBytes, rowBytes);
+        }
+    }
+    if (impl_->frameGraph != nullptr) {
+        impl_->frameGraph->flushParallelEncodeBoundary();
+    }
+    astcVolumeDecode(object, level, xoffset, yoffset, zoffset, width, height, depth,
+                     blocks.data(), blocks.size());
+}
+
+bool GLContext::astcVolumeStorage(GLenum target, GLsizei levels, GLenum internalformat,
+                                  GLsizei width, GLsizei height, GLsizei depth) {
+    // OES_texture_compression_astc: TexStorage3D takes a three-dimensional
+    // ASTC format for TEXTURE_3D alone.
+    if (target != GL_TEXTURE_3D) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // Section 8.19: at most as many levels as the chain of the largest
+    // dimension has.
+    GLsizei chainLevels = 1;
+    for (GLsizei size = std::max({width, height, depth}); size > 1; size >>= 1) {
+        ++chainLevels;
+    }
+    if (levels > chainLevels) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // Storage the system cannot hold is refused before anything changes, as
+    // for the other formats: the footprint is the decoded texture's.
+    if (!impl_->textureStorageFitsMemory(
+            target,
+            isASTCVolumeSRGBInternalFormat(internalformat) ? GL_SRGB8_ALPHA8 : GL_RGBA16F,
+            width, height, depth, levels, 1)) {
+        pushError(GL_OUT_OF_MEMORY);
+        return false;
+    }
+    if (bindlessHandleReferencesTexture(
+            impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)) == 0) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    GLTextureObject* object = impl_->currentTexture(target);
+    if (object == nullptr || !object->instantiated || object->desc.immutable) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // A sparse texture has no page layout for these formats.
+    ExtensionContext extensionContext(*this);
+    if (extensions::sparse_texture::textureSparse(extensionContext, object) == GL_TRUE) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (impl_->frameGraph != nullptr) {
+        impl_->frameGraph->flushParallelEncodeBoundary();
+    }
+    extensions::sparse_texture::setSparseLevels(extensionContext, *object, 0);
+    extensions::sparse_texture::clearCommittedRegions(extensionContext, *object);
+    object->desc.target = target;
+    object->desc.internalFormat = internalformat;
+    object->desc.requestedInternalFormat = internalformat;
+    object->desc.width = width;
+    object->desc.height = height;
+    object->desc.depth = depth;
+    object->desc.layers = 1;
+    object->desc.levels = levels;
+    object->desc.immutable = true;
+    object->target = target;
+    object->levels.clear();
+    // Section 8.19: every level is created, of unspecified contents; its
+    // blocks are those CompressedTexSubImage3D writes.
+    const CompressedBlockInfo block = compressedBlockInfoForInternalFormat(internalformat);
+    for (GLsizei level = 0; level < levels; ++level) {
+        GLTextureImageLevel image;
+        image.desc = object->desc;
+        image.desc.width = glMipDimensionAtLevel(width, level);
+        image.desc.height = glMipDimensionAtLevel(height, level);
+        image.desc.depth = glMipDimensionAtLevel(depth, level);
+        image.defined = true;
+        image.immutableStorageLevel = true;
+        image.compressedData.assign(
+            ceilDivBlocks(static_cast<NSUInteger>(image.desc.width), block.width) *
+                ceilDivBlocks(static_cast<NSUInteger>(image.desc.height), block.height) *
+                ceilDivBlocks(static_cast<NSUInteger>(image.desc.depth), block.depth) *
+                block.bytes,
+            0);
+        object->levels[level] = std::move(image);
+    }
+    return astcVolumeStore(*object, -1);
+}
+
 bool GLContext::texStorage(
     GLenum target,
     GLsizei levels,
@@ -3624,6 +4076,11 @@ bool GLContext::texStorage(
             pushError(GL_INVALID_VALUE);
             return false;
         }
+    }
+    // OES_texture_compression_astc: storage of a three-dimensional ASTC
+    // format (astcVolumeStorage).
+    if (isASTCVolumeInternalFormat(internalformat) && astcVolumeFormatsActive()) {
+        return astcVolumeStorage(target, levels, internalformat, width, height, depth);
     }
     if (!isTextureStorageSizedInternalFormat(internalformat) ||
         !isSupportedInternalTextureFormat(*impl_->capabilities, internalformat)) {
@@ -4336,9 +4793,16 @@ static bool texLevelsLiveOnlyInCompressedMetalTexture(
     }
     id<MTLTexture> metalTex = metalTextureFromRaw(object.metalTexture);
     const auto format = capabilities->format(object.desc.internalFormat);
-    if (metalTex == nil || !format.has_value() || !format->compressed ||
-        static_cast<MTLPixelFormat>(format->metalPixelFormat) !=
-            metalTex.pixelFormat) {
+    // A three-dimensional ASTC texture holds its levels decoded, in its
+    // Metal texture alone (astcVolumeImage): the same state.
+    const bool astcVolume =
+        metalTex != nil && isASTCVolumeInternalFormat(object.desc.internalFormat) &&
+        astcVolumeFormatsActive() &&
+        metalTex.pixelFormat == astcVolumeDecodedPixelFormat(object.desc.internalFormat);
+    if (metalTex == nil ||
+        (!astcVolume &&
+         (!format.has_value() || !format->compressed ||
+          static_cast<MTLPixelFormat>(format->metalPixelFormat) != metalTex.pixelFormat))) {
         return false;
     }
     const auto levelZero = object.levels.find(0);
@@ -5148,7 +5612,8 @@ bool GLContext::generateMipmap(GLenum target) {
             internalFormat == GL_DEPTH32F_STENCIL8;
         if (Impl::isIntegerInternalFormat(internalFormat) ||
             packedDepthStencil ||
-            isASTCCompressedInternalFormat(internalFormat)) {
+            isASTCCompressedInternalFormat(internalFormat) ||
+            astcVolumeFormatAccepted(internalFormat)) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }
