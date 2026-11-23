@@ -4259,11 +4259,14 @@ bool injectDepthCompareControl(
     // spvGatherCompareConstOffsets(texture, sampler, offsets, coordinate[,
     // layer], reference). Each takes the control the gathers above take: the
     // reference clamped, and under bit 0 the reflected footprint, read in the
-    // letter's order. A rectangle coordinate is in texels. With an array of
-    // offsets each result is texel (i0, j0) of the footprint at its own
-    // offset (GLSL 4.60 section 8.9.4); of a reflected footprint that texel
-    // is the gather's first component (_appgl_cmpGatherOffsets). The texture
-    // argument is the receiver as SPIRV-Cross passes it: its name, or
+    // letter's order. A rectangle coordinate is in texels, and a rectangle
+    // gather goes through the control's own helpers (_appgl_cmpGatherRect,
+    // _appgl_cmpGatherRectOffsets), which compare by the binding's function
+    // with one sampler and clamp the reference themselves. With an
+    // array of offsets each result is texel (i0, j0) of the footprint at its
+    // own offset (GLSL 4.60 section 8.9.4); of a reflected footprint that
+    // texel is the gather's first component (_appgl_cmpGatherOffsets). The
+    // texture argument is the receiver as SPIRV-Cross passes it: its name, or
     // spvDepthCast(<name>) where the texture keeps its plain type. A call of
     // another shape is left as it is.
     {
@@ -4346,7 +4349,8 @@ bool injectDepthCompareControl(
                         continue;
                     }
                     std::vector<std::string> callArgs = args;
-                    if (callArgs[refAt].rfind("_appgl_cmpRef(", 0) != 0) {
+                    if (form.kind == HelperGather::Offsets &&
+                        callArgs[refAt].rfind("_appgl_cmpRef(", 0) != 0) {
                         callArgs[refAt] =
                             "_appgl_cmpRef(" + callArgs[refAt] + ", " + flags + ")";
                     }
@@ -4358,8 +4362,11 @@ bool injectDepthCompareControl(
                         if (callArgs.size() == 4u) {
                             callArgs[3] = "_appgl_cmpFlip2DOffset(" +
                                 callArgs[3] + ", " + flags + ")";
+                        } else {
+                            callArgs.push_back("int2(0)");
                         }
-                        replacement = "spvGatherRectCompare(";
+                        callArgs.push_back(flags);
+                        replacement = "_appgl_cmpGatherRect(";
                     } else {
                         replacement = form.kind == HelperGather::RectOffsets
                             ? "_appgl_cmpGatherRectOffsets("
@@ -5361,21 +5368,106 @@ static inline float4 _appgl_cmpGatherOffsets(
         : float4(g[0].w, g[1].w, g[2].w, g[3].w);
 }
 
-// The rectangle form: the sampler and the normalization of SPIRV-Cross's
-// spvGatherRectCompare, which every result of an array of offsets goes
-// through.
+// GL 4.6 core section 8.23.1, table 8.23, compared on the bits of the floats
+// so that no math mode the text is compiled with changes a result: a float's
+// sign and magnitude read as one integer order the floats as their values
+// do, the two zeros alike, so a subnormal reference or texel is not taken
+// for zero. A NaN compares unordered.
+static inline int _appgl_cmpOrderKey(float v)
+{
+    const uint bits = as_type<uint>(v);
+    const int magnitude = int(bits & 0x7fffffffu);
+    return (bits & 0x80000000u) != 0u ? -magnitude : magnitude;
+}
+
+static inline bool _appgl_cmpIsNaN(float v)
+{
+    return (as_type<uint>(v) & 0x7fffffffu) > 0x7f800000u;
+}
+
+// Against a fixed-point format (flags bit 4) the reference and the texel are
+// clamped to [0, 1]; a value inside the range keeps its bits.
+static inline float _appgl_cmpClampExact(float v, uint flags)
+{
+    if ((flags & 16u) == 0u) {
+        return v;
+    }
+    if (_appgl_cmpIsNaN(v) || _appgl_cmpOrderKey(v) < 0) {
+        return 0.0f;
+    }
+    return _appgl_cmpOrderKey(v) > 0x3f800000 ? 1.0f : v;
+}
+
+// The result of comparing the reference with one texel by the binding's
+// function (flags bits 8-10, numbered as MTLCompareFunction numbers it).
+static inline float _appgl_cmpCompareExact(float ref, float texel, uint func)
+{
+    const bool ordered = !_appgl_cmpIsNaN(ref) && !_appgl_cmpIsNaN(texel);
+    const int r = _appgl_cmpOrderKey(ref);
+    const int t = _appgl_cmpOrderKey(texel);
+    bool pass = false;
+    switch (func) {
+        case 0u: pass = false; break;
+        case 1u: pass = ordered && r < t; break;
+        case 2u: pass = ordered && r == t; break;
+        case 4u: pass = ordered && r > t; break;
+        case 5u: pass = !ordered || r != t; break;
+        case 6u: pass = ordered && r >= t; break;
+        case 7u: pass = true; break;
+        default: pass = ordered && r <= t; break;
+    }
+    return pass ? 1.0f : 0.0f;
+}
+
+// A rectangle comparison gather at a normalized coordinate. Metal gathers
+// only through a sampler with normalized coordinates and the sampler a
+// rectangle texture is bound with has unnormalized ones, so the gather goes
+// through a sampler of the text, which fixes its comparison function. Under
+// that function, LEQUAL (the default), the gather compares as Metal compares,
+// as it did before; under any other the same sampler gathers the four texels,
+// which a gather without a reference does without comparing, and each is
+// compared here. The text holds one sampler for this, whatever the function.
+static inline float4 _appgl_cmpGatherRectAt(
+    depth2d<float> tex, float2 c, float ref, int2 offset, uint flags)
+{
+    constexpr sampler smp(coord::normalized, address::clamp_to_edge,
+                          filter::nearest, compare_func::less_equal);
+    const uint func = (flags >> 8u) & 7u;
+    if (func == 3u) {
+        return tex.gather_compare(smp, c, _appgl_cmpRef(ref, flags), offset);
+    }
+    const float4 texels = tex.gather(smp, c, offset);
+    const float r = _appgl_cmpClampExact(ref, flags);
+    return float4(
+        _appgl_cmpCompareExact(r, _appgl_cmpClampExact(texels.x, flags), func),
+        _appgl_cmpCompareExact(r, _appgl_cmpClampExact(texels.y, flags), func),
+        _appgl_cmpCompareExact(r, _appgl_cmpClampExact(texels.z, flags), func),
+        _appgl_cmpCompareExact(r, _appgl_cmpClampExact(texels.w, flags), func));
+}
+
+// textureGather and textureGatherOffset of a rectangle texture, the
+// coordinate in texels: the normalization of SPIRV-Cross's
+// spvGatherRectCompare.
+static inline float4 _appgl_cmpGatherRect(
+    depth2d<float> tex, float2 c, float ref, int2 offset, uint flags)
+{
+    return _appgl_cmpGatherRectAt(
+        tex, c / float2(tex.get_width(), tex.get_height()), ref, offset,
+        flags);
+}
+
+// The rectangle form with an array of offsets: every result goes through
+// the same gather.
 template<typename Toff>
 static inline float4 _appgl_cmpGatherRectOffsets(
     depth2d<float> tex, Toff offsets, float2 c, float ref, uint flags)
 {
-    constexpr sampler smp(coord::normalized, address::clamp_to_edge,
-                          filter::nearest, compare_func::less_equal);
     float2 size = float2(tex.get_width(), tex.get_height());
     float2 coord = _appgl_cmpFlipRectGatherCoord(c, flags, size.y) / size;
     float4 g[4];
     for (uint i = 0u; i < 4u; i++) {
-        g[i] = tex.gather_compare(smp, coord, ref,
-                                  _appgl_cmpFlip2DOffset(offsets[i], flags));
+        g[i] = _appgl_cmpGatherRectAt(
+            tex, coord, ref, _appgl_cmpFlip2DOffset(offsets[i], flags), flags);
     }
     return (flags & 1u) != 0u
         ? float4(g[0].x, g[1].x, g[2].x, g[3].x)
