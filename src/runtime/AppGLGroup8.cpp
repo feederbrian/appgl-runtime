@@ -404,6 +404,11 @@ static void APIENTRY glLogicOp(GLenum opcode) {
 static void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum type, void *pixels) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
+    // ATI_envmap_bumpmap, while it is available: the DUDV_ATI format, the U
+    // and V of each texel, two components a group as RG.
+    if (format == GL_DUDV_ATI && extensions::atiEnvmapBumpmapAvailable()) {
+        format = GL_RG;
+    }
     // GL 4.6 §8.11.4: GetTexImage takes the six cube-FACE targets, never
     // GL_TEXTURE_CUBE_MAP itself (that spelling belongs to the DSA
     // GetTextureImage). INVALID_ENUM -- the binding lookup below used to turn

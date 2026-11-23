@@ -793,6 +793,10 @@ struct GLDispatchTable {
     PFNGLTEXCOORDPOINTEREXTPROC glTexCoordPointerEXT = nullptr;
     PFNGLEDGEFLAGPOINTEREXTPROC glEdgeFlagPointerEXT = nullptr;
     PFNGLGETPOINTERVEXTPROC glGetPointervEXT = nullptr;
+    PFNGLTEXBUMPPARAMETERIVATIPROC glTexBumpParameterivATI = nullptr;
+    PFNGLTEXBUMPPARAMETERFVATIPROC glTexBumpParameterfvATI = nullptr;
+    PFNGLGETTEXBUMPPARAMETERIVATIPROC glGetTexBumpParameterivATI = nullptr;
+    PFNGLGETTEXBUMPPARAMETERFVATIPROC glGetTexBumpParameterfvATI = nullptr;
     PFNGLALPHATOCOVERAGEDITHERCONTROLNVPROC glAlphaToCoverageDitherControlNV = nullptr;
     PFNGLFRAMEBUFFERSAMPLELOCATIONSFVARBPROC glFramebufferSampleLocationsfvARB = nullptr;
     PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC glNamedFramebufferSampleLocationsfvARB = nullptr;

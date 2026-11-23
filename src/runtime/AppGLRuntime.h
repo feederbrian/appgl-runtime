@@ -668,6 +668,11 @@ void APIENTRY glIndexPointerEXT(GLenum type, GLsizei stride, GLsizei count, cons
 void APIENTRY glTexCoordPointerEXT(GLint size, GLenum type, GLsizei stride, GLsizei count, const void* pointer);
 void APIENTRY glEdgeFlagPointerEXT(GLsizei stride, GLsizei count, const GLboolean* pointer);
 void APIENTRY glGetPointervEXT(GLenum pname, void** params);
+// GL_ATI_envmap_bumpmap (4 functions; AppGLEnvmapBumpmap.mm)
+void APIENTRY glTexBumpParameterivATI(GLenum pname, const GLint* param);
+void APIENTRY glTexBumpParameterfvATI(GLenum pname, const GLfloat* param);
+void APIENTRY glGetTexBumpParameterivATI(GLenum pname, GLint* param);
+void APIENTRY glGetTexBumpParameterfvATI(GLenum pname, GLfloat* param);
 // GL_ARB_sample_locations (3 functions)
 void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat* v);
 void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat* v);

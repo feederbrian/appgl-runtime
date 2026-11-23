@@ -7036,6 +7036,42 @@ extern "C" void APIENTRY glGetPointervEXT(GLenum pname, void **params) {
     appgl::unimplementedReturn<void>(appgl::FunctionId::glGetPointervEXT, "glGetPointervEXT");
 }
 
+extern "C" void APIENTRY glTexBumpParameterivATI(GLenum pname, const GLint *param) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexBumpParameterivATI, "glTexBumpParameterivATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexBumpParameterivATI) {
+        fn(pname, param);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTexBumpParameterivATI, "glTexBumpParameterivATI");
+}
+
+extern "C" void APIENTRY glTexBumpParameterfvATI(GLenum pname, const GLfloat *param) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glTexBumpParameterfvATI, "glTexBumpParameterfvATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glTexBumpParameterfvATI) {
+        fn(pname, param);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glTexBumpParameterfvATI, "glTexBumpParameterfvATI");
+}
+
+extern "C" void APIENTRY glGetTexBumpParameterivATI(GLenum pname, GLint *param) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexBumpParameterivATI, "glGetTexBumpParameterivATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexBumpParameterivATI) {
+        fn(pname, param);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetTexBumpParameterivATI, "glGetTexBumpParameterivATI");
+}
+
+extern "C" void APIENTRY glGetTexBumpParameterfvATI(GLenum pname, GLfloat *param) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTexBumpParameterfvATI, "glGetTexBumpParameterfvATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetTexBumpParameterfvATI) {
+        fn(pname, param);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetTexBumpParameterfvATI, "glGetTexBumpParameterfvATI");
+}
+
 extern "C" void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode) {
     const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaToCoverageDitherControlNV, "glAlphaToCoverageDitherControlNV");
     if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glAlphaToCoverageDitherControlNV) {

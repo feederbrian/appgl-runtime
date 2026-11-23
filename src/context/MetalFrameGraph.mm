@@ -8193,13 +8193,10 @@ fragment AppGLPixelOut appgl_pixel_textured_fs(
     const float4 primary = appgl_pixel_primary(in, groups, params, depth);
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
-    const float4 sample = appgl_immediate_sample_2d_texture(
-        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
-    float4 sample1 = float4(0.0f);
-    if (stage1.enabled != 0u) {
-        sample1 = appgl_immediate_sample_2d_texture(
-            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
-    }
+    float4 sample;
+    float4 sample1;
+    appgl_immediate_sample_2d_slots(in, tex, tex1, samp, samp1, stage0,
+                                    stage1, sample, sample1);
     const float4 color = appgl_immediate_apply_stages(
         primary, sample, sample1, stage0, stage1);
     AppGLPixelOut out;
@@ -30303,6 +30300,21 @@ static float4 appgl_immediate_finish_sample(float4 color,
     return float4(color.rgb * sample.rgb, color.a * texAlpha);
 }
 
+// ATI_envmap_bumpmap (its additions to EXT_texture_env_combine): a slot
+// whose unit's COMBINE_RGB is BUMP_ENVMAP_ATI under COMBINE holds a bump map.
+// "This function does not behave as the standard combine functions": its
+// (du, dv) texels offset the lookups of another unit
+// (appgl_immediate_sample_2d_slots) and the unit computes no colour, so
+// its texture function passes the previous result on; a combiner that
+// names its texture (TEXTUREn) reads a DUDV_ATI texel, RGB 0, 0, 0 and
+// alpha 1 (the extension's change to table 3.23).
+static bool appgl_immediate_is_bump_stage(AppGLImmediateStage stage) {
+    constexpr uint kEnvCombine = 0x8570u;
+    constexpr uint kBumpEnvmap = 0x877Bu;
+    return stage.enabled != 0u && stage.envMode == kEnvCombine &&
+        stage.combineRGB == kBumpEnvmap;
+}
+
 // Applies the draw's texture slots in order. Each enabled slot runs its
 // unit's texture function on the result of the one before it.
 static float4 appgl_immediate_apply_stages(float4 primary,
@@ -30313,8 +30325,9 @@ static float4 appgl_immediate_apply_stages(float4 primary,
     float4 unitSample0 = float4(0.0f);
     float4 unitSample1 = float4(0.0f);
     if (stage0.enabled != 0u) {
-        const float4 source0 =
-            appgl_immediate_expand_combine_sample(sample0, stage0);
+        const float4 source0 = appgl_immediate_is_bump_stage(stage0)
+            ? float4(0.0f, 0.0f, 0.0f, 1.0f)
+            : appgl_immediate_expand_combine_sample(sample0, stage0);
         if (stage0.unit == 0u) {
             unitSample0 = source0;
         } else if (stage0.unit == 1u) {
@@ -30322,8 +30335,9 @@ static float4 appgl_immediate_apply_stages(float4 primary,
         }
     }
     if (stage1.enabled != 0u) {
-        const float4 source1 =
-            appgl_immediate_expand_combine_sample(sample1, stage1);
+        const float4 source1 = appgl_immediate_is_bump_stage(stage1)
+            ? float4(0.0f, 0.0f, 0.0f, 1.0f)
+            : appgl_immediate_expand_combine_sample(sample1, stage1);
         if (stage1.unit == 0u) {
             unitSample0 = source1;
         } else if (stage1.unit == 1u) {
@@ -30331,11 +30345,11 @@ static float4 appgl_immediate_apply_stages(float4 primary,
         }
     }
     float4 color = primary;
-    if (stage0.enabled != 0u) {
+    if (stage0.enabled != 0u && !appgl_immediate_is_bump_stage(stage0)) {
         color = appgl_immediate_finish_sample(
             color, primary, sample0, unitSample0, unitSample1, stage0);
     }
-    if (stage1.enabled != 0u) {
+    if (stage1.enabled != 0u && !appgl_immediate_is_bump_stage(stage1)) {
         color = appgl_immediate_finish_sample(
             color, primary, sample1, unitSample0, unitSample1, stage1);
     }
@@ -30748,6 +30762,57 @@ static float4 appgl_immediate_sample_2d_texture(
         stage);
 }
 
+// ATI_envmap_bumpmap: the (du, dv) texel of a bump slot, fetched at the
+// slot's own coordinates, rotated by its unit's BUMP_ROT_MATRIX_ATI,
+//     du' = du * Rot[00] + dv * Rot[01]
+//     dv' = du * Rot[10] + dv * Rot[11],
+// offsets the (u, v) coordinates the lookup of the target unit reads:
+// u + du', v + dv'. The coordinates read are s / q and t / q, so the offset
+// is added to s and t scaled by q (by 1 where q is 0, which the lookup
+// does not divide by).
+static float4 appgl_immediate_bumped_texcoord(float4 texcoord,
+                                              float4 bumpTexel,
+                                              AppGLImmediateStage bumpStage) {
+    const float4 rot = bumpStage.bumpRotation;
+    const float2 offset = float2(bumpTexel.x * rot.x + bumpTexel.y * rot.y,
+                                 bumpTexel.x * rot.z + bumpTexel.y * rot.w);
+    const float q = texcoord.w != 0.0f ? texcoord.w : 1.0f;
+    return float4(texcoord.xy + offset * q, texcoord.zw);
+}
+
+// The lookups of the two texture slots of the two-dimensional and
+// rectangle fragment functions, each with its unit's coordinates; slot 1's
+// only while it applies a texture. A bump slot whose BUMP_TARGET_ATI is the
+// other slot's unit is looked up first and offsets the other's coordinates.
+static void appgl_immediate_sample_2d_slots(AppGLImmediateOut in,
+                                            texture2d<float> tex,
+                                            texture2d<float> tex1,
+                                            sampler samp,
+                                            sampler samp1,
+                                            AppGLImmediateStage stage0,
+                                            AppGLImmediateStage stage1,
+                                            thread float4& sample0,
+                                            thread float4& sample1) {
+    float4 coord0 = appgl_immediate_stage_texcoord(in, stage0);
+    float4 coord1 = appgl_immediate_stage_texcoord(in, stage1);
+    sample1 = float4(0.0f);
+    if (stage1.enabled != 0u && appgl_immediate_is_bump_stage(stage1) &&
+        stage1.bumpTargetUnit == stage0.unit && stage0.unit != stage1.unit) {
+        sample1 = appgl_immediate_sample_2d_texture(coord1, tex1, samp1, stage1);
+        coord0 = appgl_immediate_bumped_texcoord(coord0, sample1, stage1);
+        sample0 = appgl_immediate_sample_2d_texture(coord0, tex, samp, stage0);
+        return;
+    }
+    sample0 = appgl_immediate_sample_2d_texture(coord0, tex, samp, stage0);
+    if (stage1.enabled != 0u) {
+        if (appgl_immediate_is_bump_stage(stage0) &&
+            stage0.bumpTargetUnit == stage1.unit && stage0.unit != stage1.unit) {
+            coord1 = appgl_immediate_bumped_texcoord(coord1, sample0, stage0);
+        }
+        sample1 = appgl_immediate_sample_2d_texture(coord1, tex1, samp1, stage1);
+    }
+}
+
 // A cube map lookup (GL 4.6 compatibility section 8.13). While seamless
 // filtering is disabled (section 8.13.1) the texel is selected in the
 // determined face's image with that face's wrap modes; for CLAMP_TO_EDGE
@@ -30991,13 +31056,10 @@ fragment float4 appgl_immediate_textured_fs(
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
-    const float4 sample = appgl_immediate_sample_2d_texture(
-        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
-    float4 sample1 = float4(0.0f);
-    if (stage1.enabled != 0u) {
-        sample1 = appgl_immediate_sample_2d_texture(
-            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
-    }
+    float4 sample;
+    float4 sample1;
+    appgl_immediate_sample_2d_slots(in, tex, tex1, samp, samp1, stage0,
+                                    stage1, sample, sample1);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
     return APPGL_IMMEDIATE_OUT(
@@ -31015,13 +31077,10 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
-    const float4 sample = appgl_immediate_sample_2d_texture(
-        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
-    float4 sample1 = float4(0.0f);
-    if (stage1.enabled != 0u) {
-        sample1 = appgl_immediate_sample_2d_texture(
-            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
-    }
+    float4 sample;
+    float4 sample1;
+    appgl_immediate_sample_2d_slots(in, tex, tex1, samp, samp1, stage0,
+                                    stage1, sample, sample1);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
     return APPGL_IMMEDIATE_MRT2_OUT(
@@ -31215,13 +31274,10 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_masked_fs(
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
-    const float4 sample = appgl_immediate_sample_2d_texture(
-        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
-    float4 sample1 = float4(0.0f);
-    if (stage1.enabled != 0u) {
-        sample1 = appgl_immediate_sample_2d_texture(
-            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
-    }
+    float4 sample;
+    float4 sample1;
+    appgl_immediate_sample_2d_slots(in, tex, tex1, samp, samp1, stage0,
+                                    stage1, sample, sample1);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
     return appgl_immediate_masked(APPGL_IMMEDIATE_OUT(
@@ -31240,13 +31296,10 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_mrt2_masked_fs(
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
-    const float4 sample = appgl_immediate_sample_2d_texture(
-        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
-    float4 sample1 = float4(0.0f);
-    if (stage1.enabled != 0u) {
-        sample1 = appgl_immediate_sample_2d_texture(
-            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
-    }
+    float4 sample;
+    float4 sample1;
+    appgl_immediate_sample_2d_slots(in, tex, tex1, samp, samp1, stage0,
+                                    stage1, sample, sample1);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
     return appgl_immediate_masked_mrt2(sampleMask, APPGL_IMMEDIATE_MRT2_OUT(
@@ -31449,13 +31502,10 @@ static float4 appgl_immediate_textured_2d_color(
     constant AppGLImmediateTextureState& textureState) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
-    const float4 sample = appgl_immediate_sample_2d_texture(
-        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
-    float4 sample1 = float4(0.0f);
-    if (stage1.enabled != 0u) {
-        sample1 = appgl_immediate_sample_2d_texture(
-            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
-    }
+    float4 sample;
+    float4 sample1;
+    appgl_immediate_sample_2d_slots(in, tex, tex1, samp, samp1, stage0,
+                                    stage1, sample, sample1);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
     return appgl_immediate_finish(color, in.position, textureState);

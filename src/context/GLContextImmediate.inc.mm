@@ -42,6 +42,11 @@ constexpr std::uint32_t kAppGLImmediateTextureBaseIntensity = 4u;
 constexpr std::uint32_t kAppGLImmediateTextureBaseRGB = 5u;
 constexpr std::uint32_t kAppGLImmediateTextureBaseRGBA = 6u;
 
+// ATI_envmap_bumpmap: the texture units that take a bump map
+// (BUMP_TEX_UNITS_ATI), TEXTURE0 and TEXTURE1: the units whose texture
+// environments the fixed-function draws apply (GL_MAX_TEXTURE_UNITS is 2).
+constexpr GLuint kAppGLBumpTextureUnits = 2u;
+
 GLuint legacyTexCoordClientArrayUnit(GLuint unit) {
     return unit < MatrixStateMirror::kMaxTextureUnits ? unit : 0u;
 }
@@ -2048,6 +2053,9 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
                 return false;
         }
     };
+    // ATI_envmap_bumpmap, while it is available: BUMP_ENVMAP_ATI as the
+    // COMBINE_RGB function of a bump unit, and BUMP_TARGET_ATI.
+    const bool bumpMap = extensions::atiEnvmapBumpmapAvailable();
     switch (pname) {
         case GL_TEXTURE_ENV_MODE:
             switch (enumValue) {
@@ -2066,6 +2074,18 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
                     return;
             }
         case GL_COMBINE_RGB:
+            // The bump function, on a unit BUMP_TEX_UNITS_ATI lists
+            // (INVALID_VALUE on another: the extension's Errors section).
+            if (enumValue == GL_BUMP_ENVMAP_ATI && bumpMap) {
+                if (activeUnit >= kAppGLBumpTextureUnits) {
+                    pushError(GL_INVALID_VALUE, "glTexEnv",
+                              "the active texture unit takes no bump map");
+                    return;
+                }
+                env.combineRGB = enumValue;
+                syncActiveEnv();
+                return;
+            }
             if (setCombineMode(env.combineRGB)) syncActiveEnv();
             return;
         case GL_COMBINE_ALPHA:
@@ -2125,6 +2145,21 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
                 return;
             }
             (pname == GL_RGB_SCALE ? env.rgbScale : env.alphaScale) = params[0];
+            syncActiveEnv();
+            return;
+        case GL_BUMP_TARGET_ATI:
+            // The unit whose texture coordinates the unit's bump map offsets:
+            // one of TEXTURE0 to TEXTURE31 (the extension's New Tokens).
+            if (!bumpMap) {
+                pushError(GL_INVALID_ENUM, "glTexEnv", "pname is invalid");
+                return;
+            }
+            if (enumValue < GL_TEXTURE0 || enumValue > GL_TEXTURE31) {
+                pushError(GL_INVALID_ENUM, "glTexEnv",
+                          "bump target is not a texture unit");
+                return;
+            }
+            env.extension.bumpTarget = enumValue;
             syncActiveEnv();
             return;
         default:
@@ -2189,6 +2224,14 @@ bool GLContext::getTexEnvFloatCompat(GLenum target, GLenum pname, GLfloat* param
             params[3] = env.color[3];
             impl_->applyFragmentColorClamp(params, 4);
             return true;
+        // ATI_envmap_bumpmap's bump target, while it is available.
+        case GL_BUMP_TARGET_ATI:
+            if (!extensions::atiEnvmapBumpmapAvailable()) {
+                pushError(GL_INVALID_ENUM, "glGetTexEnv", "pname is invalid");
+                return false;
+            }
+            params[0] = static_cast<GLfloat>(env.extension.bumpTarget);
+            return true;
         default:
             pushError(GL_INVALID_ENUM, "glGetTexEnv", "pname is invalid");
             return false;
@@ -2211,6 +2254,71 @@ bool GLContext::getTexEnvIntegerCompat(GLenum target, GLenum pname, GLint* param
         params[3] = static_cast<GLint>(values[3]);
     }
     return true;
+}
+
+// ATI_envmap_bumpmap (its section 3.8.11): TexBumpParameter sets the
+// rotation of the active unit's bump map, BUMP_ROT_MATRIX_ATI, four values
+// (Rot[00], Rot[01], Rot[10], Rot[11]); any other name is INVALID_ENUM.
+void GLContext::setTexBumpParameterCompat(GLenum pname, const GLfloat* params) {
+    if (pname != GL_BUMP_ROT_MATRIX_ATI) {
+        pushError(GL_INVALID_ENUM, "glTexBumpParameterATI",
+                  "pname is not BUMP_ROT_MATRIX_ATI");
+        return;
+    }
+    if (params == nullptr) {
+        return;
+    }
+    const GLuint activeUnit = impl_->state != nullptr
+        ? impl_->state->activeTextureUnit()
+        : 0u;
+    auto& env = activeUnit < impl_->texEnvUnits.size()
+        ? impl_->texEnvUnits[activeUnit]
+        : impl_->texEnv;
+    for (std::size_t i = 0; i < 4; ++i) {
+        env.extension.bumpRotation[i] = params[i];
+    }
+    if (activeUnit < impl_->texEnvUnits.size()) {
+        impl_->texEnv = env;
+    }
+}
+
+// GetTexBumpParameter: the active unit's BUMP_ROT_MATRIX_ATI, its size
+// (BUMP_ROT_MATRIX_SIZE_ATI, 4), the number of units that take a bump map
+// (BUMP_NUM_TEX_UNITS_ATI) and those units (BUMP_TEX_UNITS_ATI); any other
+// name is INVALID_ENUM.
+std::size_t GLContext::getTexBumpParameterCompat(GLenum pname, GLfloat* params) {
+    if (params == nullptr) {
+        return 0;
+    }
+    switch (pname) {
+        case GL_BUMP_ROT_MATRIX_ATI: {
+            const GLuint activeUnit = impl_->state != nullptr
+                ? impl_->state->activeTextureUnit()
+                : 0u;
+            const auto& env = activeUnit < impl_->texEnvUnits.size()
+                ? impl_->texEnvUnits[activeUnit]
+                : impl_->texEnv;
+            for (std::size_t i = 0; i < 4; ++i) {
+                params[i] = env.extension.bumpRotation[i];
+            }
+            return 4;
+        }
+        case GL_BUMP_ROT_MATRIX_SIZE_ATI:
+            params[0] = 4.0f;
+            return 1;
+        case GL_BUMP_NUM_TEX_UNITS_ATI:
+            params[0] = static_cast<GLfloat>(kAppGLBumpTextureUnits);
+            return 1;
+        case GL_BUMP_TEX_UNITS_ATI:
+            for (GLuint unit = 0; unit < kAppGLBumpTextureUnits; ++unit) {
+                params[unit] = static_cast<GLfloat>(GL_TEXTURE0 + unit);
+            }
+            return kAppGLBumpTextureUnits;
+        default:
+            pushError(GL_INVALID_ENUM, "glGetTexBumpParameterATI",
+                      "pname is not a bump parameter");
+            return 0;
+    }
 }
 
 void GLContext::setTexGenFloatCompat(GLenum coord, GLenum pname, const GLfloat* params) {

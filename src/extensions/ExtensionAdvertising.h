@@ -444,6 +444,26 @@ bool arbPointParametersRequested();
 // True unless APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS=0.
 bool extTextureLodBiasRequested();
 
+// GL_ATI_envmap_bumpmap: environment-mapped bump mapping in the texture
+// environment. A unit whose COMBINE_RGB is BUMP_ENVMAP_ATI holds a bump map
+// of (du, dv) texels; each texel, fetched at the unit's own coordinates and
+// rotated by the unit's BUMP_ROT_MATRIX_ATI, offsets the (s, t) of the
+// lookup of the unit BUMP_TARGET_ATI names, and the bump unit passes the
+// previous result on. TexBumpParameter{i,f}vATI set the rotation and
+// GetTexBumpParameter{i,f}vATI return it, its size (4), the number of bump
+// units and the units (TEXTURE0 and TEXTURE1, the fixed-function units);
+// TexImage2D takes the DUDV_ATI and DU8DV8_ATI internal formats, stored as
+// RG8_SNORM, and the DUDV_ATI format, and GetTexImage the DUDV_ATI format.
+// atiEnvmapBumpmapAvailable() is true while the flag is on in a context of
+// the compatibility profile; while it is false the name is not advertised,
+// its shading-language macro is undefined and its directive unknown,
+// appglGetProcAddress resolves the four commands to null, each returns at
+// once if called through its exported symbol, and TexEnv, TexImage2D and
+// GetTexImage refuse the extension's tokens with INVALID_ENUM.
+// False unless APPGL_ADVERTISE_ATI_ENVMAP_BUMPMAP=1.
+bool atiEnvmapBumpmapRequested();
+bool atiEnvmapBumpmapAvailable();
+
 // GL_AMD_seamless_cubemap_per_texture: TEXTURE_CUBE_MAP_SEAMLESS as a
 // parameter of cube map textures and of sampler objects, with which the
 // lookups of a cube map are seamless while the global enable of the same

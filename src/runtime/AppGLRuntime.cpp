@@ -6836,6 +6836,24 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
         recordValidationError(context, "glTexImage2D", GL_INVALID_ENUM, "target must be GL_TEXTURE_2D");
         return;
     }
+    // ATI_envmap_bumpmap, while it is available: a two-dimensional image of
+    // the DUDV_ATI base format (internalformat DUDV_ATI or its sized form
+    // DU8DV8_ATI: two signed components U and V of 8 bits each, the
+    // extension's additions to tables 3.15 and 3.16 of GL 1.2.1), stored as
+    // RG8_SNORM, and the DUDV_ATI format of the data, two components a group
+    // as RG. The image is checked as the RG8_SNORM image it is stored as and
+    // keeps DU8DV8_ATI as its internal format.
+    GLint requestedInternalformat = internalformat;
+    if (extensions::atiEnvmapBumpmapAvailable() &&
+        (target == GL_TEXTURE_2D || target == GL_PROXY_TEXTURE_2D)) {
+        if (format == GL_DUDV_ATI) {
+            format = GL_RG;
+        }
+        if (internalformat == GL_DUDV_ATI || internalformat == GL_DU8DV8_ATI) {
+            internalformat = GL_RG8_SNORM;
+            requestedInternalformat = GL_DU8DV8_ATI;
+        }
+    }
     if (!isValidLegacyUploadInternalFormat(static_cast<GLenum>(internalformat)) || !isValidTextureUploadFormat(format) || !isValidTextureUploadType(type)) {
         recordValidationError(context, "glTexImage2D", GL_INVALID_ENUM, "format/type combination is outside the Phase A RGBA8 upload path");
         warnUploadRejectionOnce("glTexImage2D", format, type, static_cast<GLenum>(internalformat));
@@ -6849,7 +6867,7 @@ void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLs
         recordValidationError(context, "glTexImage2D", GL_INVALID_OPERATION, "format/internalformat mismatch");
         return;
     }
-    if (context->texImage(target, level, internalformat, width, height, 1, border, format, type, pixels)) {
+    if (context->texImage(target, level, requestedInternalformat, width, height, 1, border, format, type, pixels)) {
         markTextureFunction(FunctionId::glTexImage2D, "2D texture storage and RGBA8 shadow upload are live.");
         Runtime::shared().recordBootstrapTrace("glTexImage2D(" + std::to_string(width) + "x" + std::to_string(height) + ")");
     }

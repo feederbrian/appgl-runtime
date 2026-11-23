@@ -460,6 +460,12 @@ static GLenum appglGenericCompressedBaseInternalFormat(GLenum internalFormat) {
 GLenum GLContext::reportedTextureInternalFormat(
     GLenum storageInternalFormat,
     GLenum requestedInternalFormat) const {
+    // An image of ATI_envmap_bumpmap's DUDV_ATI base format, stored as
+    // RG8_SNORM, reports the sized format it was given as, DU8DV8_ATI.
+    if (requestedInternalFormat == GL_DU8DV8_ATI &&
+        storageInternalFormat == GL_RG8_SNORM) {
+        return GL_DU8DV8_ATI;
+    }
     const GLenum base =
         appglGenericCompressedBaseInternalFormat(requestedInternalFormat);
     if (base != 0 &&
@@ -508,7 +514,16 @@ bool GLContext::texImage(
         height -= 2;
         border = 0;
     }
-    const GLenum internalFormatEnum = static_cast<GLenum>(internalformat);
+    // ATI_envmap_bumpmap: DU8DV8_ATI, which glTexImage2D passes for a
+    // two-dimensional image of the DUDV_ATI base format while the extension
+    // is available, is checked and stored as RG8_SNORM (its U and V as R and
+    // G) and kept as the image's requested format.
+    const GLenum requestedInternalFormatEnum = static_cast<GLenum>(internalformat);
+    const GLenum internalFormatEnum =
+        requestedInternalFormatEnum == GL_DU8DV8_ATI &&
+                extensions::atiEnvmapBumpmapAvailable()
+            ? GL_RG8_SNORM
+            : requestedInternalFormatEnum;
     if (!proxyTextureTarget && isASTCCompressedInternalFormat(internalFormatEnum)) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -649,7 +664,7 @@ bool GLContext::texImage(
         GLTextureImageLevel image;
         image.desc.target = target;
         image.desc.internalFormat = storageInternalFormatEnum;
-        image.desc.requestedInternalFormat = internalFormatEnum;
+        image.desc.requestedInternalFormat = requestedInternalFormatEnum;
         image.desc.sourceFormat = format;
         image.desc.sourceType = type;
         image.desc.width = fitsLimits ? width : 0;
@@ -774,7 +789,7 @@ bool GLContext::texImage(
     GLTextureImageLevel image;
     image.desc.target = target;
     image.desc.internalFormat = storageInternalFormatEnum;
-    image.desc.requestedInternalFormat = internalFormatEnum;
+    image.desc.requestedInternalFormat = requestedInternalFormatEnum;
     image.desc.sourceFormat = format;
     image.desc.sourceType = type;
     image.desc.width = width;

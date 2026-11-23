@@ -1172,6 +1172,20 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "GL_EXT_vertex_array command.");
     }
 
+    // GL_ATI_envmap_bumpmap. appglGetProcAddress resolves its four commands
+    // only while the extension is available
+    // (extensions::atiEnvmapBumpmapAvailable).
+    dispatch.glTexBumpParameterivATI = &impl::glTexBumpParameterivATI;
+    dispatch.glTexBumpParameterfvATI = &impl::glTexBumpParameterfvATI;
+    dispatch.glGetTexBumpParameterivATI = &impl::glGetTexBumpParameterivATI;
+    dispatch.glGetTexBumpParameterfvATI = &impl::glGetTexBumpParameterfvATI;
+    for (auto id : {FunctionId::glTexBumpParameterivATI,
+                    FunctionId::glTexBumpParameterfvATI,
+                    FunctionId::glGetTexBumpParameterivATI,
+                    FunctionId::glGetTexBumpParameterfvATI}) {
+        coverage.markImplemented(id, "GL_ATI_envmap_bumpmap command.");
+    }
+
     // GL_NV_alpha_to_coverage_dither_control. appglGetProcAddress resolves
     // its command only while the extension is requested at launch
     // (extensions::nvAlphaToCoverageDitherControlRequested).

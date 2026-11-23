@@ -7091,6 +7091,42 @@
       "notes": ""
     },
     {
+      "name": "glTexBumpParameterivATI",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ATI_envmap_bumpmap",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glTexBumpParameterfvATI",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ATI_envmap_bumpmap",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetTexBumpParameterivATI",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ATI_envmap_bumpmap",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetTexBumpParameterfvATI",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ATI_envmap_bumpmap",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glAlphaToCoverageDitherControlNV",
       "subsystem": "context and state",
       "introducedVersion": "GL_NV_alpha_to_coverage_dither_control",

@@ -595,6 +595,11 @@ void seedBaseExtensions(RegistryState& state) {
         if (extTextureLodBiasRequested()) {
             state.activeExtensions.push_back("GL_EXT_texture_lod_bias");
         }
+        // Environment-mapped bump mapping in the texture environment, while
+        // its flag is on.
+        if (atiEnvmapBumpmapRequested()) {
+            state.activeExtensions.push_back("GL_ATI_envmap_bumpmap");
+        }
         // GL_ARB_shadow and GL_EXT_shadow_funcs, each while its flag is on:
         // the depth texture comparison of the fixed-function texture
         // lookups (compatibility section 8.23.1).

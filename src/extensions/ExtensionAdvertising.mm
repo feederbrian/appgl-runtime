@@ -1003,6 +1003,17 @@ bool extTextureLodBiasRequested() {
     return enabled;
 }
 
+bool atiEnvmapBumpmapRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ati-envmap-bumpmap", {},
+        {"APPGL_ADVERTISE_ATI_ENVMAP_BUMPMAP"}, false);
+    return enabled;
+}
+
+bool atiEnvmapBumpmapAvailable() {
+    return atiEnvmapBumpmapRequested() && appglCompatProfileEnabled();
+}
+
 bool amdSeamlessCubemapPerTextureRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-amd-seamless-cubemap-per-texture", {},

@@ -1306,6 +1306,10 @@ bool assemblyProgramCommandsRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool atiEnvmapBumpmapAvailable();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool bindlessTextureRequested();
 }  // namespace appgl::extensions
 
@@ -3342,6 +3346,8 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glGetProgramStringARB", reinterpret_cast<AppGLProc>(&::glGetProgramStringARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramivARB", reinterpret_cast<AppGLProc>(&::glGetProgramivARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetSemaphoreParameterui64vEXT", reinterpret_cast<AppGLProc>(&::glGetSemaphoreParameterui64vEXT), &appgl::extensions::extSemaphoreRequested},
+    {"glGetTexBumpParameterfvATI", reinterpret_cast<AppGLProc>(&::glGetTexBumpParameterfvATI), &appgl::extensions::atiEnvmapBumpmapAvailable},
+    {"glGetTexBumpParameterivATI", reinterpret_cast<AppGLProc>(&::glGetTexBumpParameterivATI), &appgl::extensions::atiEnvmapBumpmapAvailable},
     {"glGetTextureHandleARB", reinterpret_cast<AppGLProc>(&::glGetTextureHandleARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetTextureSamplerHandleARB", reinterpret_cast<AppGLProc>(&::glGetTextureSamplerHandleARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetUnsignedBytei_vEXT", reinterpret_cast<AppGLProc>(&::glGetUnsignedBytei_vEXT), &appgl::extensions::extExternalObjectsRequested},
@@ -3399,6 +3405,8 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glRenderbufferStorageMultisampleAdvancedAMD", reinterpret_cast<AppGLProc>(&::glRenderbufferStorageMultisampleAdvancedAMD), &appgl::extensions::amdFramebufferMultisampleAdvancedRequested},
     {"glSemaphoreParameterui64vEXT", reinterpret_cast<AppGLProc>(&::glSemaphoreParameterui64vEXT), &appgl::extensions::extSemaphoreRequested},
     {"glSignalSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glSignalSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
+    {"glTexBumpParameterfvATI", reinterpret_cast<AppGLProc>(&::glTexBumpParameterfvATI), &appgl::extensions::atiEnvmapBumpmapAvailable},
+    {"glTexBumpParameterivATI", reinterpret_cast<AppGLProc>(&::glTexBumpParameterivATI), &appgl::extensions::atiEnvmapBumpmapAvailable},
     {"glTexCoordPointerEXT", reinterpret_cast<AppGLProc>(&::glTexCoordPointerEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glTexStorageMem1DEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem1DEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glTexStorageMem2DEXT", reinterpret_cast<AppGLProc>(&::glTexStorageMem2DEXT), &appgl::extensions::extMemoryObjectRequested},

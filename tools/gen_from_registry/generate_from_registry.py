@@ -1569,6 +1569,38 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_vertex_array",
         ("appgl::extensions", "extVertexArrayAvailable"),
     ),
+    # GL_ATI_envmap_bumpmap (its New Procedures and Functions): the rotation
+    # of a bump map's texels and the bump queries, behind the extension's own
+    # launch flag, in a context of the compatibility profile
+    # (src/extensions/ExtensionAdvertising.h).
+    (
+        "glTexBumpParameterivATI",
+        "void",
+        "GLenum pname, const GLint *param",
+        "GL_ATI_envmap_bumpmap",
+        ("appgl::extensions", "atiEnvmapBumpmapAvailable"),
+    ),
+    (
+        "glTexBumpParameterfvATI",
+        "void",
+        "GLenum pname, const GLfloat *param",
+        "GL_ATI_envmap_bumpmap",
+        ("appgl::extensions", "atiEnvmapBumpmapAvailable"),
+    ),
+    (
+        "glGetTexBumpParameterivATI",
+        "void",
+        "GLenum pname, GLint *param",
+        "GL_ATI_envmap_bumpmap",
+        ("appgl::extensions", "atiEnvmapBumpmapAvailable"),
+    ),
+    (
+        "glGetTexBumpParameterfvATI",
+        "void",
+        "GLenum pname, GLfloat *param",
+        "GL_ATI_envmap_bumpmap",
+        ("appgl::extensions", "atiEnvmapBumpmapAvailable"),
+    ),
     # GL_NV_alpha_to_coverage_dither_control (its New Procedures and
     # Functions): the dither mode of alpha to coverage, behind the
     # extension's own launch flag (src/extensions/ExtensionAdvertising.h).

@@ -1084,6 +1084,12 @@ public:
     void setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat* params);
     bool getTexEnvFloatCompat(GLenum target, GLenum pname, GLfloat* params);
     bool getTexEnvIntegerCompat(GLenum target, GLenum pname, GLint* params);
+    // ATI_envmap_bumpmap: TexBumpParameter{i,f}vATI (the active unit's
+    // BUMP_ROT_MATRIX_ATI, four values) and GetTexBumpParameter{i,f}vATI,
+    // which writes the values of `pname` to `params` and returns their
+    // number, 0 after an error.
+    void setTexBumpParameterCompat(GLenum pname, const GLfloat* params);
+    std::size_t getTexBumpParameterCompat(GLenum pname, GLfloat* params);
     void setTexGenFloatCompat(GLenum coord, GLenum pname, const GLfloat* params);
     bool getTexGenFloatCompat(GLenum coord, GLenum pname, GLfloat* params);
     bool getTexGenIntegerCompat(GLenum coord, GLenum pname, GLint* params);
