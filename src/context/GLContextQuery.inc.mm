@@ -661,6 +661,8 @@ bool isIntegerConvertibleQueryPname(GLenum pname) {
         case GL_CLAMP_VERTEX_COLOR:
         case GL_CLAMP_FRAGMENT_COLOR:
         case GL_CLAMP_READ_COLOR:
+        case GL_FEEDBACK_BUFFER_SIZE:
+        case GL_FEEDBACK_BUFFER_TYPE:
             return true;
         default:
             return false;
@@ -1292,6 +1294,14 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         *data = impl_->fixedFunctionShadeModel != 0 ? GL_TRUE : GL_FALSE;
         return true;
     }
+    if (pname == GL_FEEDBACK_BUFFER_SIZE || pname == GL_FEEDBACK_BUFFER_TYPE) {
+        GLint integerValue = 0;
+        if (!queryInteger(pname, &integerValue)) {
+            return false;
+        }
+        *data = integerValue != 0 ? GL_TRUE : GL_FALSE;
+        return true;
+    }
     // The current edge flag (GL 4.6 compatibility section 10.1.17 and
     // table 23.3): a boolean whose initial value is TRUE. The core profile
     // has no such state, so only a context that exposes the compatibility
@@ -1792,6 +1802,17 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
     }
     if (pname == GL_SELECTION_BUFFER_SIZE) {
         *data = impl_->selection.bufferSize;
+        return true;
+    }
+    // GL 4.6 compatibility section 21.3: the feedback array's maximum number
+    // of values and the feedback type FeedbackBuffer set (initially 0 and
+    // 2D).
+    if (pname == GL_FEEDBACK_BUFFER_SIZE) {
+        *data = impl_->feedback.bufferSize;
+        return true;
+    }
+    if (pname == GL_FEEDBACK_BUFFER_TYPE) {
+        *data = static_cast<GLint>(impl_->feedback.type);
         return true;
     }
     if (pname == GL_CURRENT_RASTER_POSITION_VALID) {

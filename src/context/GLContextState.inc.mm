@@ -45,6 +45,11 @@ void GLContext::clear(GLbitfield mask) {
     if (impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
         return;
     }
+    // GL 4.6 compatibility sections 21.2 and 21.3: in selection and in
+    // feedback mode "framebuffer updates ... are not performed".
+    if (impl_->selection.renderMode != GL_RENDER) {
+        return;
+    }
     // NV_conditional_render: a false condition discards the clear.
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return;

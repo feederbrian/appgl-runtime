@@ -36,6 +36,10 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     if (classicDrawRefusedForMeshPipeline("glDrawElements")) {
         return true;
     }
+    // GL 4.6 compatibility section 21.3, as in drawArrays.
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        return feedbackDrawCompat(mode, 0, count, indices, type, 0, 1, "glDrawElements");
+    }
     impl_->noteDrawInQueryScope();
     const GLuint currentProgramNameForLegacyTf = impl_->state->currentProgram();
     const GLProgramObject* currentProgramForLegacyTf =

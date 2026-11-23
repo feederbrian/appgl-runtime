@@ -2540,6 +2540,10 @@ MANUAL_FIXED_FUNCTION_OVERRIDES = {
     "glPushName",
     "glPopName",
     "glLoadName",
+    # Feedback mode (GL 4.6 compatibility section 21.3): FeedbackBuffer and
+    # PassThrough are defined in src/runtime/AppGLImmediateMode.cpp.
+    "glFeedbackBuffer",
+    "glPassThrough",
     "glVertex2d",
     "glVertex2dv",
     "glVertex2f",

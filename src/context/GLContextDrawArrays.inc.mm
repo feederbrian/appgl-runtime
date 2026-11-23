@@ -46,6 +46,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     if (classicDrawRefusedForMeshPipeline("glDrawArrays")) {
         return true;
     }
+    // GL 4.6 compatibility section 21.3: in feedback mode the primitives are
+    // returned in the feedback array and the framebuffer is not updated.
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        return feedbackDrawCompat(mode, first, count, nullptr, 0, 0, 1, "glDrawArrays");
+    }
     impl_->noteDrawInQueryScope();
     auto programUsesCompatVertexInput = [](const GLProgramObject* program) {
         if (program == nullptr || !program->hasExecutable() ||
@@ -4118,6 +4123,11 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
     }
     if (classicDrawRefusedForMeshPipeline("glDrawArraysInstanced")) {
         return true;
+    }
+    // GL 4.6 compatibility section 21.3, as in drawArrays.
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        return feedbackDrawCompat(mode, first, count, nullptr, 0, 0, instancecount,
+                                  "glDrawArraysInstanced");
     }
     impl_->noteDrawInQueryScope();
     // GL 4.6 §11.3.1: draw-mode / GS-input-topology compat applies

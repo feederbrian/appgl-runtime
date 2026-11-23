@@ -483,6 +483,11 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     if (classicDrawRefusedForMeshPipeline("glDrawElementsBaseVertex")) {
         return true;
     }
+    // GL 4.6 compatibility section 21.3, as in drawArrays.
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        return feedbackDrawCompat(mode, 0, count, indices, type, basevertex, 1,
+                                  "glDrawElementsBaseVertex");
+    }
     impl_->noteDrawInQueryScope();
     if (isTransformFeedbackActive()) {
         return drawElementsInstancedBaseVertex(
@@ -1285,6 +1290,11 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     }
     if (classicDrawRefusedForMeshPipeline("glDrawElementsInstancedBaseVertex")) {
         return true;
+    }
+    // GL 4.6 compatibility section 21.3, as in drawArrays.
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        return feedbackDrawCompat(mode, 0, count, indices, type, basevertex, instancecount,
+                                  "glDrawElementsInstancedBaseVertex");
     }
     impl_->noteDrawInQueryScope();
     // GL 4.6 §11.3.1: draw-mode / GS-input-topology compat. See

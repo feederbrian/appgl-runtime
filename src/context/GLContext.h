@@ -1141,6 +1141,12 @@ public:
     void pushNameCompat(GLuint name);
     void popNameCompat();
     void loadNameCompat(GLuint name);
+    // Feedback mode (GL 4.6 compatibility section 21.3): FeedbackBuffer and
+    // PassThrough. A drawing command made in feedback mode updates no
+    // framebuffer; it returns its primitives in the feedback array
+    // (GLContextFeedback.inc.mm).
+    void feedbackBufferCompat(GLsizei size, GLenum type, GLfloat* buffer);
+    void passThroughCompat(GLfloat token);
     bool copyPixelsCompat(GLint x, GLint y, GLsizei width, GLsizei height, GLenum type);
 
     // Benchmark instrumentation — pipeline cache metrics.
@@ -1796,6 +1802,23 @@ private:
     void astcVolumeDecode(GLTextureObject& object, GLint level, GLint x, GLint y, GLint z,
                           GLsizei width, GLsizei height, GLsizei depth,
                           const std::uint8_t* blocks, std::size_t blockBytes);
+    // Feedback mode: one value written to the feedback array; the primitives
+    // of a drawing command (first and count, or count indices of indexType
+    // with baseVertex added, instanceCount times) and of the primitive
+    // between Begin and End, in place of their draw; a draw of a command
+    // whose vertices feedback does not return (`command` names it).
+    void writeFeedbackValue(GLfloat value);
+    bool feedbackDrawCompat(GLenum mode, GLint first, GLsizei count, const void* indices,
+                            GLenum indexType, GLint baseVertex, GLsizei instanceCount,
+                            const char* command);
+    void feedbackImmediateCompat();
+    bool feedbackRefusedDrawCompat(const char* command);
+    // Whether a stage of the application's processes the vertices of a draw
+    // (and whether a tessellation evaluation stage is active), and the
+    // errors of a draw made in feedback mode that the drawing commands check
+    // after the point where feedback mode takes it.
+    bool feedbackVertexStageIsApplications(bool& evaluationStageActive);
+    bool feedbackDrawErrorsCompat(GLenum mode, const char* command);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

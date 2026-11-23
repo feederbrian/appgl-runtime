@@ -1480,6 +1480,24 @@ extern "C" void APIENTRY glLoadName(GLuint name) {
     ctx->loadNameCompat(name);
 }
 
+// ── Feedback mode ──────────────────────────────────────────────────
+
+extern "C" void APIENTRY glFeedbackBuffer(GLsizei size, GLenum type, GLfloat* buffer) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->feedbackBufferCompat(size, type, buffer);
+}
+
+extern "C" void APIENTRY glPassThrough(GLfloat token) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->passThroughCompat(token);
+}
+
 extern "C" void APIENTRY glVertexPointer(GLint size,
                                          GLenum type,
                                          GLsizei stride,

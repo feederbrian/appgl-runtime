@@ -206,6 +206,56 @@
 #ifndef GL_SELECT
 #define GL_SELECT 0x1C02
 #endif
+// Feedback mode (GL 4.6 compatibility section 21.3): the feedback types of
+// table 21.2, the tokens of figure 21.2 and the feedback state.
+#ifndef GL_2D
+#define GL_2D 0x0600
+#endif
+#ifndef GL_3D
+#define GL_3D 0x0601
+#endif
+#ifndef GL_3D_COLOR
+#define GL_3D_COLOR 0x0602
+#endif
+#ifndef GL_3D_COLOR_TEXTURE
+#define GL_3D_COLOR_TEXTURE 0x0603
+#endif
+#ifndef GL_4D_COLOR_TEXTURE
+#define GL_4D_COLOR_TEXTURE 0x0604
+#endif
+#ifndef GL_PASS_THROUGH_TOKEN
+#define GL_PASS_THROUGH_TOKEN 0x0700
+#endif
+#ifndef GL_POINT_TOKEN
+#define GL_POINT_TOKEN 0x0701
+#endif
+#ifndef GL_LINE_TOKEN
+#define GL_LINE_TOKEN 0x0702
+#endif
+#ifndef GL_POLYGON_TOKEN
+#define GL_POLYGON_TOKEN 0x0703
+#endif
+#ifndef GL_BITMAP_TOKEN
+#define GL_BITMAP_TOKEN 0x0704
+#endif
+#ifndef GL_DRAW_PIXEL_TOKEN
+#define GL_DRAW_PIXEL_TOKEN 0x0705
+#endif
+#ifndef GL_COPY_PIXEL_TOKEN
+#define GL_COPY_PIXEL_TOKEN 0x0706
+#endif
+#ifndef GL_LINE_RESET_TOKEN
+#define GL_LINE_RESET_TOKEN 0x0707
+#endif
+#ifndef GL_FEEDBACK_BUFFER_POINTER
+#define GL_FEEDBACK_BUFFER_POINTER 0x0DF0
+#endif
+#ifndef GL_FEEDBACK_BUFFER_SIZE
+#define GL_FEEDBACK_BUFFER_SIZE 0x0DF1
+#endif
+#ifndef GL_FEEDBACK_BUFFER_TYPE
+#define GL_FEEDBACK_BUFFER_TYPE 0x0DF2
+#endif
 #ifndef GL_FRONT_AND_BACK
 #define GL_FRONT_AND_BACK 0x0408
 #endif
@@ -44395,6 +44445,20 @@ fragment float4 appgl_scaled_resolve_array_fs(
         GLuint pendingMaxZ = 0u;
     };
     SelectionState selection;
+    // GL 4.6 compatibility section 21.3: the feedback array, the maximum
+    // number of values it takes and the feedback type (client state, set by
+    // FeedbackBuffer), the position of the next value and the overflow
+    // flag. Feedback mode is selection.renderMode == FEEDBACK. RenderMode
+    // enters feedback mode only after a FeedbackBuffer (section 21.2).
+    struct FeedbackState {
+        GLfloat* buffer = nullptr;
+        GLsizei bufferSize = 0;
+        GLenum type = GL_2D;
+        GLsizei writeOffset = 0;
+        bool overflow = false;
+        bool bufferSpecified = false;
+    };
+    FeedbackState feedback;
 
     struct LegacyClientArray {
         bool enabled = false;
@@ -48304,6 +48368,10 @@ static bool primitiveRestartValueForIndexedDraw(const GLStateTracker& state,
 #define APPGL_GLCONTEXT_IMMEDIATE_MODE
 #include "GLContextImmediate.inc.mm"
 #undef APPGL_GLCONTEXT_IMMEDIATE_MODE
+
+#define APPGL_GLCONTEXT_FEEDBACK_MODE
+#include "GLContextFeedback.inc.mm"
+#undef APPGL_GLCONTEXT_FEEDBACK_MODE
 
 GLContext::PipelineCacheMetrics GLContext::pipelineCacheMetrics() const {
     PipelineCacheMetrics result;

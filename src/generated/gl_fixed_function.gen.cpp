@@ -113,14 +113,6 @@ extern "C" void APIENTRY glEvalPoint2(GLint i, GLint j) {
     return;
 }
 
-extern "C" void APIENTRY glFeedbackBuffer(GLsizei size, GLenum type, GLfloat *buffer) {
-    (void)size;
-    (void)type;
-    (void)buffer;
-    appgl::Runtime::shared().recordFixedFunctionStub("glFeedbackBuffer");
-    return;
-}
-
 extern "C" void APIENTRY glGetClipPlane(GLenum plane, GLdouble *equation) {
     (void)plane;
     (void)equation;
@@ -411,12 +403,6 @@ extern "C" void APIENTRY glMapGrid2f(GLint un, GLfloat u1, GLfloat u2, GLint vn,
     (void)v1;
     (void)v2;
     appgl::Runtime::shared().recordFixedFunctionStub("glMapGrid2f");
-    return;
-}
-
-extern "C" void APIENTRY glPassThrough(GLfloat token) {
-    (void)token;
-    appgl::Runtime::shared().recordFixedFunctionStub("glPassThrough");
     return;
 }
 

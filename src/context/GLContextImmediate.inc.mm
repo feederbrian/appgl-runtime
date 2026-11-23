@@ -2762,6 +2762,13 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
         impl_->fixedFunctionRasterY =
             appglRasterIntegerCoordinate(impl_->fixedFunctionRasterPosition[1]);
     };
+    // GL 4.6 compatibility section 21.3: in feedback mode a bitmap updates
+    // no framebuffer; the raster position still advances (appendix B,
+    // corollary 18: state continues to be modified).
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        advanceRasterPosition();
+        return true;
+    }
     if (width == 0 || height == 0 ||
         mask == nullptr ||
         impl_->state->isEnabled(GL_RASTERIZER_DISCARD) ||
@@ -3599,7 +3606,10 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         pushError(GL_INVALID_VALUE, "glDrawPixels", "width and height must be non-negative");
         return false;
     }
-    if (width == 0 || height == 0 ||
+    // In feedback mode an empty image is checked and fed back as any other
+    // (GL 4.6 compatibility section 21.3), below.
+    const bool feedbackMode = impl_->selection.renderMode == GL_FEEDBACK;
+    if (((width == 0 || height == 0) && !feedbackMode) ||
         !impl_->fixedFunctionRasterPositionValid ||
         impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
         return true;
@@ -3614,7 +3624,8 @@ bool GLContext::drawPixelsCompat(GLsizei width,
     // GL_EXT_depth_bounds_test: the test applies to the fragments of a pixel
     // rectangle, which no pixel rectangle route tests against the stored
     // depth: DrawPixels under the test is refused by name and draws nothing.
-    if (impl_->depthBoundsTestApplies()) {
+    // Feedback mode produces no fragments.
+    if (!feedbackMode && impl_->depthBoundsTestApplies()) {
         appglReportDepthBoundsRefusal("pixel-rectangle", "draw-pixels");
         return true;
     }
@@ -3771,6 +3782,11 @@ bool GLContext::drawPixelsCompat(GLsizei width,
                 }
             }
         }
+    }
+    // GL 4.6 compatibility section 21.3: in feedback mode DrawPixels updates
+    // no framebuffer.
+    if (feedbackMode) {
+        return true;
     }
     // A colour index group becomes RGBA through the maps PIXEL_MAP_I_TO_R,
     // _G, _B and _A (section 8.4.5.3, the GL in RGBA mode): the index is
@@ -5789,12 +5805,33 @@ GLint GLContext::renderModeCompat(GLenum mode) {
                   "mode is not GL_RENDER, GL_SELECT, or GL_FEEDBACK");
         return 0;
     }
+    // GL 4.6 compatibility section 21.2: RenderMode(FEEDBACK) before any
+    // FeedbackBuffer is INVALID_OPERATION.
+    if (mode == GL_FEEDBACK && !impl_->feedback.bufferSpecified) {
+        pushError(GL_INVALID_OPERATION, "glRenderMode",
+                  "GL_FEEDBACK before glFeedbackBuffer");
+        return 0;
+    }
     auto& sel = impl_->selection;
     const GLenum previous = sel.renderMode;
     GLint result = 0;
     if (previous == GL_SELECT) {
         flushSelectHitCompat();
         result = sel.overflow ? -sel.hitCount : sel.hitCount;
+    }
+    // Section 21.3: called in feedback mode, RenderMode returns the number
+    // of values placed in the feedback array, or -1 when a value did not fit
+    // (the overflow flag is then reset), and the next feedback mode writes
+    // from the beginning of the array again.
+    if (previous == GL_FEEDBACK) {
+        auto& feedback = impl_->feedback;
+        result = feedback.overflow ? -1 : feedback.writeOffset;
+        feedback.writeOffset = 0;
+        feedback.overflow = false;
+    }
+    if (mode == GL_FEEDBACK) {
+        impl_->feedback.writeOffset = 0;
+        impl_->feedback.overflow = false;
     }
     sel.renderMode = mode;
     if (mode == GL_SELECT) {
@@ -5941,6 +5978,11 @@ bool GLContext::copyPixelsCompat(GLint x,
                       "the read framebuffer does not have both a depth and a stencil buffer");
             return false;
         }
+    }
+    // GL 4.6 compatibility section 21.3: in feedback mode CopyPixels updates
+    // no framebuffer.
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        return true;
     }
     if (width == 0 || height == 0 ||
         !impl_->fixedFunctionRasterPositionValid ||
@@ -8117,6 +8159,12 @@ void GLContext::endImmediate() {
         impl_->immediate.genericAttribSnapshots.clear();
         impl_->immediate.normalSnapshots.clear();
         impl_->immediate.edgeFlags.clear();
+        return;
+    }
+    // GL 4.6 compatibility section 21.3: in feedback mode the primitive is
+    // returned in the feedback array and the framebuffer is not updated.
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        feedbackImmediateCompat();
         return;
     }
     impl_->noteDrawInQueryScope();

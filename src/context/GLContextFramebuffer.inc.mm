@@ -2389,6 +2389,11 @@ bool GLContext::clearNamedFramebufferfv(GLuint framebuffer, GLenum buffer, GLint
     if (!validateClearDrawbuffer(this, buffer, drawbuffer, colorSlotCount)) {
         return false;
     }
+    // GL 4.6 compatibility sections 21.2 and 21.3: no framebuffer update in
+    // selection or feedback mode.
+    if (impl_->selection.renderMode != GL_RENDER) {
+        return true;
+    }
     if (fbo == nullptr) {
         // DSA_FB_CHECK already handles non-existent FB. framebuffer==0 is
         // the default FB, which isn't currently backed as a GLFramebufferObject
@@ -2451,6 +2456,11 @@ bool GLContext::clearNamedFramebufferiv(GLuint framebuffer, GLenum buffer, GLint
         fbo != nullptr ? fbo->drawBuffers.size() : kAppGLDefaultFramebufferDrawBuffers;
     if (!validateClearDrawbuffer(this, buffer, drawbuffer, colorSlotCount)) {
         return false;
+    }
+    // GL 4.6 compatibility sections 21.2 and 21.3: no framebuffer update in
+    // selection or feedback mode.
+    if (impl_->selection.renderMode != GL_RENDER) {
+        return true;
     }
     if (fbo == nullptr) return true;
     if (buffer == GL_COLOR) {
@@ -2522,6 +2532,11 @@ bool GLContext::clearNamedFramebufferuiv(GLuint framebuffer, GLenum buffer, GLin
     if (!validateClearDrawbuffer(this, buffer, drawbuffer, colorSlotCount)) {
         return false;
     }
+    // GL 4.6 compatibility sections 21.2 and 21.3: no framebuffer update in
+    // selection or feedback mode.
+    if (impl_->selection.renderMode != GL_RENDER) {
+        return true;
+    }
     if (fbo == nullptr) return true;
     const GLenum attachmentEnum = fbo->drawBuffers[static_cast<std::size_t>(drawbuffer)];
     if (attachmentEnum == GL_NONE) return true;
@@ -2564,6 +2579,11 @@ bool GLContext::clearNamedFramebufferfi(GLuint framebuffer, GLenum buffer, GLint
     if (drawbuffer != 0) {
         pushError(GL_INVALID_VALUE);
         return false;
+    }
+    // GL 4.6 compatibility sections 21.2 and 21.3: no framebuffer update in
+    // selection or feedback mode.
+    if (impl_->selection.renderMode != GL_RENDER) {
+        return true;
     }
     GLFramebufferObject* fbo = impl_->objects->framebuffers().get(framebuffer);
     if (fbo == nullptr) {

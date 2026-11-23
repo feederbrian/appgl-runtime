@@ -601,6 +601,12 @@ bool GLContext::drawMeshTasksRecords(GLProgramObject& program,
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    // GL 4.6 compatibility section 21.3: in feedback mode the framebuffer is
+    // not updated, and a mesh draw has no vertex processing stage whose
+    // vertices feedback returns.
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        return feedbackRefusedDrawCompat(count != 0 ? records[0].command : "glDrawMeshTasksEXT");
+    }
     // A zero count in any dimension launches no work group: such a record
     // draws nothing (EXT_mesh_shader X.6).
     bool anyWorkGroups = false;

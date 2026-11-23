@@ -312,6 +312,10 @@ bool GLContext::getPointer(GLenum pname, void** params) {
         case GL_FOG_COORD_ARRAY_POINTER:
             *params = const_cast<void*>(impl_->legacyFogCoordArray.pointer);
             return true;
+        // GL 4.6 compatibility section 22.2: the pointer FeedbackBuffer set.
+        case GL_FEEDBACK_BUFFER_POINTER:
+            *params = impl_->feedback.buffer;
+            return true;
         default:
             pushError(GL_INVALID_ENUM);
             return false;
