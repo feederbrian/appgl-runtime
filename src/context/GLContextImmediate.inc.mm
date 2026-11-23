@@ -7655,6 +7655,7 @@ void GLContext::beginImmediate(GLenum mode) {
     impl_->immediate.genericAttribSnapshots.clear();
     impl_->immediate.normalSnapshots.clear();
     impl_->immediate.edgeFlags.clear();
+    impl_->immediate.feedbackPrimaryColors.clear();
     // GL 4.6 compatibility section 12.2.2: Material may be called between
     // Begin and End, but "when a vertex shader is active such property
     // changes are not guaranteed to update material parameters ... until the
@@ -7723,6 +7724,11 @@ void GLContext::immediateVertex(float x, float y, float z, float w) {
     v.texcoord1[2] = unit1Texcoord[2];
     v.texcoord1[3] = unit1Texcoord[3];
     impl_->immediate.vertices.push_back(v);
+    if (impl_->selection.renderMode == GL_FEEDBACK) {
+        const float* primary = impl_->immediate.currentColor;
+        impl_->immediate.feedbackPrimaryColors.push_back(
+            {primary[0], primary[1], primary[2], primary[3]});
+    }
     if (impl_->immediate.captureGenericAttribSnapshots) {
         impl_->immediate.genericAttribSnapshots.push_back(
             impl_->currentImmediateGenericAttribSnapshot());

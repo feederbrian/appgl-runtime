@@ -1819,6 +1819,12 @@ private:
     // after the point where feedback mode takes it.
     bool feedbackVertexStageIsApplications(bool& evaluationStageActive);
     bool feedbackDrawErrorsCompat(GLenum mode, const char* command);
+    // The fixed-function vertex processing of feedback mode: one vertex as
+    // specified, and the primitives of `count` vertices of one Begin and End
+    // (GLContextFeedback.inc.mm).
+    struct FeedbackSourceVertex;
+    void feedbackPrimitivesCompat(GLenum mode, const FeedbackSourceVertex* vertices,
+                                  std::size_t count);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

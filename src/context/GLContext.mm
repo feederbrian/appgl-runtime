@@ -45053,6 +45053,10 @@ fragment float4 appgl_scaled_resolve_array_fs(
         // a static_assert against the Metal vertex descriptor.
         bool currentEdgeFlag = true;
         std::vector<std::uint8_t> edgeFlags;
+        // In feedback mode, each vertex's primary colour as specified: the
+        // colour sum folds the secondary colour into `color`, and feedback
+        // returns the primary colour (GL 4.6 compatibility section 21.3).
+        std::vector<std::array<float, 4>> feedbackPrimaryColors;
     };
     ImmediateModeCapture immediate;
     // True between an executed Begin and its End: GL 4.6 compatibility
