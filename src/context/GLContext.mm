@@ -51407,6 +51407,10 @@ void GLContext::Impl::writeTessTFAndUpdateCounters(
             tfActive && !isTfPausedOnBoundImpl() && primsGenerated > primsWritten;
         switch (q.target) {
             case GL_PRIMITIVES_GENERATED:
+                // Without a geometry shader every primitive goes to vertex
+                // stream zero (GL 4.6 section 14.1); a query on another
+                // stream counts none of them (section 13.4).
+                if (q.index != 0) break;
                 q.result += static_cast<GLuint64>(primsGenerated);
                 if (std::getenv("APPGL_DUMP_TESOUT")) {
                     std::fprintf(stderr,
