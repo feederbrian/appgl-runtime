@@ -119,6 +119,9 @@ public:
     bool setViewportSwizzle(GLuint index, GLenum swizzlex, GLenum swizzley,
                             GLenum swizzlez, GLenum swizzlew);
     const ViewportSwizzle& viewportSwizzleState() const;
+    // The swizzles a draw being encoded hands the encoder: none while its
+    // clip coordinates were computed and swizzled on the CPU.
+    ViewportSwizzle viewportSwizzleForDraw() const;
     // VIEWPORT_SWIZZLE_{X,Y,Z,W}_NV of viewport `index` while the extension
     // is advertised: 1 with the value in `value`, -1 after INVALID_VALUE for
     // an index of MAX_VIEWPORTS or more, 0 for any other name.

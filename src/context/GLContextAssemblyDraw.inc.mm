@@ -1144,7 +1144,11 @@ bool GLContext::rasterPosThroughVertexStage(float x, float y, float z, float w) 
     // -wc <= xc, yc <= wc and zmin <= zc <= wc, zmin = -wc under the
     // NEGATIVE_ONE_TO_ONE clip depth mode and 0 under ZERO_TO_ONE, then each
     // enabled client clip plane.
-    const float* clip = vertex.clip;
+    // GL_NV_viewport_swizzle: viewport 0's swizzle comes first.
+    float swizzledClip[4] = {vertex.clip[0], vertex.clip[1], vertex.clip[2],
+                             vertex.clip[3]};
+    impl_->swizzleClipCoordinates(swizzledClip, 0);
+    const float* clip = swizzledClip;
     const bool zeroToOne = impl_->state->clipDepthMode() == GL_ZERO_TO_ONE;
     bool culled = clip[3] == 0.0f ||
                   !std::isfinite(clip[0]) || !std::isfinite(clip[1]) ||

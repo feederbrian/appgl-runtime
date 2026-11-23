@@ -1196,6 +1196,13 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         appglReportDepthBoundsRefusal("solid-colour", "route-without-depth-read");
         return true;
     }
+    // GL_NV_viewport_swizzle: this route draws the array's positions as
+    // clip coordinates with w 1 and can take no swizzle; a draw sent to a
+    // viewport that swizzles is refused by name and draws nothing.
+    if (!impl_->viewportSwizzle.identityAt(0)) {
+        appglReportViewportSwizzleRefusal("solid-colour", "positions-without-w");
+        return true;
+    }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     impl_->keepDrawFramebufferDepthStencilRowOrder(
@@ -2348,6 +2355,13 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     // draw under the test is refused by name and draws nothing.
     if (impl_->depthBoundsTestApplies()) {
         appglReportDepthBoundsRefusal("solid-colour", "route-without-depth-read");
+        return true;
+    }
+    // GL_NV_viewport_swizzle: this route draws the array's positions as
+    // clip coordinates with w 1 and can take no swizzle; a draw sent to a
+    // viewport that swizzles is refused by name and draws nothing.
+    if (!impl_->viewportSwizzle.identityAt(0)) {
+        appglReportViewportSwizzleRefusal("solid-colour", "positions-without-w");
         return true;
     }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);

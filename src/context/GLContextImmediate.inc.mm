@@ -1280,6 +1280,9 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
             mvp.m[2 * 4 + row] * z +
             mvp.m[3 * 4 + row] * w;
     }
+    // GL_NV_viewport_swizzle: the raster position passes to clipping as a
+    // point sent to viewport 0, whose swizzle its clip coordinates take.
+    impl_->swizzleClipCoordinates(clip, 0);
     if (clip[3] == 0.0f ||
         !std::isfinite(clip[0]) ||
         !std::isfinite(clip[1]) ||
@@ -8075,6 +8078,13 @@ void GLContext::endImmediate() {
     }
 
     const Matrix4 mvp = impl_->matrixState.modelViewProjection();
+    // GL_NV_viewport_swizzle: the clip coordinates this route computes on
+    // the CPU (selection, the window-space expansion of points and lines and
+    // the CPU copies of the drawn pixels) and those its fixed-function draw
+    // hands on take viewport 0's swizzle (clipMvp, drawClipMvp). A
+    // program's gl_ModelViewProjectionMatrix keeps the matrix: the program's
+    // vertex function is swizzled where it is drawn.
+    const Matrix4 clipMvp = impl_->viewportSwizzledClipMatrix(mvp);
     auto recordSelectPrimitives = [&](GLenum primitiveMode,
                                       const Impl::ImmediateModeVertex* verts,
                                       std::size_t count) {
@@ -8094,10 +8104,10 @@ void GLContext::endImmediate() {
             float clip[4] = {};
             for (int row = 0; row < 4; ++row) {
                 clip[row] =
-                    mvp.m[0 * 4 + row] * src.position[0] +
-                    mvp.m[1 * 4 + row] * src.position[1] +
-                    mvp.m[2 * 4 + row] * src.position[2] +
-                    mvp.m[3 * 4 + row] * src.position[3];
+                    clipMvp.m[0 * 4 + row] * src.position[0] +
+                    clipMvp.m[1 * 4 + row] * src.position[1] +
+                    clipMvp.m[2 * 4 + row] * src.position[2] +
+                    clipMvp.m[3 * 4 + row] * src.position[3];
             }
             if (clip[3] == 0.0f ||
                 !std::isfinite(clip[0]) ||
@@ -8386,6 +8396,7 @@ void GLContext::endImmediate() {
     const ImmediateNormalSnapshot* drawNormals = capturedNormals;
     GLenum drawMode = mode;
     Matrix4 drawMvp = mvp;
+    Matrix4 drawClipMvp = clipMvp;
     const bool flat = (impl_->fixedFunctionShadeModel == GL_FLAT);
     // GL 4.6 table 13.2: the provoking vertex is the last vertex of each
     // primitive, or the first under GL_FIRST_VERTEX_CONVENTION.
@@ -9427,10 +9438,10 @@ void GLContext::endImmediate() {
             float clip[4] = {};
             for (int row = 0; row < 4; ++row) {
                 clip[row] =
-                    mvp.m[0 * 4 + row] * src.position[0] +
-                    mvp.m[1 * 4 + row] * src.position[1] +
-                    mvp.m[2 * 4 + row] * src.position[2] +
-                    mvp.m[3 * 4 + row] * src.position[3];
+                    clipMvp.m[0 * 4 + row] * src.position[0] +
+                    clipMvp.m[1 * 4 + row] * src.position[1] +
+                    clipMvp.m[2 * 4 + row] * src.position[2] +
+                    clipMvp.m[3 * 4 + row] * src.position[3];
             }
             if (clip[3] == 0.0f || !std::isfinite(clip[0]) ||
                 !std::isfinite(clip[1]) || !std::isfinite(clip[2]) ||
@@ -9573,6 +9584,7 @@ void GLContext::endImmediate() {
             drawCount = screenExpanded.size();
             drawMode = GL_TRIANGLES;
             drawMvp = Matrix4::identity();
+            drawClipMvp = Matrix4::identity();
             drawGenericAttribs = nullptr;
         }
     }
@@ -9641,10 +9653,10 @@ void GLContext::endImmediate() {
 	            float clip[4] = {};
             for (int row = 0; row < 4; ++row) {
                 clip[row] =
-                    mvp.m[0 * 4 + row] * src.position[0] +
-                    mvp.m[1 * 4 + row] * src.position[1] +
-                    mvp.m[2 * 4 + row] * src.position[2] +
-                    mvp.m[3 * 4 + row] * src.position[3];
+                    clipMvp.m[0 * 4 + row] * src.position[0] +
+                    clipMvp.m[1 * 4 + row] * src.position[1] +
+                    clipMvp.m[2 * 4 + row] * src.position[2] +
+                    clipMvp.m[3 * 4 + row] * src.position[3];
             }
             if (clip[3] == 0.0f ||
                 !std::isfinite(clip[0]) ||
@@ -9809,10 +9821,10 @@ void GLContext::endImmediate() {
             float clip[4] = {};
             for (int row = 0; row < 4; ++row) {
                 clip[row] =
-                    mvp.m[0 * 4 + row] * src.position[0] +
-                    mvp.m[1 * 4 + row] * src.position[1] +
-                    mvp.m[2 * 4 + row] * src.position[2] +
-                    mvp.m[3 * 4 + row] * src.position[3];
+                    clipMvp.m[0 * 4 + row] * src.position[0] +
+                    clipMvp.m[1 * 4 + row] * src.position[1] +
+                    clipMvp.m[2 * 4 + row] * src.position[2] +
+                    clipMvp.m[3 * 4 + row] * src.position[3];
             }
             if (clip[3] == 0.0f ||
                 !std::isfinite(clip[0]) ||
@@ -10349,10 +10361,10 @@ void GLContext::endImmediate() {
             float clip[4] = {};
             for (int row = 0; row < 4; ++row) {
                 clip[row] =
-                    drawMvp.m[0 * 4 + row] * src.position[0] +
-                    drawMvp.m[1 * 4 + row] * src.position[1] +
-                    drawMvp.m[2 * 4 + row] * src.position[2] +
-                    drawMvp.m[3 * 4 + row] * src.position[3];
+                    drawClipMvp.m[0 * 4 + row] * src.position[0] +
+                    drawClipMvp.m[1 * 4 + row] * src.position[1] +
+                    drawClipMvp.m[2 * 4 + row] * src.position[2] +
+                    drawClipMvp.m[3 * 4 + row] * src.position[3];
             }
             if (clip[3] == 0.0f ||
                 !std::isfinite(clip[0]) ||
@@ -11246,6 +11258,19 @@ void GLContext::endImmediate() {
     // section 14.6.2).
     impl_->immediateTranslatedDrawHoldsNoPolygons =
         polygonOffsetPrimitiveMode != GL_TRIANGLES;
+    // GL_NV_viewport_swizzle: points and lines expanded into triangles above
+    // hold clip coordinates that viewport 0's swizzle has taken already (the
+    // expansion works in the window coordinates after it), so a program draw
+    // of them hands the encoder no swizzle of its own.
+    struct ViewportSwizzledOnCpu {
+        bool& flag;
+        const bool saved;
+        ViewportSwizzledOnCpu(bool& f, bool on) : flag(f), saved(f) {
+            flag = flag || on;
+        }
+        ~ViewportSwizzledOnCpu() { flag = saved; }
+    } viewportSwizzledOnCpu(impl_->viewportSwizzleAppliedOnCpu,
+                            !screenExpanded.empty());
     const bool drawnAsTranslatedProgram = impl_->encodeImmediateTranslatedProgramDraw(
             drawMode,
             drawVerts,
@@ -11288,17 +11313,17 @@ void GLContext::endImmediate() {
     info.vertices = drawVerts;
     info.vertexCount = drawCount;
     info.vertexStride = sizeof(Impl::ImmediateModeVertex);
-    info.mvp = drawMvp;
+    info.mvp = drawClipMvp;
     info.metalTexture = resolveFixedFunctionTexture(
         0, fixedFunctionSamplerState, fixedFunctionTextureInternalFormat,
         fixedFunctionTextureTarget, fixedFunctionTextureParams,
         fixedFunctionTextureParamsValid, fixedFunctionTextureSampleYFlip,
-        drawVerts, drawCount, drawMvp);
+        drawVerts, drawCount, drawClipMvp);
     info.metalTexture1 = resolveFixedFunctionTexture(
         1, fixedFunctionSamplerState1, fixedFunctionTextureInternalFormat1,
         fixedFunctionTextureTarget1, fixedFunctionTextureParams1,
         fixedFunctionTextureParamsValid1, fixedFunctionTextureSampleYFlip1,
-        drawVerts, drawCount, drawMvp);
+        drawVerts, drawCount, drawClipMvp);
     // Texture units are enabled and applied independently (GL 4.6
     // compatibility section 16.2): a unit with no texture to apply passes
     // the fragment on unaltered. When that is unit 0, unit 1's texture
@@ -11624,10 +11649,10 @@ void GLContext::endImmediate() {
             float clip[4] = {};
             for (int row = 0; row < 4; ++row) {
                 clip[row] =
-                    drawMvp.m[0 * 4 + row] * src.position[0] +
-                    drawMvp.m[1 * 4 + row] * src.position[1] +
-                    drawMvp.m[2 * 4 + row] * src.position[2] +
-                    drawMvp.m[3 * 4 + row] * src.position[3];
+                    drawClipMvp.m[0 * 4 + row] * src.position[0] +
+                    drawClipMvp.m[1 * 4 + row] * src.position[1] +
+                    drawClipMvp.m[2 * 4 + row] * src.position[2] +
+                    drawClipMvp.m[3 * 4 + row] * src.position[3];
             }
             if (clip[3] == 0.0f ||
                 !std::isfinite(clip[0]) ||
@@ -13895,7 +13920,10 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             impl_->selection.renderMode != GL_SELECT) {
             return;
         }
-        const Matrix4 mvp = impl_->matrixState.modelViewProjection();
+        // GL_NV_viewport_swizzle: viewport 0's swizzle (selection sees the
+        // primitives clipping sees).
+        const Matrix4 mvp = impl_->viewportSwizzledClipMatrix(
+            impl_->matrixState.modelViewProjection());
         const auto& dr = impl_->state->depthRange();
         struct SelectVertex {
             float x = 0.0f;
@@ -14726,7 +14754,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         const Impl::ImmediateModeVertex* batchVerts = vertices.data();
         std::size_t batchCount = vertices.size();
         GLenum encodeMode = batchMode;
-        Matrix4 encodeMvp = impl_->matrixState.modelViewProjection();
+        // GL_NV_viewport_swizzle: the fixed-function draw, and the
+        // window-space expansion of its points and lines, take viewport 0's
+        // swizzle.
+        Matrix4 encodeMvp = impl_->viewportSwizzledClipMatrix(
+            impl_->matrixState.modelViewProjection());
         if (batchMode == GL_POINTS || batchMode == GL_LINES) {
             const auto& vp = impl_->state->viewport();
             const float viewportWidth = static_cast<float>(std::max<GLsizei>(1, vp.width));
@@ -15307,7 +15339,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	            }
 		        }
 
-	        const Matrix4 mvp = impl_->matrixState.modelViewProjection();
+	        // GL_NV_viewport_swizzle: the rectangle the draw rasterizes.
+	        const Matrix4 mvp = impl_->viewportSwizzledClipMatrix(
+	            impl_->matrixState.modelViewProjection());
 	        const auto& vp = impl_->state->viewport();
 	        const auto& dr = impl_->state->depthRange();
         if (vp.width <= 0 || vp.height <= 0) {

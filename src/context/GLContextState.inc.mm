@@ -553,6 +553,11 @@ const ViewportSwizzle& GLContext::viewportSwizzleState() const {
     return impl_->viewportSwizzle;
 }
 
+ViewportSwizzle GLContext::viewportSwizzleForDraw() const {
+    return impl_->viewportSwizzleAppliedOnCpu ? ViewportSwizzle{}
+                                              : impl_->viewportSwizzle;
+}
+
 #elif defined(APPGL_GLCONTEXT_STATE_TESSELLATION_PATCH)
 // The patch parameters are display-list state: a list being compiled
 // records them and applies them on replay, so a draw recorded after them

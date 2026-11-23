@@ -44342,6 +44342,38 @@ fragment float4 appgl_scaled_resolve_array_fs(
     // GL_NV_viewport_swizzle: the swizzle of each viewport
     // (MetalFrameGraph.h).
     ViewportSwizzle viewportSwizzle;
+    // True while a draw whose clip coordinates the CPU computed and swizzled
+    // already is encoded: the encoder is then handed no swizzle of its own.
+    bool viewportSwizzleAppliedOnCpu = false;
+    // The clip coordinates `clip`, in place, as viewport `viewport` swizzles
+    // them.
+    void swizzleClipCoordinates(float clip[4], std::size_t viewport = 0) const {
+        if (viewportSwizzle.identityAt(viewport)) {
+            return;
+        }
+        const float in[4] = {clip[0], clip[1], clip[2], clip[3]};
+        viewportSwizzle.apply(viewport, in, clip);
+    }
+    // The matrix whose product with a vertex gives the clip coordinates `m`
+    // gives, swizzled as viewport 0 swizzles them: its rows taken and negated
+    // as the swizzle takes the coordinates. `m` itself while viewport 0
+    // swizzles nothing.
+    Matrix4 viewportSwizzledClipMatrix(const Matrix4& m) const {
+        if (viewportSwizzle.identityAt(0)) {
+            return m;
+        }
+        Matrix4 out;
+        const auto& codes = viewportSwizzle.codes[0];
+        for (std::size_t row = 0; row < 4; ++row) {
+            const std::size_t source = codes[row] >> 1;
+            const bool negate = (codes[row] & 1u) != 0;
+            for (std::size_t col = 0; col < 4; ++col) {
+                const float value = m.m[col * 4 + source];
+                out.m[col * 4 + row] = negate ? -value : value;
+            }
+        }
+        return out;
+    }
     static constexpr GLsizei kMaxSelectNameStackDepth = 64;
     struct SelectionState {
         GLenum renderMode = GL_RENDER;
@@ -50553,6 +50585,9 @@ static bool lookupFloatUniformForOcclusionExpr(
 
 bool GLContext::Impl::estimateCurrentVertexWindowDepth(float& outDepth) const {
     if (state == nullptr || objects == nullptr) return false;
+    // GL_NV_viewport_swizzle: the depth comes from the position the shader
+    // writes only while viewport 0 leaves it where the shader put it.
+    if (!viewportSwizzle.identityAt(0)) return false;
     const GLuint progName = state->currentProgram();
     const GLProgramObject* program = progName == 0 ? nullptr
         : objects->programs().get(progName);
@@ -59507,7 +59542,7 @@ static void populateTranslatedDrawFixedFunctionState(
         ? context->windowRectanglesState()
         : WindowRectangles{};
     // GL_NV_viewport_swizzle: the swizzle of each viewport.
-    tdi.viewportSwizzle = context != nullptr ? context->viewportSwizzleState()
+    tdi.viewportSwizzle = context != nullptr ? context->viewportSwizzleForDraw()
                                              : ViewportSwizzle{};
     tdi.rasterizerDiscard = state.isEnabled(GL_RASTERIZER_DISCARD);
     // Phase 6-1d: sample-shading snapshot. The Metal side uses this
