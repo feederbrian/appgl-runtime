@@ -306,7 +306,7 @@ bool amdFramebufferMultisampleAdvancedRequested();
 // shading-language macro is undefined, appglGetProcAddress resolves the
 // eleven commands to null and each returns at once if called through its
 // exported symbol.
-// False unless APPGL_ADVERTISE_AMD_PERFORMANCE_MONITOR=1.
+// True unless APPGL_ADVERTISE_AMD_PERFORMANCE_MONITOR=0.
 bool amdPerformanceMonitorRequested();
 
 // GL_ARB_vertex_program and GL_ARB_fragment_program: the assembly program

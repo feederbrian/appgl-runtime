@@ -1210,7 +1210,7 @@ bool amdFramebufferMultisampleAdvancedRequested() {
 bool amdPerformanceMonitorRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-amd-performance-monitor", {},
-        {"APPGL_ADVERTISE_AMD_PERFORMANCE_MONITOR"}, false);
+        {"APPGL_ADVERTISE_AMD_PERFORMANCE_MONITOR"}, true);
     return enabled;
 }
 
