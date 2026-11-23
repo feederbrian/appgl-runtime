@@ -71,6 +71,8 @@ constexpr PerfMonitorCounter kCounters[] = {
     {"Compute shader invocations", GL_COMPUTE_SHADER_INVOCATIONS},
     {"Clipping input primitives", GL_CLIPPING_INPUT_PRIMITIVES},
     {"Clipping output primitives", GL_CLIPPING_OUTPUT_PRIMITIVES},
+    // Counted on the GPU by the draws' fragment functions.
+    {"Fragment shader invocations", GL_FRAGMENT_SHADER_INVOCATIONS},
 };
 constexpr std::uint32_t kCounterCount =
     static_cast<std::uint32_t>(sizeof(kCounters) / sizeof(kCounters[0]));
