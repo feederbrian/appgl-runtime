@@ -44775,6 +44775,24 @@ fragment float4 appgl_scaled_resolve_array_fs(
         return std::clamp(bias, -biasMax, biasMax);
     }
 
+    // True while the environment of either fixed-function texture unit is
+    // one the CPU copies of the default framebuffer do not compute: the
+    // COMBINE4_NV texture function (NV_texture_env_combine4), or a bump map
+    // (ATI_envmap_bumpmap: COMBINE with COMBINE_RGB BUMP_ENVMAP_ATI), whose
+    // unit offsets another unit's lookups and passes the previous result
+    // on. A draw or a pixel rectangle under such an environment is drawn on
+    // the GPU alone, and the copies leave the result to it.
+    bool fixedFunctionEnvBeyondCpuCopies() const {
+        for (std::size_t unit = 0; unit < 2u && unit < texEnvUnits.size(); ++unit) {
+            const FixedFunctionTexEnvState& env = texEnvUnits[unit];
+            if (env.mode == GL_COMBINE4_NV ||
+                (env.mode == GL_COMBINE && env.combineRGB == GL_BUMP_ENVMAP_ATI)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // `unit` is the texture unit that samples `texture`: its sampler and
     // its coordinate set decide the levels the draw reads.
     TextureSampleMipRange fixedFunctionSampleMipRange(
@@ -45874,6 +45892,9 @@ fragment float4 appgl_scaled_resolve_array_fs(
         float alphaScale = 1.0f;
         float lodBias = 0.0f;
         GLboolean coordReplace = GL_FALSE;
+        // The state beyond EXT_texture_env_combine's (NV_texture_env_combine4,
+        // ATI_envmap_bumpmap: MetalFrameGraph.h).
+        TextureEnvExtension extension;
     };
     std::array<FixedFunctionTexGenCoord, 4> texGen{};
     std::array<std::array<FixedFunctionTexGenCoord, 4>, MatrixStateMirror::kMaxTextureUnits> texGenUnits{};

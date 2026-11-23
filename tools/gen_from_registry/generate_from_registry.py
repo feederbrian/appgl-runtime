@@ -2111,6 +2111,24 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_INDEX_ARRAY_COUNT_EXT", "0x8087"),
     ("GL_TEXTURE_COORD_ARRAY_COUNT_EXT", "0x808B"),
     ("GL_EDGE_FLAG_ARRAY_COUNT_EXT", "0x808D"),
+    # GL_ATI_envmap_bumpmap: the bump map's rotation and its queries, the
+    # DUDV formats, the BUMP_ENVMAP_ATI combiner function and the bump
+    # target of a texture environment.
+    ("GL_BUMP_ROT_MATRIX_ATI", "0x8775"),
+    ("GL_BUMP_ROT_MATRIX_SIZE_ATI", "0x8776"),
+    ("GL_BUMP_NUM_TEX_UNITS_ATI", "0x8777"),
+    ("GL_BUMP_TEX_UNITS_ATI", "0x8778"),
+    ("GL_DUDV_ATI", "0x8779"),
+    ("GL_DU8DV8_ATI", "0x877A"),
+    ("GL_BUMP_ENVMAP_ATI", "0x877B"),
+    ("GL_BUMP_TARGET_ATI", "0x877C"),
+    # GL_NV_texture_env_combine4: the COMBINE4_NV texture function and the
+    # source and operand of its fourth argument.
+    ("GL_COMBINE4_NV", "0x8503"),
+    ("GL_SOURCE3_RGB_NV", "0x8583"),
+    ("GL_SOURCE3_ALPHA_NV", "0x858B"),
+    ("GL_OPERAND3_RGB_NV", "0x8593"),
+    ("GL_OPERAND3_ALPHA_NV", "0x859B"),
     # GL_NV_alpha_to_coverage_dither_control: the three modes and the state
     # value.
     ("GL_ALPHA_TO_COVERAGE_DITHER_DEFAULT_NV", "0x934D"),

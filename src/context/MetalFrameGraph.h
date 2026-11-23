@@ -1336,6 +1336,29 @@ struct TranslatedDrawInfo {
     std::uint32_t fboDepthStencilLevel = 0;
 };
 
+// The state of a texture unit's environment beyond the combiner of
+// EXT_texture_env_combine (GL 4.6 compatibility section 16.1), with its
+// initial values:
+// - NV_texture_env_combine4: the fourth argument of the COMBINE4_NV
+//   texture function, SOURCE3_RGB_NV, SOURCE3_ALPHA_NV, OPERAND3_RGB_NV and
+//   OPERAND3_ALPHA_NV (initially ZERO, ZERO, ONE_MINUS_SRC_COLOR and
+//   ONE_MINUS_SRC_ALPHA: the extension's New State);
+// - ATI_envmap_bumpmap: BUMP_TARGET_ATI, the texture unit whose texture
+//   coordinates the unit's (du, dv) texels offset while its COMBINE_RGB is
+//   BUMP_ENVMAP_ATI, and BUMP_ROT_MATRIX_ATI, the rotation of those texels:
+//   Rot[00], Rot[01], Rot[10], Rot[11] in that order. The extension gives
+//   neither an initial value; they are TEXTURE0 and the identity.
+// The texture environment commands keep them per unit, and the
+// fixed-function draws carry each texture slot's unit's.
+struct TextureEnvExtension {
+    GLenum sourceRGB3 = GL_ZERO;
+    GLenum sourceAlpha3 = GL_ZERO;
+    GLenum operandRGB3 = GL_ONE_MINUS_SRC_COLOR;
+    GLenum operandAlpha3 = GL_ONE_MINUS_SRC_ALPHA;
+    GLenum bumpTarget = GL_TEXTURE0;
+    std::array<GLfloat, 4> bumpRotation = {1.0f, 0.0f, 0.0f, 1.0f};
+};
+
 // Phase 8X Group 4d follow-up¹⁷ — describes a single immediate-mode
 // draw captured between `glBegin` and `glEnd`.
 //
@@ -1400,6 +1423,8 @@ struct ImmediateDrawInfo {
     std::array<GLenum, 3> textureOperandAlpha = {GL_SRC_ALPHA, GL_SRC_ALPHA, GL_SRC_ALPHA};
     GLfloat textureRGBScale = 1.0f;
     GLfloat textureAlphaScale = 1.0f;
+    // Slot 0's unit's environment beyond EXT_texture_env_combine's.
+    TextureEnvExtension textureEnvExtension;
     GLint textureWrapS = GL_REPEAT;
     GLint textureWrapT = GL_REPEAT;
     // Wrap mode R of slot 0's texture: the border rules of a
@@ -1433,6 +1458,7 @@ struct ImmediateDrawInfo {
     std::array<GLenum, 3> textureOperandAlpha1 = {GL_SRC_ALPHA, GL_SRC_ALPHA, GL_SRC_ALPHA};
     GLfloat textureRGBScale1 = 1.0f;
     GLfloat textureAlphaScale1 = 1.0f;
+    TextureEnvExtension textureEnvExtension1;
     GLint textureWrapS1 = GL_REPEAT;
     GLint textureWrapT1 = GL_REPEAT;
     GLint textureWrapR1 = GL_REPEAT;

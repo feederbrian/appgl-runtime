@@ -3122,6 +3122,7 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
                 state.textureOperandAlpha = env.operandAlpha;
                 state.textureRGBScale = env.rgbScale;
                 state.textureAlphaScale = env.alphaScale;
+                state.textureEnvExtension = env.extension;
             }
             return;
         }
@@ -3152,6 +3153,7 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
             state.textureOperandAlpha1 = env.operandAlpha;
             state.textureRGBScale1 = env.rgbScale;
             state.textureAlphaScale1 = env.alphaScale;
+            state.textureEnvExtension1 = env.extension;
         }
     };
     if (unitTextureCount > 0) {
@@ -3765,13 +3767,16 @@ bool GLContext::drawPixelsCompat(GLsizei width,
     // CPU route below paints the default framebuffer's colour copy and sends
     // the box it drew to the render target.
     // The CPU route unpacks RGBA groups only: colour indices are drawn
-    // through the pixel route wherever they go.
+    // through the pixel route wherever they go. It applies unit 0's texture
+    // environment, and not one it does not compute (COMBINE4_NV, a bump
+    // map): such a rectangle is drawn on the GPU as well.
     const bool colorGroupsOnGpu =
         colorDrawPixels &&
         (format == GL_COLOR_INDEX ||
          impl_->state->boundDrawFramebuffer() != 0 ||
          !impl_->defaultFramebufferShadowValid ||
-         (impl_->activeQueryTargetMask & kNonGsSampleQueryMask) != 0);
+         (impl_->activeQueryTargetMask & kNonGsSampleQueryMask) != 0 ||
+         impl_->fixedFunctionEnvBeyondCpuCopies());
     if (colorGroupsOnGpu) {
         const std::size_t groupCount =
             static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
@@ -10164,6 +10169,11 @@ void GLContext::endImmediate() {
         if (!appglCompatProfileEnabled() || depthBoundsTested) {
             return false;
         }
+        // A texture environment this mirror does not compute (COMBINE4_NV,
+        // a bump map) leaves the result to the GPU draw.
+        if (impl_->fixedFunctionEnvBeyondCpuCopies()) {
+            return false;
+        }
         // The copy paints every pixel of the rectangle; under window
         // rectangles that can fail a fragment of a framebuffer object
         // (GL_EXT_window_rectangles) the GPU draw alone holds the result.
@@ -11423,6 +11433,7 @@ void GLContext::endImmediate() {
             info.textureOperandAlpha = env.operandAlpha;
             info.textureRGBScale = env.rgbScale;
             info.textureAlphaScale = env.alphaScale;
+            info.textureEnvExtension = env.extension;
         }
         if (fixedFunctionTextureParamsValid1) {
             info.textureBaseClass1 =
@@ -11455,6 +11466,7 @@ void GLContext::endImmediate() {
                 info.textureOperandAlpha1 = env1.operandAlpha;
                 info.textureRGBScale1 = env1.rgbScale;
                 info.textureAlphaScale1 = env1.alphaScale;
+                info.textureEnvExtension1 = env1.extension;
             }
         }
     }
@@ -15028,6 +15040,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 info.textureOperandAlpha = env.operandAlpha;
                 info.textureRGBScale = env.rgbScale;
                 info.textureAlphaScale = env.alphaScale;
+                info.textureEnvExtension = env.extension;
             }
             if (fixedFunctionTextureParamsValid1) {
                 info.textureBaseClass1 =
@@ -15061,6 +15074,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     info.textureOperandAlpha1 = env1.operandAlpha;
                     info.textureRGBScale1 = env1.rgbScale;
                     info.textureAlphaScale1 = env1.alphaScale;
+                    info.textureEnvExtension1 = env1.extension;
                 }
             }
         }

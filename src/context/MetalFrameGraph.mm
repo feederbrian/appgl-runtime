@@ -7972,6 +7972,24 @@ static std::uint32_t immediateTextureCompareState(GLenum compareFunc,
         (depthFormat ? (1u << 19) : 0u);
 }
 
+// A texture slot's unit's environment beyond EXT_texture_env_combine's
+// (TextureEnvExtension), as the fixed-function stage block holds it
+// (AppGLImmediateStage: sourceRGB3 to bumpTargetUnit).
+template <typename Stage>
+static void immediateStageEnvExtension(Stage& stage,
+                                       const TextureEnvExtension& extension) {
+    stage.sourceRGB3 = static_cast<std::uint32_t>(extension.sourceRGB3);
+    stage.sourceAlpha3 = static_cast<std::uint32_t>(extension.sourceAlpha3);
+    stage.operandRGB3 = static_cast<std::uint32_t>(extension.operandRGB3);
+    stage.operandAlpha3 = static_cast<std::uint32_t>(extension.operandAlpha3);
+    for (std::size_t i = 0; i < 4; ++i) {
+        stage.bumpRotation[i] = extension.bumpRotation[i];
+    }
+    stage.bumpTargetUnit = extension.bumpTarget >= GL_TEXTURE0
+        ? static_cast<std::uint32_t>(extension.bumpTarget - GL_TEXTURE0)
+        : 0u;
+}
+
 // The pixel-rectangle functions appended to the fixed-function library
 // (MetalFrameGraph::Impl::pixelRectangleLibrary).
 static NSString* pixelRectangleShaderSource() {
@@ -8001,9 +8019,9 @@ struct AppGLPixelParams {
 // copy of the layout (PixelStageState, PixelTextureState in
 // MetalFrameGraph.mm) and the parameters with PixelParams: a change to a
 // layout on either side must change both.
-static_assert(sizeof(AppGLImmediateStage) == 160,
+static_assert(sizeof(AppGLImmediateStage) == 208,
               "the pixel encoder's PixelStageState");
-static_assert(sizeof(AppGLImmediateTextureState) == 624,
+static_assert(sizeof(AppGLImmediateTextureState) == 720,
               "the pixel encoder's PixelTextureState");
 static_assert(sizeof(AppGLPixelParams) == 192,
               "the pixel encoder's PixelParams");
@@ -29759,7 +29777,25 @@ struct AppGLImmediateStage {
     // (section 8.14.2).
     uint compareState;
     float compareBorderDepth;
+    // The slot's unit's texture environment beyond EXT_texture_env_combine's
+    // (TextureEnvExtension): the fourth argument of the COMBINE4_NV
+    // function (NV_texture_env_combine4), as the three above; the rotation
+    // of the unit's (du, dv) texels while its COMBINE_RGB is BUMP_ENVMAP_ATI
+    // (ATI_envmap_bumpmap's BUMP_ROT_MATRIX_ATI: Rot[00], Rot[01], Rot[10],
+    // Rot[11]) and the GL texture unit whose coordinates they offset
+    // (BUMP_TARGET_ATI less TEXTURE0).
+    uint sourceRGB3;
+    uint sourceAlpha3;
+    uint operandRGB3;
+    uint operandAlpha3;
+    float4 bumpRotation;
+    uint bumpTargetUnit;
+    uint bumpPad0;
+    uint bumpPad1;
+    uint bumpPad2;
 };
+// The layout the encoders' copies of this block declare.
+static_assert(sizeof(AppGLImmediateStage) == 208, "AppGLImmediateStage is 208 bytes");
 
 struct AppGLImmediateTextureState {
     AppGLImmediateStage stage[2];
@@ -29791,6 +29827,8 @@ struct AppGLImmediateTextureState {
     uint windowRectPad1;
     int4 windowRect[8];
 };
+static_assert(sizeof(AppGLImmediateTextureState) == 720,
+              "AppGLImmediateTextureState is 720 bytes");
 
 static bool appgl_immediate_alpha_test_pass(float alpha,
                                             constant AppGLImmediateTextureState& textureState) {
@@ -36513,6 +36551,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::uint32_t cubeFaceClamp;
             std::uint32_t compareState;
             float compareBorderDepth;
+            std::uint32_t sourceRGB3;
+            std::uint32_t sourceAlpha3;
+            std::uint32_t operandRGB3;
+            std::uint32_t operandAlpha3;
+            float bumpRotation[4];
+            std::uint32_t bumpTargetUnit;
+            std::uint32_t bumpPad[3];
         };
         // The polygon stipple words stay zero: the stipple applies to
         // polygons, not to the fragments of a pixel rectangle (section
@@ -36533,9 +36578,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::uint32_t windowRectPad[2];
             std::int32_t windowRect[8][4];
         };
-        static_assert(sizeof(PixelStageState) == 160,
+        static_assert(sizeof(PixelStageState) == 208,
                       "PixelStageState must match AppGLImmediateStage");
-        static_assert(sizeof(PixelTextureState) == 624,
+        static_assert(sizeof(PixelTextureState) == 720,
                       "PixelTextureState must match AppGLImmediateTextureState");
         auto fillStage = [](PixelStageState& stage,
                             bool enabled,
@@ -36635,6 +36680,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 textureState.stage[1].compareBorderDepth =
                     state.textureCompareBorderDepth1;
             }
+            // Each slot's unit's environment beyond EXT_texture_env_combine's.
+            immediateStageEnvExtension(textureState.stage[0],
+                                       state.textureEnvExtension);
+            immediateStageEnvExtension(textureState.stage[1],
+                                       state.textureEnvExtension1);
             textureState.alphaTestEnabled =
                 (appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
                  state.alphaTestEnabled && state.alphaTestFunc != GL_ALWAYS)
@@ -37492,6 +37542,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::uint32_t cubeFaceClamp;
             std::uint32_t compareState;
             float compareBorderDepth;
+            std::uint32_t sourceRGB3;
+            std::uint32_t sourceAlpha3;
+            std::uint32_t operandRGB3;
+            std::uint32_t operandAlpha3;
+            float bumpRotation[4];
+            std::uint32_t bumpTargetUnit;
+            std::uint32_t bumpPad[3];
         };
         struct ImmediateTextureState {
             ImmediateStageState stage[2];
@@ -37508,9 +37565,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::uint32_t windowRectPad[2];
             std::int32_t windowRect[8][4];
         };
-        static_assert(sizeof(ImmediateStageState) == 160,
+        static_assert(sizeof(ImmediateStageState) == 208,
                       "ImmediateStageState must match AppGLImmediateStage");
-        static_assert(sizeof(ImmediateTextureState) == 624,
+        static_assert(sizeof(ImmediateTextureState) == 720,
                       "ImmediateTextureState must match AppGLImmediateTextureState");
         const bool compatAlphaTestState =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
@@ -37663,6 +37720,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             textureState.stage[1].compareBorderDepth =
                 info.textureCompareBorderDepth1;
         }
+        // Each slot's unit's environment beyond EXT_texture_env_combine's.
+        immediateStageEnvExtension(textureState.stage[0],
+                                   info.textureEnvExtension);
+        immediateStageEnvExtension(textureState.stage[1],
+                                   info.textureEnvExtension1);
         textureState.alphaTestEnabled = compatAlphaTestState ? 1u : 0u;
         textureState.alphaTestFunc =
             static_cast<std::uint32_t>(info.alphaTestFunc);
