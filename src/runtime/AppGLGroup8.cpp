@@ -496,6 +496,26 @@ bool isLuminanceAlphaBlockCompressedFormat(GLenum internalFormat) {
 }
 }  // namespace
 
+// The proxy targets, which no texture name is bound to (GL 4.6 core
+// section 8.22).
+static bool appglIsProxyTextureLevelQueryTarget(GLenum target) {
+    switch (target) {
+        case GL_PROXY_TEXTURE_1D:
+        case GL_PROXY_TEXTURE_2D:
+        case GL_PROXY_TEXTURE_3D:
+        case GL_PROXY_TEXTURE_1D_ARRAY:
+        case GL_PROXY_TEXTURE_2D_ARRAY:
+        case GL_PROXY_TEXTURE_RECTANGLE:
+        case GL_PROXY_TEXTURE_CUBE_MAP:
+        case GL_PROXY_TEXTURE_CUBE_MAP_ARRAY:
+        case GL_PROXY_TEXTURE_2D_MULTISAMPLE:
+        case GL_PROXY_TEXTURE_2D_MULTISAMPLE_ARRAY:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static void APIENTRY glGetTexLevelParameterfv(GLenum target, GLint level, GLenum pname, GLfloat *params) {
     // Route through the integer path and convert
     GLint intVal = 0;
@@ -538,9 +558,14 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
             break;
     }
 
-    // Find the bound texture for this target
+    // Find the bound texture for this target. A proxy target has none: the
+    // proxy commands record its image in the context's own texture of that
+    // target, which the context's query reads in every profile (GL 4.6 core
+    // section 8.22), as it reads the default textures of the compatibility
+    // profile.
     GLuint texName = context->state().boundTexture(bindTarget);
-    if (texName == 0 && appglCompatProfileEnabled()) {
+    if (texName == 0 &&
+        (appglCompatProfileEnabled() || appglIsProxyTextureLevelQueryTarget(target))) {
         (void)context->getTextureLevelParameteriv(texName, level, pname, params, target);
         return;
     }
