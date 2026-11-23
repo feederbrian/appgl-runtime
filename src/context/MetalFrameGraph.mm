@@ -5305,6 +5305,170 @@ static bool translatedDrawMovesPointsOffPixelEdges(
         info.viewportWidth > 0 && info.viewportHeight > 0;
 }
 
+// GL 4.6 core section 15.2.2: gl_SampleMaskIn holds the samples of the
+// fragment that the primitive covers, and where one fragment runs several
+// invocations each covered sample's bit is set in exactly one of them; without
+// layout(post_depth_coverage) a sample counts as covered whatever the early
+// fragment tests decide (ARB_post_depth_coverage). Metal clips a triangle at
+// 1.5 w in clip-space x and y, a quarter of the viewport beyond each of its
+// edges, and draws what is left as a fan of triangles. In the pixels an inner
+// edge of that fan crosses, one fragment is two hardware fragments, each with
+// its own share of the samples in its coverage input, and a share whose
+// samples all fail the early tests runs no invocation: its covered samples'
+// bits reach no invocation at all. So a draw whose fragment stage reads that
+// input takes a viewport kWidenedViewportScale times as wide and as high about
+// the same centre, a vertex function that divides clip-space x and y by the
+// same factor after every other statement, and a scissor rectangle held to the
+// GL viewport. The factor is a power of two: every window coordinate is the one
+// the GL viewport gives, and a triangle whose vertices lie within six of the GL
+// viewport's half widths and half heights of its centre is not clipped there:
+// it is drawn as one triangle, one fragment a pixel.
+static constexpr const char kWidenedViewportMarker[] =
+    "// Scale clip-space x and y to the widened viewport";
+static constexpr double kWidenedViewportScale = 4.0;
+// The widened viewport stays inside this many pixels of the target's origin
+// on either axis: twice the largest texture dimension.
+static constexpr double kWidenedViewportBound = 32768.0;
+
+// The draws the widened viewport serves: a fragment stage that reads its
+// coverage input, triangles filled with multisample rasterization on, one
+// viewport. The batched encoders draw the program's own text, so such a draw
+// stays on the serial encoder.
+static bool translatedDrawReadsCoverageWhole(const TranslatedDrawInfo& info)
+{
+    return info.fragmentReflection != nullptr &&
+        info.fragmentReflection->readsSampleMaskInput &&
+        info.multisampleRasterizationEnabled &&
+        (info.mode == GL_TRIANGLES || info.mode == GL_TRIANGLE_STRIP ||
+         info.mode == GL_TRIANGLE_FAN) &&
+        !info.wireframe && !info.polygonModePoints &&
+        !info.rasterizerDiscard && info.vertexMSL != nullptr &&
+        info.viewportArrayCount <= 1 && info.viewportWidth > 0 &&
+        info.viewportHeight > 0;
+}
+
+// The viewport kWidenedViewportScale times as wide and as high as vp, about
+// the same centre.
+static MTLViewport appglWidenedViewport(const MTLViewport& vp)
+{
+    const double centreX = vp.originX + vp.width * 0.5;
+    const double centreY = vp.originY + vp.height * 0.5;
+    MTLViewport widened = vp;
+    widened.width = vp.width * kWidenedViewportScale;
+    widened.height = vp.height * kWidenedViewportScale;
+    widened.originX = centreX - widened.width * 0.5;
+    widened.originY = centreY - widened.height * 0.5;
+    return widened;
+}
+
+static bool appglWidenedViewportWithinBounds(const MTLViewport& vp)
+{
+    return vp.originX >= -kWidenedViewportBound &&
+        vp.originY >= -kWidenedViewportBound &&
+        vp.originX + vp.width <= kWidenedViewportBound &&
+        vp.originY + vp.height <= kWidenedViewportBound;
+}
+
+// The scissor rectangle of a draw through the widened viewport: the draw's
+// own rectangle held to the GL viewport's (glViewport, in the same rows) and
+// to the target. Where the two do not meet, which a draw is not widened for,
+// the draw's own rectangle is kept.
+static MTLScissorRect appglScissorWithinViewport(const MTLScissorRect& sr,
+                                                 const MTLViewport& glViewport,
+                                                 NSUInteger targetWidth,
+                                                 NSUInteger targetHeight)
+{
+    const double left = std::max<double>(
+        {static_cast<double>(sr.x), std::floor(glViewport.originX), 0.0});
+    const double top = std::max<double>(
+        {static_cast<double>(sr.y), std::floor(glViewport.originY), 0.0});
+    const double right = std::min<double>(
+        {static_cast<double>(sr.x + sr.width),
+         std::ceil(glViewport.originX + glViewport.width),
+         static_cast<double>(targetWidth)});
+    const double bottom = std::min<double>(
+        {static_cast<double>(sr.y + sr.height),
+         std::ceil(glViewport.originY + glViewport.height),
+         static_cast<double>(targetHeight)});
+    MTLScissorRect held = sr;
+    if (right > left && bottom > top) {
+        held.x = static_cast<NSUInteger>(left);
+        held.y = static_cast<NSUInteger>(top);
+        held.width = static_cast<NSUInteger>(right - left);
+        held.height = static_cast<NSUInteger>(bottom - top);
+    }
+    return held;
+}
+
+// The vertex text that divides clip-space x and y by kWidenedViewportScale,
+// written before each `return out;` of the entry function, after every other
+// statement. An empty string when the text holds the statement already, when
+// its entry function, its [[position]] output or its returns are not found,
+// or when a return does not begin its line (the statement would not be under
+// the return's condition).
+static std::string translatedVertexMslWithWidenedViewportScale(
+    const std::string& vertexMSL)
+{
+    if (vertexMSL.find(kWidenedViewportMarker) != std::string::npos) {
+        return std::string();
+    }
+    std::string position;
+    for (std::size_t attribute = vertexMSL.find("[[position");
+         attribute != std::string::npos && attribute + 10 < vertexMSL.size();
+         attribute = vertexMSL.find("[[position", attribute + 1)) {
+        if (vertexMSL[attribute + 10] != ']' &&
+            vertexMSL[attribute + 10] != ',') {
+            continue;
+        }
+        std::size_t end = attribute;
+        while (end > 0 && vertexMSL[end - 1] == ' ') {
+            --end;
+        }
+        std::size_t begin = end;
+        while (begin > 0 &&
+               (std::isalnum(static_cast<unsigned char>(vertexMSL[begin - 1])) ||
+                vertexMSL[begin - 1] == '_')) {
+            --begin;
+        }
+        position = vertexMSL.substr(begin, end - begin);
+        break;
+    }
+    std::size_t bodyBegin = std::string::npos;
+    std::size_t bodyEnd = std::string::npos;
+    if (position.empty() ||
+        !translatedVertexMslEntryBody(vertexMSL, bodyBegin, bodyEnd)) {
+        return std::string();
+    }
+    char statement[160];
+    std::snprintf(statement, sizeof(statement), "out.%s.xy *= %.9gf;       %s\n",
+                  position.c_str(), 1.0 / kWidenedViewportScale,
+                  kWidenedViewportMarker);
+    std::string rewritten;
+    rewritten.reserve(vertexMSL.size() + 256);
+    std::size_t copied = 0;
+    bool inserted = false;
+    for (std::size_t at = vertexMSL.find("return out;", bodyBegin);
+         at != std::string::npos && at < bodyEnd;
+         at = vertexMSL.find("return out;", at + 1)) {
+        const std::size_t newline = vertexMSL.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        const std::string indent = vertexMSL.substr(lineBegin, at - lineBegin);
+        if (indent.find_first_not_of(" \t") != std::string::npos) {
+            return std::string();
+        }
+        rewritten.append(vertexMSL, copied, at - copied);
+        rewritten += statement + indent;
+        copied = at;
+        inserted = true;
+    }
+    if (!inserted) {
+        return std::string();
+    }
+    rewritten.append(vertexMSL, copied, std::string::npos);
+    return rewritten;
+}
+
 static bool translatedDrawUsesSimpleMetalPrimitive(GLenum mode) {
     switch (mode) {
         case GL_POINTS:
@@ -5476,6 +5640,14 @@ static bool translatedDrawParallelStructuralReject(
     // against; the batched encoders draw the program's own.
     if (info.stencilTestEnabled && info.fragmentMSL != nullptr &&
         fragmentMslHasPostDepthCoverageInput(*info.fragmentMSL)) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
+    // GL 4.6 core section 15.2.2: the serial encoder draws a fragment stage
+    // that reads its coverage input through the widened viewport, so that
+    // each triangle reaches its fragments whole; the batched encoders draw
+    // the program's own text through the GL viewport.
+    if (translatedDrawReadsCoverageWhole(info)) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
@@ -18244,6 +18416,105 @@ struct MetalFrameGraph::Impl {
                 pointPixelCentreVertexRewritten = true;
             }
         }
+        // GL 4.6 core section 15.2.2: a multisample draw of triangles whose
+        // fragment stage reads gl_SampleMaskIn is drawn through the widened
+        // viewport (appglWidenedViewport, set below) and this variant of its
+        // vertex text, which divides clip-space x and y by the same factor
+        // after every other statement; the scissor rectangle below is held to
+        // the GL viewport. The variant lives in this frame, keys its own
+        // pipeline and keeps no plan. A draw the widening does not serve is
+        // drawn through the GL viewport as before, and named.
+        std::string widenedViewportVertexMSL;
+        bool widenedViewportVertexRewritten = false;
+        ClipControlVertexRestore widenedViewportVertexRestore{info};
+        if (attachmentSampleCount > 1 && translatedDrawReadsCoverageWhole(info)) {
+            static const bool traceWidenedViewport =
+                std::getenv("APPGL_TRACE_WIDENED_VIEWPORT") != nullptr;
+            const GLint targetWidth = (isFBODraw && info.fboWidth > 0)
+                ? static_cast<GLint>(info.fboWidth)
+                : (colorTexture != nil ? static_cast<GLint>(colorTexture.width) : 0);
+            const GLint targetHeight = (isFBODraw && info.fboHeight > 0)
+                ? static_cast<GLint>(info.fboHeight)
+                : (colorTexture != nil ? static_cast<GLint>(colorTexture.height) : 0);
+            // The rows the viewport and the scissor rectangle are set in below
+            // (counted from the target's top), and the GL viewport there.
+            MTLViewport glViewport;
+            glViewport.originX = static_cast<double>(info.viewportX);
+            glViewport.originY = static_cast<double>(targetHeight) -
+                static_cast<double>(info.viewportY) -
+                static_cast<double>(info.viewportHeight);
+            glViewport.width = static_cast<double>(info.viewportWidth);
+            glViewport.height = static_cast<double>(info.viewportHeight);
+            glViewport.znear = info.depthRangeNear;
+            glViewport.zfar = info.depthRangeFar;
+            // Whether the GL viewport meets the target and, under the scissor
+            // test, the scissor box: a draw that reaches no pixel is left as it
+            // is.
+            std::int64_t left = std::max<std::int64_t>(0, info.viewportX);
+            std::int64_t bottom = std::max<std::int64_t>(0, info.viewportY);
+            std::int64_t right = std::min<std::int64_t>(
+                targetWidth,
+                static_cast<std::int64_t>(info.viewportX) + info.viewportWidth);
+            std::int64_t top = std::min<std::int64_t>(
+                targetHeight,
+                static_cast<std::int64_t>(info.viewportY) + info.viewportHeight);
+            if (info.scissorTestEnabled) {
+                left = std::max<std::int64_t>(left, info.scissorX);
+                bottom = std::max<std::int64_t>(bottom, info.scissorY);
+                right = std::min<std::int64_t>(
+                    right, static_cast<std::int64_t>(info.scissorX) +
+                               std::max<GLsizei>(0, info.scissorWidth));
+                top = std::min<std::int64_t>(
+                    top, static_cast<std::int64_t>(info.scissorY) +
+                             std::max<GLsizei>(0, info.scissorHeight));
+            }
+            const char* declined = nullptr;
+            if (info.clipControlYSignFixupEnabled) {
+                declined = "clip-control-y-sign";
+            } else if (info.clipOrigin == GL_UPPER_LEFT && !upperLeftInClipSpace) {
+                declined = "upper-left-rows";
+            } else if (targetWidth <= 0 || targetHeight <= 0 ||
+                       right <= left || top <= bottom) {
+                declined = "no-pixel";
+            } else if (!appglWidenedViewportWithinBounds(
+                           appglWidenedViewport(glViewport))) {
+                declined = "viewport-bounds";
+            } else {
+                widenedViewportVertexMSL =
+                    translatedVertexMslWithWidenedViewportScale(*info.vertexMSL);
+                if (widenedViewportVertexMSL.empty()) {
+                    declined = "vertex-text";
+                } else {
+                    widenedViewportVertexRestore.vertexMSL = info.vertexMSL;
+                    widenedViewportVertexRestore.programMslVolatile =
+                        info.programMslVolatile;
+                    widenedViewportVertexRestore.metalVertexFunction =
+                        info.metalVertexFunction;
+                    widenedViewportVertexRestore.metalVertexFunctionOut =
+                        info.metalVertexFunctionOut;
+                    info.vertexMSL = &widenedViewportVertexMSL;
+                    info.programMslVolatile = true;
+                    info.metalVertexFunction = nullptr;
+                    info.metalVertexFunctionOut = nullptr;
+                    widenedViewportVertexRewritten = true;
+                }
+            }
+            if (traceWidenedViewport) {
+                std::fprintf(stderr,
+                    "[APPGL_WIDENED_VIEWPORT] program=%u mode=0x%X samples=%lu "
+                    "viewport=%d,%d %dx%d %s%s\n",
+                    static_cast<unsigned>(info.program),
+                    static_cast<unsigned>(info.mode),
+                    static_cast<unsigned long>(attachmentSampleCount),
+                    static_cast<int>(info.viewportX),
+                    static_cast<int>(info.viewportY),
+                    static_cast<int>(info.viewportWidth),
+                    static_cast<int>(info.viewportHeight),
+                    declined != nullptr ? "declined=" : "widened",
+                    declined != nullptr ? declined : "");
+                std::fflush(stderr);
+            }
+        }
 
         // Step 7-3: argument-buffer mode. When APPGL_ENABLE_ARGUMENT_BUFFERS
         // is set, the fragment/vertex shader was compiled to read resources
@@ -18321,6 +18592,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("viewport_swizzle");
             } else if (pointPixelCentreVertexRewritten) {
                 rejectTranslatedPlan("point_pixel_centre");
+            } else if (widenedViewportVertexRewritten) {
+                rejectTranslatedPlan("widened_viewport");
             } else if (depthStencilReadRewritten) {
                 rejectTranslatedPlan("depth_stencil_read");
             } else if (postDepthStencilRewritten) {
@@ -18446,6 +18719,7 @@ struct MetalFrameGraph::Impl {
             : depthClampPlaneVertexRewritten ? "depth_clamp_plane"
             : pointPixelCentreVertexRewritten ? "point_pixel_centre"
             : fragmentInvocationCountRewritten ? "fragment_invocation_count"
+            : widenedViewportVertexRewritten ? "widened_viewport"
             : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
@@ -20675,6 +20949,8 @@ struct MetalFrameGraph::Impl {
 
         MTLViewport traceViewport = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0};
         MTLScissorRect traceScissor = {0, 0, 0, 0};
+        MTLViewport widenedFromViewport = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+        bool viewportWidened = false;
         bool traceViewportSet = false;
         bool traceScissorSet = false;
         bool traceViewportArray = false;
@@ -20782,6 +21058,14 @@ struct MetalFrameGraph::Impl {
             vp.height  = static_cast<double>(glH);
             vp.znear   = info.depthRangeNear;
             vp.zfar    = info.depthRangeFar;
+            // GL 4.6 core section 15.2.2: the widened viewport of a draw whose
+            // vertex text divides clip-space x and y by its factor (above);
+            // the scissor rectangle below is held to the GL viewport.
+            if (widenedViewportVertexRewritten && vp.width > 0 && vp.height > 0) {
+                widenedFromViewport = vp;
+                viewportWidened = true;
+                vp = appglWidenedViewport(vp);
+            }
             if (vp.width > 0 && vp.height > 0) {
                 const bool sameViewport = cachedViewportValid &&
                     cachedViewport.originX == vp.originX &&
@@ -20878,6 +21162,10 @@ struct MetalFrameGraph::Impl {
                                                      info.scissorX, info.scissorY,
                                                      info.scissorWidth,
                                                      info.scissorHeight);
+                if (viewportWidened) {
+                    sr = appglScissorWithinViewport(sr, widenedFromViewport,
+                                                    rtW, rtH);
+                }
                 const bool sameScissor = cachedScissorValid &&
                     cachedScissor.x == sr.x && cachedScissor.y == sr.y &&
                     cachedScissor.width == sr.width &&
