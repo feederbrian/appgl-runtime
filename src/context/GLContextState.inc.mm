@@ -125,7 +125,6 @@ void GLContext::clear(GLbitfield mask) {
                       depthValue);
         }
         impl_->defaultFramebufferDepthShadowValid = true;
-        impl_->pendingClearDepth = clearState.depth;
     }
     if ((mask & GL_STENCIL_BUFFER_BIT) != 0) {
         GLsizei requiredWidth = 0;
@@ -174,9 +173,7 @@ void GLContext::clear(GLbitfield mask) {
             }
             impl_->defaultFramebufferStencilShadowValid = true;
         }
-        if (writeMask == 0xFFu) {
-            impl_->pendingClearStencil = clearState.stencil;
-        } else {
+        if (writeMask != 0xFFu) {
             pendingBits &= ~GL_STENCIL_BUFFER_BIT;
         }
     }
@@ -208,7 +205,16 @@ void GLContext::clear(GLbitfield mask) {
     // Accumulate mask bits so consecutive glClear calls (e.g. color then
     // depth) don't overwrite each other before the pending clear is flushed.
     // Values are captured per bit at glClear time so a later stencil-only
-    // clear cannot change an older pending depth clear value.
+    // clear cannot change an older pending depth clear value. A value is
+    // taken only for a bit that stays pending: a clear encoded above as a
+    // region encodes an older pending clear of the same buffer first, with
+    // that clear's own value.
+    if ((pendingBits & GL_DEPTH_BUFFER_BIT) != 0) {
+        impl_->pendingClearDepth = clearState.depth;
+    }
+    if ((pendingBits & GL_STENCIL_BUFFER_BIT) != 0) {
+        impl_->pendingClearStencil = clearState.stencil;
+    }
     impl_->pendingMask |= pendingBits;
     impl_->pendingClear = (impl_->pendingMask & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) != 0;
 }

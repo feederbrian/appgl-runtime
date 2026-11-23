@@ -2618,7 +2618,6 @@ bool GLContext::clearNamedFramebufferfi(GLuint framebuffer, GLenum buffer, GLint
                         depthValue);
                 }
                 impl_->defaultFramebufferDepthShadowValid = true;
-                impl_->pendingClearDepth = depthValue;
                 impl_->occlusionApproxDepthKnown = true;
                 impl_->occlusionApproxDepth = depthValue;
                 pendingBits |= GL_DEPTH_BUFFER_BIT;
@@ -2646,7 +2645,6 @@ bool GLContext::clearNamedFramebufferfi(GLuint framebuffer, GLenum buffer, GLint
                 impl_->defaultFramebufferStencilShadowValid = true;
             }
             if (writeMask == 0xFFu) {
-                impl_->pendingClearStencil = stencil;
                 pendingBits |= GL_STENCIL_BUFFER_BIT;
             }
             // Under the scissor test, or with a stencil write mask that
@@ -2667,6 +2665,14 @@ bool GLContext::clearNamedFramebufferfi(GLuint framebuffer, GLenum buffer, GLint
                 }
             }
 
+            // The values of the bits that stay pending; a region encoded
+            // above has encoded an older pending clear with its own values.
+            if ((pendingBits & GL_DEPTH_BUFFER_BIT) != 0) {
+                impl_->pendingClearDepth = depthValue;
+            }
+            if ((pendingBits & GL_STENCIL_BUFFER_BIT) != 0) {
+                impl_->pendingClearStencil = stencil;
+            }
             impl_->pendingMask |= pendingBits;
             impl_->pendingClear =
                 (impl_->pendingMask &
