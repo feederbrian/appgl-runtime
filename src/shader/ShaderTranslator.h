@@ -361,6 +361,12 @@ struct ShaderReflection {
     // follow). A fragment stage that does is drawn at one invocation per pixel
     // where GL rasterizes a multisample target without multisampling.
     bool writesBuffersOrImages = false;
+    // A fragment stage whose instructions read gl_SampleMaskIn: a load of the
+    // Input variable decorated SampleMask that its entry point reaches. GL
+    // 4.6 core section 15.2.2 gives that input the samples of the fragment
+    // the primitive covers, so such a stage is drawn where each primitive
+    // reaches its fragments whole.
+    bool readsSampleMaskInput = false;
     // F74 vertex pulling: number of pulled inputs, and the vertex-stage buffer
     // slots of the descriptor table and of each pulled input's source buffer.
     std::uint8_t vertexPullCount = 0;

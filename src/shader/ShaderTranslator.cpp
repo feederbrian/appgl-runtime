@@ -20071,6 +20071,20 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             !storageImageAccesses.passed.empty() ||
             !resources.atomic_counters.empty();
 
+        // The coverage input of a fragment stage: the Input variable decorated
+        // SampleMask, read by an instruction its entry point reaches. A module
+        // whose instructions cannot be walked keeps the flag clear and the rest
+        // of its reflection.
+        if (compiler.get_execution_model() == spv::ExecutionModelFragment) {
+            try {
+                compiler.update_active_builtins();
+                result.readsSampleMaskInput = compiler.has_active_builtin(
+                    spv::BuiltInSampleMask, spv::StorageClassInput);
+            } catch (...) {
+                result.readsSampleMaskInput = false;
+            }
+        }
+
         // ARB_gl_spirv atomic counters: a binary module declares them in the
         // AtomicCounter storage class with Binding and Offset decorations.
         for (auto& counter : resources.atomic_counters) {
