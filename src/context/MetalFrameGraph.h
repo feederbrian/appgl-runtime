@@ -851,15 +851,10 @@ struct TranslatedDrawInfo {
     // flag — `setScissorRect:` always applies. To mirror the GL
     // convention, the pipeline translator sets the scissor rect to the
     // viewport when the test is disabled (identity match) and to the
-    // app's rect when enabled. Zero-dimension scissors are clamped to
-    // 1x1 at position (width, height) outside the viewport so no
-    // fragments fall inside — this covers the CTS
-    // `viewport_array.scissor_zero_dimension` expectation that all
-    // fragments be discarded. `scissorValid` is false when the rect is
-    // entirely outside the render target (e.g. width=0 or fully
-    // off-screen negative origin) — the encoder then sets a 1x1 rect
-    // outside the target instead of calling through with a Metal-invalid
-    // descriptor.
+    // part of the app's rect inside the render target when enabled. A
+    // rect that holds no pixel of the target (a zero width or height, or
+    // a rect wholly outside the target) becomes a Metal rect with no
+    // area, which passes no fragment (GL 4.6 section 14.9.2).
     bool scissorTestEnabled = false;
     GLint scissorX = 0;
     GLint scissorY = 0;

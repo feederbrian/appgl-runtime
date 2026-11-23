@@ -141,6 +141,44 @@ static id<MTLRenderCommandEncoder> createRetainedRenderCommandEncoder(
     return encoder;
 }
 
+// The Metal scissor rectangle of a draw under a GL scissor box, on a render
+// target of targetWidth x targetHeight pixels. GL 4.6 section 14.9.2: the
+// test passes where left <= x < left + width and bottom <= y < bottom +
+// height, so the rectangle is the part of the box inside the target, and a
+// box that holds no pixel of the target (empty, or wholly outside it)
+// passes no fragment: its rectangle has no area. The box is in GL window
+// coordinates, lower-left origin; flipRows places GL row r at Metal row
+// targetHeight - 1 - r, as the draw's viewport does. A disabled test passes
+// every pixel.
+static MTLScissorRect metalScissorRectForBox(bool enabled,
+                                             GLint x, GLint y,
+                                             GLsizei width, GLsizei height,
+                                             NSUInteger targetWidth,
+                                             NSUInteger targetHeight,
+                                             bool flipRows) {
+    if (!enabled) {
+        return MTLScissorRect{0, 0, targetWidth, targetHeight};
+    }
+    const std::int64_t minX = std::max<std::int64_t>(x, 0);
+    const std::int64_t minY = std::max<std::int64_t>(y, 0);
+    const std::int64_t maxX = std::min<std::int64_t>(
+        static_cast<std::int64_t>(x) + std::max<GLsizei>(width, 0),
+        static_cast<std::int64_t>(targetWidth));
+    const std::int64_t maxY = std::min<std::int64_t>(
+        static_cast<std::int64_t>(y) + std::max<GLsizei>(height, 0),
+        static_cast<std::int64_t>(targetHeight));
+    if (minX >= maxX || minY >= maxY) {
+        return MTLScissorRect{0, 0, 0, 0};
+    }
+    const std::int64_t top = flipRows
+        ? static_cast<std::int64_t>(targetHeight) - maxY
+        : minY;
+    return MTLScissorRect{static_cast<NSUInteger>(minX),
+                          static_cast<NSUInteger>(top),
+                          static_cast<NSUInteger>(maxX - minX),
+                          static_cast<NSUInteger>(maxY - minY)};
+}
+
 static std::uint64_t metalAllocatedSize(id object) {
     if (object == nil || ![object respondsToSelector:@selector(allocatedSize)]) {
         return 0;
@@ -20197,10 +20235,10 @@ struct MetalFrameGraph::Impl {
         // the GL scissor box (bottom-up, render-target-relative) to
         // Metal's top-down coordinate system, clamp to the render
         // target bounds (Metal rejects off-screen/over-large rects),
-        // and handle zero-dimension cases by placing a 1x1 rect just
-        // outside the render target so no fragments pass — matching
-        // CTS `viewport_array.scissor_zero_dimension` which expects
-        // every fragment discarded when width=height=0.
+        // and give a box that holds no pixel of the render target (a
+        // zero width or height, or a box wholly outside the target) a
+        // rect with no area, so that no fragment passes
+        // (metalScissorRectForBox).
         //
         // Sprint 16 Day 3 [viewport_array]: when the viewport array is
         // bound (count > 1), pair it 1:1 with a scissor array via
@@ -20225,34 +20263,8 @@ struct MetalFrameGraph::Impl {
             // discards when the test is on.
             auto makeMetalScissor = [&](bool enabled, GLint glX, GLint glY,
                                         GLsizei glW, GLsizei glH) -> MTLScissorRect {
-                MTLScissorRect sr;
-                if (!enabled) {
-                    sr.x = 0; sr.y = 0; sr.width = rtW; sr.height = rtH;
-                    return sr;
-                }
-                if (glW <= 0 || glH <= 0) {
-                    sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
-                    return sr;
-                }
-                GLint metalX = std::max<GLint>(0, glX);
-                GLint metalY_bottomLeft = std::max<GLint>(0, glY);
-                GLint metalY = static_cast<GLint>(rtH) - metalY_bottomLeft - glH;
-                if (metalY < 0) { glH += metalY; metalY = 0; }
-                GLsizei availW = static_cast<GLsizei>(rtW) - metalX;
-                GLsizei availH = static_cast<GLsizei>(rtH) - metalY;
-                GLsizei finalW = std::min<GLsizei>(glW, std::max<GLsizei>(0, availW));
-                GLsizei finalH = std::min<GLsizei>(glH, std::max<GLsizei>(0, availH));
-                if (finalW <= 0 || finalH <= 0) {
-                    sr.x = rtW > 0 ? rtW - 1 : 0;
-                    sr.y = rtH > 0 ? rtH - 1 : 0;
-                    sr.width = 1; sr.height = 1;
-                    return sr;
-                }
-                sr.x = static_cast<NSUInteger>(metalX);
-                sr.y = static_cast<NSUInteger>(metalY);
-                sr.width = static_cast<NSUInteger>(finalW);
-                sr.height = static_cast<NSUInteger>(finalH);
-                return sr;
+                return metalScissorRectForBox(enabled, glX, glY, glW, glH,
+                                              rtW, rtH, true);
             };
 
             if (info.viewportArrayCount > 1) {
@@ -24300,6 +24312,8 @@ struct MetalFrameGraph::Impl {
                        descriptor.scissorHeight <= 0) {
                 sr = {0, 0, 0, 0};
             } else {
+                // The box's mapping, step by step, for the sample of a
+                // degenerate box below; the rect itself is the helper's.
                 GLint metalX = std::max<GLint>(0, descriptor.scissorX);
                 GLint metalYBottomLeft =
                     std::max<GLint>(0, descriptor.scissorY);
@@ -24322,14 +24336,15 @@ struct MetalFrameGraph::Impl {
                     std::min<GLsizei>(
                         scissorH,
                         std::max<GLsizei>(0, availH));
-                if (finalW <= 0 || finalH <= 0) {
-                    sr = {rtW > 0 ? rtW - 1 : 0,
-                          rtH > 0 ? rtH - 1 : 0,
-                          1,
-                          1};
-                    // §7: degenerate scissor (1x1 corner) → ALL fragments clipped
-                    // out = NOWHERE. Count it + raw-value-sample the FIRST one
-                    // (one-shot) — names the exact computation + the rtH it used.
+                sr = metalScissorRectForBox(
+                    true, descriptor.scissorX, descriptor.scissorY,
+                    descriptor.scissorWidth, descriptor.scissorHeight,
+                    rtW, rtH, true);
+                if (sr.width == 0 || sr.height == 0) {
+                    // §7: a box that holds no pixel of the target → ALL
+                    // fragments clipped out = NOWHERE. Count it + raw-value-
+                    // sample the FIRST one (one-shot) — names the exact
+                    // computation + the rtH it used.
                     if (survivalContentProbeLatched) {
                         leanScissorDegenerateThisFrame.fetch_add(
                             1, std::memory_order_relaxed);
@@ -24351,11 +24366,6 @@ struct MetalFrameGraph::Impl {
                                 true, std::memory_order_release);
                         }
                     }
-                } else {
-                    sr = {static_cast<NSUInteger>(metalX),
-                          static_cast<NSUInteger>(metalY),
-                          static_cast<NSUInteger>(finalW),
-                          static_cast<NSUInteger>(finalH)};
                 }
             }
             [encoder setScissorRect:sr];
@@ -24994,45 +25004,9 @@ struct MetalFrameGraph::Impl {
         {
             const NSUInteger rtW = colorTexture.width;
             const NSUInteger rtH = colorTexture.height;
-            MTLScissorRect sr;
-            if (!info.scissorTestEnabled) {
-                sr = {0, 0, rtW, rtH};
-            } else if (info.scissorWidth <= 0 || info.scissorHeight <= 0) {
-                sr = {0, 0, 0, 0};
-            } else {
-                GLint metalX = std::max<GLint>(0, info.scissorX);
-                GLint metalYBottomLeft = std::max<GLint>(0, info.scissorY);
-                GLint metalY = static_cast<GLint>(rtH) -
-                    metalYBottomLeft - info.scissorHeight;
-                GLsizei scissorH = info.scissorHeight;
-                if (metalY < 0) {
-                    scissorH += metalY;
-                    metalY = 0;
-                }
-                const GLsizei availW =
-                    static_cast<GLsizei>(rtW) - metalX;
-                const GLsizei availH =
-                    static_cast<GLsizei>(rtH) - metalY;
-                const GLsizei finalW =
-                    std::min<GLsizei>(
-                        info.scissorWidth,
-                        std::max<GLsizei>(0, availW));
-                const GLsizei finalH =
-                    std::min<GLsizei>(
-                        scissorH,
-                        std::max<GLsizei>(0, availH));
-                if (finalW <= 0 || finalH <= 0) {
-                    sr = {rtW > 0 ? rtW - 1 : 0,
-                          rtH > 0 ? rtH - 1 : 0,
-                          1,
-                          1};
-                } else {
-                    sr = {static_cast<NSUInteger>(metalX),
-                          static_cast<NSUInteger>(metalY),
-                          static_cast<NSUInteger>(finalW),
-                          static_cast<NSUInteger>(finalH)};
-                }
-            }
+            const MTLScissorRect sr = metalScissorRectForBox(
+                info.scissorTestEnabled, info.scissorX, info.scissorY,
+                info.scissorWidth, info.scissorHeight, rtW, rtH, true);
             [encoder setScissorRect:sr];
         }
 
@@ -36059,36 +36033,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             // immediate-mode draw. A box that holds no pixel of the target
             // passes no fragment: the pass (and a pending clear it carries)
             // is kept, the quad is not drawn.
-            MTLScissorRect sr;
-            sr.x = 0;
-            sr.y = 0;
-            sr.width = rtWidth;
-            sr.height = rtHeight;
-            bool scissorEmpty = false;
-            if (state.scissorTestEnabled) {
-                GLsizei glW = state.scissorWidth;
-                GLsizei glH = state.scissorHeight;
-                const GLint metalX = std::max<GLint>(0, state.scissorX);
-                const GLint metalYBottomLeft = std::max<GLint>(0, state.scissorY);
-                GLint metalY = static_cast<GLint>(rtHeight) - metalYBottomLeft - glH;
-                if (metalY < 0) {
-                    glH += metalY;
-                    metalY = 0;
-                }
-                const GLsizei availW = static_cast<GLsizei>(rtWidth) - metalX;
-                const GLsizei availH = static_cast<GLsizei>(rtHeight) - metalY;
-                const GLsizei finalW = std::min<GLsizei>(glW, std::max<GLsizei>(0, availW));
-                const GLsizei finalH = std::min<GLsizei>(glH, std::max<GLsizei>(0, availH));
-                if (state.scissorWidth <= 0 || state.scissorHeight <= 0 ||
-                    finalW <= 0 || finalH <= 0) {
-                    scissorEmpty = true;
-                } else {
-                    sr.x = static_cast<NSUInteger>(metalX);
-                    sr.y = static_cast<NSUInteger>(metalY);
-                    sr.width = static_cast<NSUInteger>(finalW);
-                    sr.height = static_cast<NSUInteger>(finalH);
-                }
-            }
+            const MTLScissorRect sr = metalScissorRectForBox(
+                state.scissorTestEnabled, state.scissorX, state.scissorY,
+                state.scissorWidth, state.scissorHeight,
+                static_cast<NSUInteger>(rtWidth),
+                static_cast<NSUInteger>(rtHeight), true);
+            const bool scissorEmpty = sr.width == 0 || sr.height == 0;
             if (scissorEmpty) {
                 [encoder endEncoding];
                 // A pass into a framebuffer object leaves the default
@@ -37081,34 +37031,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         auto makeImmediateScissor = [&](bool enabled, GLint glX, GLint glY,
                                         GLsizei glW, GLsizei glH) -> MTLScissorRect {
-            MTLScissorRect sr;
-            if (!enabled) {
-                sr.x = 0; sr.y = 0; sr.width = rtWidth; sr.height = rtHeight;
-                return sr;
-            }
-            if (glW <= 0 || glH <= 0 || rtWidth == 0 || rtHeight == 0) {
-                sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
-                return sr;
-            }
-            GLint metalX = std::max<GLint>(0, glX);
-            GLint metalYBottomLeft = std::max<GLint>(0, glY);
-            GLint metalY = static_cast<GLint>(rtHeight) - metalYBottomLeft - glH;
-            if (metalY < 0) { glH += metalY; metalY = 0; }
-            const GLsizei availW = static_cast<GLsizei>(rtWidth) - metalX;
-            const GLsizei availH = static_cast<GLsizei>(rtHeight) - metalY;
-            const GLsizei finalW = std::min<GLsizei>(glW, std::max<GLsizei>(0, availW));
-            const GLsizei finalH = std::min<GLsizei>(glH, std::max<GLsizei>(0, availH));
-            if (finalW <= 0 || finalH <= 0) {
-                sr.x = rtWidth > 0 ? rtWidth - 1 : 0;
-                sr.y = rtHeight > 0 ? rtHeight - 1 : 0;
-                sr.width = 1; sr.height = 1;
-                return sr;
-            }
-            sr.x = static_cast<NSUInteger>(metalX);
-            sr.y = static_cast<NSUInteger>(metalY);
-            sr.width = static_cast<NSUInteger>(finalW);
-            sr.height = static_cast<NSUInteger>(finalH);
-            return sr;
+            return metalScissorRectForBox(
+                enabled, glX, glY, glW, glH,
+                static_cast<NSUInteger>(rtWidth),
+                static_cast<NSUInteger>(rtHeight), true);
         };
         [encoder setScissorRect:makeImmediateScissor(info.scissorTestEnabled,
                                                      info.scissorX,
@@ -41756,36 +41682,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
 
         auto makeTessScissor = [&](bool enabled, GLint x, GLint y,
                                    GLsizei width, GLsizei height) {
-            MTLScissorRect scissor;
-            if (enabled) {
-                scissor.x = (NSUInteger)std::max(x, 0);
-                const GLint metalY = flipY
-                    ? ((GLint)colorTex.height - y - height)
-                    : y;
-                scissor.y = (NSUInteger)std::max(metalY, 0);
-                scissor.width = (NSUInteger)std::max(width, 0);
-                scissor.height = (NSUInteger)std::max(height, 0);
-            } else {
-                scissor.x = 0;
-                scissor.y = 0;
-                scissor.width = colorTex.width;
-                scissor.height = colorTex.height;
-            }
-            if (scissor.x + scissor.width > colorTex.width) {
-                scissor.width = scissor.x < colorTex.width
-                    ? colorTex.width - scissor.x : 0;
-            }
-            if (scissor.y + scissor.height > colorTex.height) {
-                scissor.height = scissor.y < colorTex.height
-                    ? colorTex.height - scissor.y : 0;
-            }
-            if (scissor.width == 0 || scissor.height == 0) {
-                scissor.x = colorTex.width;
-                scissor.y = colorTex.height;
-                scissor.width = 1;
-                scissor.height = 1;
-            }
-            return scissor;
+            return metalScissorRectForBox(enabled, x, y, width, height,
+                                          colorTex.width, colorTex.height,
+                                          flipY);
         };
         if (info.viewportArrayCount > 1) {
             MTLScissorRect scissors[TranslatedDrawInfo::kMaxDrawViewports];
@@ -42580,38 +42479,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 (__bridge id<MTLTexture>)info.fboColorTexture;
             const NSUInteger rtW = colorTex.width;
             const NSUInteger rtH = colorTex.height;
-            MTLScissorRect sr;
-            if (!info.scissorTestEnabled) {
-                sr.x = 0; sr.y = 0; sr.width = rtW; sr.height = rtH;
-            } else if (info.scissorWidth <= 0 ||
-                       info.scissorHeight <= 0) {
-                sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
-            } else {
-                std::int32_t metalY =
-                    static_cast<std::int32_t>(rtH)
-                    - info.scissorY - info.scissorHeight;
-                if (metalY < 0) metalY = 0;
-                std::int32_t metalX = info.scissorX < 0
-                    ? 0 : info.scissorX;
-                std::int32_t availW =
-                    static_cast<std::int32_t>(rtW) - metalX;
-                std::int32_t availH =
-                    static_cast<std::int32_t>(rtH) - metalY;
-                std::int32_t finalW =
-                    std::min(info.scissorWidth, std::max(0, availW));
-                std::int32_t finalH =
-                    std::min(info.scissorHeight, std::max(0, availH));
-                if (finalW <= 0 || finalH <= 0) {
-                    sr.x = rtW > 0 ? rtW - 1 : 0;
-                    sr.y = rtH > 0 ? rtH - 1 : 0;
-                    sr.width = 1; sr.height = 1;
-                } else {
-                    sr.x = static_cast<NSUInteger>(metalX);
-                    sr.y = static_cast<NSUInteger>(metalY);
-                    sr.width = static_cast<NSUInteger>(finalW);
-                    sr.height = static_cast<NSUInteger>(finalH);
-                }
-            }
+            const MTLScissorRect sr = metalScissorRectForBox(
+                info.scissorTestEnabled, info.scissorX, info.scissorY,
+                info.scissorWidth, info.scissorHeight, rtW, rtH, true);
             [renc setScissorRect:sr];
         }
 
@@ -44557,34 +44427,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 const auto& entry = state.scissorArray[i];
                 const bool enabled = state.scissorTestEnabled && entry.enabled;
                 MTLScissorRect& sr = scissors[i];
-                if (cullsEveryTriangle ||
-                    (enabled && (entry.width <= 0 || entry.height <= 0))) {
+                if (cullsEveryTriangle) {
                     sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
-                } else if (!enabled) {
-                    sr.x = 0; sr.y = 0; sr.width = rtWidth; sr.height = rtHeight;
                 } else {
-                    GLsizei glH = entry.height;
-                    const GLint metalX = std::max<GLint>(0, entry.x);
-                    GLint metalY = static_cast<GLint>(rtHeight) -
-                        std::max<GLint>(0, entry.y) - glH;
-                    if (metalY < 0) {
-                        glH += metalY;
-                        metalY = 0;
-                    }
-                    const GLsizei finalW = std::min<GLsizei>(entry.width,
-                        std::max<GLsizei>(0, static_cast<GLsizei>(rtWidth) - metalX));
-                    const GLsizei finalH = std::min<GLsizei>(glH,
-                        std::max<GLsizei>(0, static_cast<GLsizei>(rtHeight) - metalY));
-                    if (finalW <= 0 || finalH <= 0) {
-                        sr.x = rtWidth > 0 ? rtWidth - 1 : 0;
-                        sr.y = rtHeight > 0 ? rtHeight - 1 : 0;
-                        sr.width = 1; sr.height = 1;
-                    } else {
-                        sr.x = static_cast<NSUInteger>(metalX);
-                        sr.y = static_cast<NSUInteger>(metalY);
-                        sr.width = static_cast<NSUInteger>(finalW);
-                        sr.height = static_cast<NSUInteger>(finalH);
-                    }
+                    sr = metalScissorRectForBox(
+                        enabled, entry.x, entry.y, entry.width, entry.height,
+                        static_cast<NSUInteger>(rtWidth),
+                        static_cast<NSUInteger>(rtHeight), true);
                 }
             }
             [renc setScissorRects:scissors count:viewportCount];
@@ -44592,33 +44441,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             MTLScissorRect sr;
             if (cullsEveryTriangle) {
                 sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
-            } else if (!state.scissorTestEnabled) {
-                sr.x = 0; sr.y = 0; sr.width = rtWidth; sr.height = rtHeight;
-            } else if (state.scissorWidth <= 0 || state.scissorHeight <= 0) {
-                sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
             } else {
-                GLsizei glH = state.scissorHeight;
-                const GLint metalX = std::max<GLint>(0, state.scissorX);
-                GLint metalY = static_cast<GLint>(rtHeight) -
-                    std::max<GLint>(0, state.scissorY) - glH;
-                if (metalY < 0) {
-                    glH += metalY;
-                    metalY = 0;
-                }
-                const GLsizei finalW = std::min<GLsizei>(state.scissorWidth,
-                    std::max<GLsizei>(0, static_cast<GLsizei>(rtWidth) - metalX));
-                const GLsizei finalH = std::min<GLsizei>(glH,
-                    std::max<GLsizei>(0, static_cast<GLsizei>(rtHeight) - metalY));
-                if (finalW <= 0 || finalH <= 0) {
-                    sr.x = rtWidth > 0 ? rtWidth - 1 : 0;
-                    sr.y = rtHeight > 0 ? rtHeight - 1 : 0;
-                    sr.width = 1; sr.height = 1;
-                } else {
-                    sr.x = static_cast<NSUInteger>(metalX);
-                    sr.y = static_cast<NSUInteger>(metalY);
-                    sr.width = static_cast<NSUInteger>(finalW);
-                    sr.height = static_cast<NSUInteger>(finalH);
-                }
+                sr = metalScissorRectForBox(
+                    state.scissorTestEnabled, state.scissorX, state.scissorY,
+                    state.scissorWidth, state.scissorHeight,
+                    static_cast<NSUInteger>(rtWidth),
+                    static_cast<NSUInteger>(rtHeight), true);
             }
             [renc setScissorRect:sr];
         }
