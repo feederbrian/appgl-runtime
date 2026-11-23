@@ -60,6 +60,40 @@ void GLContext::writeFeedbackValue(GLfloat value) {
     ++feedback.writeOffset;
 }
 
+// Section 21.3: "each ... bitmap or call to DrawPixels or CopyPixels, if the
+// raster position is valid generates a block of values": BITMAP_TOKEN,
+// DRAW_PIXEL_TOKEN or COPY_PIXEL_TOKEN, then the current raster position as a
+// vertex of the feedback type (its window coordinates, its clip w, its
+// colour and its texture coordinates of unit 0). The caller has found the
+// raster position valid.
+void GLContext::feedbackRasterPositionCompat(GLenum token) {
+    const GLenum type = impl_->feedback.type;
+    const float* position = impl_->fixedFunctionRasterPosition;
+    writeFeedbackValue(static_cast<GLfloat>(token));
+    writeFeedbackValue(position[0]);
+    writeFeedbackValue(position[1]);
+    if (type == GL_2D) {
+        return;
+    }
+    writeFeedbackValue(position[2]);
+    if (type == GL_4D_COLOR_TEXTURE) {
+        writeFeedbackValue(position[3]);
+    }
+    if (type == GL_3D) {
+        return;
+    }
+    for (int c = 0; c < 4; ++c) {
+        writeFeedbackValue(impl_->fixedFunctionRasterColor[c]);
+    }
+    if (type == GL_3D_COLOR) {
+        return;
+    }
+    const auto& texcoord = impl_->fixedFunctionRasterTexcoords[0];
+    for (int c = 0; c < 4; ++c) {
+        writeFeedbackValue(texcoord[static_cast<std::size_t>(c)]);
+    }
+}
+
 // PassThrough (section 21.3) "may be used as a marker in feedback mode.
 // token is returned as if it were a primitive", as PASS_THROUGH_TOKEN
 // followed by token, "It has no effect when the GL is not in feedback

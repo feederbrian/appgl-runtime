@@ -2763,9 +2763,14 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
             appglRasterIntegerCoordinate(impl_->fixedFunctionRasterPosition[1]);
     };
     // GL 4.6 compatibility section 21.3: in feedback mode a bitmap updates
-    // no framebuffer; the raster position still advances (appendix B,
+    // no framebuffer and returns BITMAP_TOKEN and the raster position,
+    // whatever its size; the raster position still advances (appendix B,
     // corollary 18: state continues to be modified).
     if (impl_->selection.renderMode == GL_FEEDBACK) {
+        if (!impl_->state->isEnabled(GL_RASTERIZER_DISCARD) &&
+            !impl_->shouldSkipDrawForConditionalRender()) {
+            feedbackRasterPositionCompat(GL_BITMAP_TOKEN);
+        }
         advanceRasterPosition();
         return true;
     }
@@ -3784,8 +3789,9 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         }
     }
     // GL 4.6 compatibility section 21.3: in feedback mode DrawPixels updates
-    // no framebuffer.
+    // no framebuffer and returns DRAW_PIXEL_TOKEN and the raster position.
     if (feedbackMode) {
+        feedbackRasterPositionCompat(GL_DRAW_PIXEL_TOKEN);
         return true;
     }
     // A colour index group becomes RGBA through the maps PIXEL_MAP_I_TO_R,
@@ -5980,8 +5986,14 @@ bool GLContext::copyPixelsCompat(GLint x,
         }
     }
     // GL 4.6 compatibility section 21.3: in feedback mode CopyPixels updates
-    // no framebuffer.
+    // no framebuffer and returns COPY_PIXEL_TOKEN and the raster position,
+    // whatever its size.
     if (impl_->selection.renderMode == GL_FEEDBACK) {
+        if (impl_->fixedFunctionRasterPositionValid &&
+            !impl_->state->isEnabled(GL_RASTERIZER_DISCARD) &&
+            !impl_->shouldSkipDrawForConditionalRender()) {
+            feedbackRasterPositionCompat(GL_COPY_PIXEL_TOKEN);
+        }
         return true;
     }
     if (width == 0 || height == 0 ||

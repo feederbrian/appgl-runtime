@@ -1802,6 +1802,9 @@ private:
     void astcVolumeDecode(GLTextureObject& object, GLint level, GLint x, GLint y, GLint z,
                           GLsizei width, GLsizei height, GLsizei depth,
                           const std::uint8_t* blocks, std::size_t blockBytes);
+    // Feedback mode: the block of a bitmap or a pixel rectangle, `token` and
+    // the current raster position (GLContextFeedback.inc.mm).
+    void feedbackRasterPositionCompat(GLenum token);
     // Feedback mode: one value written to the feedback array; the primitives
     // of a drawing command (first and count, or count indices of indexType
     // with baseVertex added, instanceCount times) and of the primitive
