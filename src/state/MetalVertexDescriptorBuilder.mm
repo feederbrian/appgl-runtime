@@ -6,8 +6,11 @@
 #import <Metal/Metal.h>
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace appgl {
 namespace {
@@ -366,11 +369,23 @@ MetalVertexDescriptorBuildResult buildMetalStageInputOutputDescriptor(const GLVe
 
     std::uint64_t hash = kFnvOffset;
 
+    // The kernels this descriptor feeds run the vertex stage of a draw of one
+    // instance, instance zero with base instance zero. An instanced array (a
+    // nonzero divisor) gives every vertex of such a draw its element
+    // floor(0 / divisor) + 0 (GL 4.6 core section 10.4): it is fetched once,
+    // at its first element, for every thread, in a buffer slot of its own,
+    // apart from a per-vertex array of the same buffer and stride. With
+    // APPGL_TRACE_INSTANCED_ARRAYS set, each such array prints its location.
+    static const bool traceInstancedArrays =
+        std::getenv("APPGL_TRACE_INSTANCED_ARRAYS") != nullptr;
     bool slotOverflow = false;
-    auto findOrAssignSlot = [&result, &slotOverflow](GLuint glBuffer, std::uint32_t stride, GLuint divisor) -> std::uint32_t {
-        for (const auto& binding : result.vertexBufferBindings) {
-            if (binding.glBuffer == glBuffer && binding.stride == stride) {
-                (void)divisor;
+    std::vector<bool> slotFetchedOnce;
+    auto findOrAssignSlot = [&result, &slotOverflow, &slotFetchedOnce](GLuint glBuffer, std::uint32_t stride, GLuint divisor) -> std::uint32_t {
+        const bool fetchedOnce = divisor != 0;
+        for (std::size_t i = 0; i < result.vertexBufferBindings.size(); ++i) {
+            const auto& binding = result.vertexBufferBindings[i];
+            if (binding.glBuffer == glBuffer && binding.stride == stride &&
+                slotFetchedOnce[i] == fetchedOnce) {
                 return binding.metalSlot;
             }
         }
@@ -381,6 +396,7 @@ MetalVertexDescriptorBuildResult buildMetalStageInputOutputDescriptor(const GLVe
         }
         const std::uint32_t slot = kVertexBufferBase + slotIndex;
         result.vertexBufferBindings.push_back({glBuffer, slot, stride});
+        slotFetchedOnce.push_back(fetchedOnce);
         return slot;
     };
 
@@ -429,12 +445,22 @@ MetalVertexDescriptorBuildResult buildMetalStageInputOutputDescriptor(const GLVe
         descriptor.attributes[index].bufferIndex = static_cast<NSUInteger>(metalSlot);
         descriptor.layouts[metalSlot].stride = static_cast<NSUInteger>(stride);
         // For VS-as-compute the dispatch thread X position drives
-        // per-vertex attribute fetch. Instanced draws aren't routed
-        // through the tess compute path so divisor handling is moot
-        // here — but if we ever did, MTLStepFunctionThreadPositionInGridY
-        // could carry the instance axis.
-        descriptor.layouts[metalSlot].stepFunction = MTLStepFunctionThreadPositionInGridX;
-        descriptor.layouts[metalSlot].stepRate = 1;
+        // per-vertex attribute fetch; an instanced array keeps its first
+        // element for every thread (above).
+        if (divisor != 0) {
+            descriptor.layouts[metalSlot].stepFunction = MTLStepFunctionConstant;
+            descriptor.layouts[metalSlot].stepRate = 0;
+            if (traceInstancedArrays) {
+                std::fprintf(stderr,
+                             "[APPGL_INSTANCED_ARRAYS] route=vertex-kernel "
+                             "location=%zu divisor=%u fetched-once\n",
+                             index, static_cast<unsigned>(divisor));
+                std::fflush(stderr);
+            }
+        } else {
+            descriptor.layouts[metalSlot].stepFunction = MTLStepFunctionThreadPositionInGridX;
+            descriptor.layouts[metalSlot].stepRate = 1;
+        }
 
         hashValue(hash, static_cast<std::uint64_t>(index));
         hashValue(hash, static_cast<std::uint64_t>(aformat));
