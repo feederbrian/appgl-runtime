@@ -1306,7 +1306,8 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     GLDrawDetailBucket::TranslatedProgramVaoFboState);
                 vaoLayoutPtr =
                     &cachedVertexArrayLayout(
-                        *vao, false, &vaoLayoutCacheHit,
+                        *vao, vertexArrayHoldsEnabledInstancedArray(*vao),
+                        &vaoLayoutCacheHit,
                         false, true, &impl_->coldPathProfile);
             }
             const auto& vaoLayout = *vaoLayoutPtr;
@@ -1508,6 +1509,8 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                             vaoLayout, *impl_->objects, tdi, 0,
                             false, false, &impl_->coldPathProfile,
                             impl_->frameGraph.get());
+                        traceOneInstanceDrawInstancedArrays(
+                            "glDrawElements", vaoLayout);
                     }
                     drawProfile.mark(GLDrawProfileBucket::VertexLayout);
 

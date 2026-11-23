@@ -3463,7 +3463,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     GLDrawDetailBucket::TranslatedProgramVaoFboState);
                 vaoLayoutPtr =
                     &cachedVertexArrayLayout(
-                        *vao, false, &vaoLayoutCacheHit,
+                        *vao, vertexArrayHoldsEnabledInstancedArray(*vao),
+                        &vaoLayoutCacheHit,
                         false, true, &impl_->coldPathProfile);
             }
             const auto& vaoLayout = *vaoLayoutPtr;
@@ -3641,8 +3642,16 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 const std::size_t vertexByteCount = useClientSnapshot
                     ? clientSnapshot.vertexBytes.size()
                     : vbo->shadowBytes.size();
+                // An instanced array that is the object's first enabled array
+                // leaves the record of the layout by divisors with no
+                // per-vertex attribute: it is read at its first element, so
+                // the record is not moved to the draw's first vertex.
+                const bool recordHoldsNoPerVertexAttribute =
+                    vaoLayout.hasEnabledAttributes &&
+                    vaoLayout.primaryAttributes.empty();
                 const bool canRebaseSingleArrayDraw =
                     !useClientSnapshot &&
+                    !recordHoldsNoPerVertexAttribute &&
                     !programUsesDrawArrayVertexBaseBuiltins(
                         *program, *impl_->objects);
                 const std::size_t firstOff = canRebaseSingleArrayDraw
@@ -3740,6 +3749,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             vaoLayout, *impl_->objects, tdi, first,
                             canRebaseSingleArrayDraw, true, &impl_->coldPathProfile,
                             impl_->frameGraph.get());
+                        traceOneInstanceDrawInstancedArrays(
+                            "glDrawArrays", vaoLayout);
                     }
                     // GL 4.6 compatibility sections 10.2, 10.4 and 10.7.4: a
                     // drawing command transfers every enabled array an input of

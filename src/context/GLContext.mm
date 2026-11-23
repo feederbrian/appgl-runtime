@@ -59877,6 +59877,52 @@ static GLuint effectiveVertexAttribDivisor(
         : attr.divisor;
 }
 
+// GL 4.6 core section 10.4: DrawArrays, DrawElements and every command
+// defined by them draw one instance, instance zero with base instance zero,
+// so each enabled instanced array (a nonzero divisor, section 10.3.4) gives
+// every vertex of the draw its element floor(0 / divisor) + 0, the first one.
+// A draw of one instance from the arrays of a vertex array object that holds
+// such an array lays the arrays out by their divisors, as the instanced draws
+// do: the instanced ones are stepped per instance and read at their first
+// element. A vertex array object with no enabled instanced array keeps the
+// layout it had.
+static bool vertexArrayHoldsEnabledInstancedArray(const GLVertexArrayObject& vao)
+{
+    for (const auto& attr : vao.attributes) {
+        if (attr.enabled && effectiveVertexAttribDivisor(attr, vao) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// With APPGL_TRACE_INSTANCED_ARRAYS set, a draw of one instance that applies
+// a layout stepping arrays per instance prints its command and their number.
+static void traceOneInstanceDrawInstancedArrays(
+    const char* command,
+    const GLVertexArrayCachedLayout& layout)
+{
+    static const bool traceInstancedArrays =
+        std::getenv("APPGL_TRACE_INSTANCED_ARRAYS") != nullptr;
+    if (!traceInstancedArrays) {
+        return;
+    }
+    std::size_t instanced = 0;
+    for (const auto& group : layout.extraGroups) {
+        if (group.divisor != 0) {
+            instanced += group.attributes.size();
+        }
+    }
+    if (instanced == 0) {
+        return;
+    }
+    std::fprintf(stderr,
+                 "[APPGL_INSTANCED_ARRAYS] command=%s route=buffer-arrays "
+                 "instanced-arrays=%zu per-instance\n",
+                 command, instanced);
+    std::fflush(stderr);
+}
+
 static GLVertexArrayCachedAttributeLayout makeCachedVertexAttributeLayout(
     GLuint location,
     const GLVertexAttributeState& attr,
@@ -67721,10 +67767,14 @@ bool GLContext::Impl::dispatchCullFilteredDraw(
     }
 
     bool vaoLayoutCacheHit = false;
+    // A vertex array object that holds an instanced array takes the layout
+    // by divisors of the other draws of one instance, whose record starts at
+    // the lowest offset of its per-vertex attributes.
+    const bool instancedArrays = vertexArrayHoldsEnabledInstancedArray(vao);
     const auto& vaoLayout =
         cachedVertexArrayLayout(
-            vao, false, &vaoLayoutCacheHit,
-            false, false, &coldPathProfile);
+            vao, instancedArrays, &vaoLayoutCacheHit,
+            false, instancedArrays, &coldPathProfile);
     if (!vaoLayout.hasEnabledAttributes) {
         return false;
     }
@@ -67788,6 +67838,7 @@ bool GLContext::Impl::dispatchCullFilteredDraw(
     applyCachedVertexArrayLayout(
         vaoLayout, *objects, tdi, 0,
         false, false, &coldPathProfile);
+    traceOneInstanceDrawInstancedArrays("cull-distance-draw", vaoLayout);
 
     logStateResolveCostClass(
         "cull-filtered-draw", programName, 0, tdi, vao.attributes.size(),

@@ -953,7 +953,8 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
             bool vaoLayoutCacheHit = false;
             const auto& vaoLayout =
                 cachedVertexArrayLayout(
-                    *vao, false, &vaoLayoutCacheHit,
+                    *vao, vertexArrayHoldsEnabledInstancedArray(*vao),
+                    &vaoLayoutCacheHit,
                     false, true, &impl_->coldPathProfile);
             GLBufferObject* vbo = (vaoLayout.primaryBufferName != 0)
                 ? impl_->objects->buffers().get(vaoLayout.primaryBufferName)
@@ -1091,6 +1092,8 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
                         vaoLayout, *impl_->objects, tdi, 0,
                         false, false, &impl_->coldPathProfile,
                         impl_->frameGraph.get());
+                    traceOneInstanceDrawInstancedArrays(
+                        "glDrawElementsBaseVertex", vaoLayout);
 
                     logStateResolveCostClass(
                         "drawElementsBaseVertex", programName, vaoName,
