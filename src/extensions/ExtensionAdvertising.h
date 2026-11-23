@@ -460,7 +460,7 @@ bool extTextureLodBiasRequested();
 // appglGetProcAddress resolves the four commands to null, each returns at
 // once if called through its exported symbol, and TexEnv, TexImage2D and
 // GetTexImage refuse the extension's tokens with INVALID_ENUM.
-// False unless APPGL_ADVERTISE_ATI_ENVMAP_BUMPMAP=1.
+// True unless APPGL_ADVERTISE_ATI_ENVMAP_BUMPMAP=0.
 bool atiEnvmapBumpmapRequested();
 bool atiEnvmapBumpmapAvailable();
 

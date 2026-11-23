@@ -1006,7 +1006,7 @@ bool extTextureLodBiasRequested() {
 bool atiEnvmapBumpmapRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ati-envmap-bumpmap", {},
-        {"APPGL_ADVERTISE_ATI_ENVMAP_BUMPMAP"}, false);
+        {"APPGL_ADVERTISE_ATI_ENVMAP_BUMPMAP"}, true);
     return enabled;
 }
 
