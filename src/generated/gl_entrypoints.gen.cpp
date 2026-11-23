@@ -7126,6 +7126,105 @@ extern "C" void APIENTRY glNamedRenderbufferStorageMultisampleAdvancedAMD(GLuint
     appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedRenderbufferStorageMultisampleAdvancedAMD, "glNamedRenderbufferStorageMultisampleAdvancedAMD");
 }
 
+extern "C" void APIENTRY glGetPerfMonitorGroupsAMD(GLint *numGroups, GLsizei groupsSize, GLuint *groups) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPerfMonitorGroupsAMD, "glGetPerfMonitorGroupsAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetPerfMonitorGroupsAMD) {
+        fn(numGroups, groupsSize, groups);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetPerfMonitorGroupsAMD, "glGetPerfMonitorGroupsAMD");
+}
+
+extern "C" void APIENTRY glGetPerfMonitorCountersAMD(GLuint group, GLint *numCounters, GLint *maxActiveCounters, GLsizei counterSize, GLuint *counters) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPerfMonitorCountersAMD, "glGetPerfMonitorCountersAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetPerfMonitorCountersAMD) {
+        fn(group, numCounters, maxActiveCounters, counterSize, counters);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetPerfMonitorCountersAMD, "glGetPerfMonitorCountersAMD");
+}
+
+extern "C" void APIENTRY glGetPerfMonitorGroupStringAMD(GLuint group, GLsizei bufSize, GLsizei *length, GLchar *groupString) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPerfMonitorGroupStringAMD, "glGetPerfMonitorGroupStringAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetPerfMonitorGroupStringAMD) {
+        fn(group, bufSize, length, groupString);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetPerfMonitorGroupStringAMD, "glGetPerfMonitorGroupStringAMD");
+}
+
+extern "C" void APIENTRY glGetPerfMonitorCounterStringAMD(GLuint group, GLuint counter, GLsizei bufSize, GLsizei *length, GLchar *counterString) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPerfMonitorCounterStringAMD, "glGetPerfMonitorCounterStringAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetPerfMonitorCounterStringAMD) {
+        fn(group, counter, bufSize, length, counterString);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetPerfMonitorCounterStringAMD, "glGetPerfMonitorCounterStringAMD");
+}
+
+extern "C" void APIENTRY glGetPerfMonitorCounterInfoAMD(GLuint group, GLuint counter, GLenum pname, void *data) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPerfMonitorCounterInfoAMD, "glGetPerfMonitorCounterInfoAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetPerfMonitorCounterInfoAMD) {
+        fn(group, counter, pname, data);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetPerfMonitorCounterInfoAMD, "glGetPerfMonitorCounterInfoAMD");
+}
+
+extern "C" void APIENTRY glGenPerfMonitorsAMD(GLsizei n, GLuint *monitors) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenPerfMonitorsAMD, "glGenPerfMonitorsAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenPerfMonitorsAMD) {
+        fn(n, monitors);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGenPerfMonitorsAMD, "glGenPerfMonitorsAMD");
+}
+
+extern "C" void APIENTRY glDeletePerfMonitorsAMD(GLsizei n, GLuint *monitors) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeletePerfMonitorsAMD, "glDeletePerfMonitorsAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeletePerfMonitorsAMD) {
+        fn(n, monitors);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDeletePerfMonitorsAMD, "glDeletePerfMonitorsAMD");
+}
+
+extern "C" void APIENTRY glSelectPerfMonitorCountersAMD(GLuint monitor, GLboolean enable, GLuint group, GLint numCounters, GLuint *counterList) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSelectPerfMonitorCountersAMD, "glSelectPerfMonitorCountersAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSelectPerfMonitorCountersAMD) {
+        fn(monitor, enable, group, numCounters, counterList);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glSelectPerfMonitorCountersAMD, "glSelectPerfMonitorCountersAMD");
+}
+
+extern "C" void APIENTRY glBeginPerfMonitorAMD(GLuint monitor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginPerfMonitorAMD, "glBeginPerfMonitorAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBeginPerfMonitorAMD) {
+        fn(monitor);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glBeginPerfMonitorAMD, "glBeginPerfMonitorAMD");
+}
+
+extern "C" void APIENTRY glEndPerfMonitorAMD(GLuint monitor) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndPerfMonitorAMD, "glEndPerfMonitorAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEndPerfMonitorAMD) {
+        fn(monitor);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glEndPerfMonitorAMD, "glEndPerfMonitorAMD");
+}
+
+extern "C" void APIENTRY glGetPerfMonitorCounterDataAMD(GLuint monitor, GLenum pname, GLsizei dataSize, GLuint *data, GLint *bytesWritten) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetPerfMonitorCounterDataAMD, "glGetPerfMonitorCounterDataAMD");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetPerfMonitorCounterDataAMD) {
+        fn(monitor, pname, dataSize, data, bytesWritten);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetPerfMonitorCounterDataAMD, "glGetPerfMonitorCounterDataAMD");
+}
+
 extern "C" void APIENTRY glGetUnsignedBytevEXT(GLenum pname, GLubyte *data) {
     const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUnsignedBytevEXT, "glGetUnsignedBytevEXT");
     if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGetUnsignedBytevEXT) {

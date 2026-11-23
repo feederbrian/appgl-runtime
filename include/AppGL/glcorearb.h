@@ -4941,6 +4941,27 @@ typedef void(APIENTRY *GLVULKANPROCNV)(void);
 #ifndef GL_SUPPORTED_MULTISAMPLE_MODES_AMD
 #define GL_SUPPORTED_MULTISAMPLE_MODES_AMD 0x91B7
 #endif
+#ifndef GL_COUNTER_TYPE_AMD
+#define GL_COUNTER_TYPE_AMD 0x8BC0
+#endif
+#ifndef GL_COUNTER_RANGE_AMD
+#define GL_COUNTER_RANGE_AMD 0x8BC1
+#endif
+#ifndef GL_UNSIGNED_INT64_AMD
+#define GL_UNSIGNED_INT64_AMD 0x8BC2
+#endif
+#ifndef GL_PERCENTAGE_AMD
+#define GL_PERCENTAGE_AMD 0x8BC3
+#endif
+#ifndef GL_PERFMON_RESULT_AVAILABLE_AMD
+#define GL_PERFMON_RESULT_AVAILABLE_AMD 0x8BC4
+#endif
+#ifndef GL_PERFMON_RESULT_SIZE_AMD
+#define GL_PERFMON_RESULT_SIZE_AMD 0x8BC5
+#endif
+#ifndef GL_PERFMON_RESULT_AMD
+#define GL_PERFMON_RESULT_AMD 0x8BC6
+#endif
 #ifndef GL_TEXTURE_TILING_EXT
 #define GL_TEXTURE_TILING_EXT 0x9580
 #endif
@@ -5913,6 +5934,17 @@ typedef void (APIENTRYP PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLuint fr
 typedef void (APIENTRYP PFNGLEVALUATEDEPTHVALUESARBPROC)(void);
 typedef void (APIENTRYP PFNGLRENDERBUFFERSTORAGEMULTISAMPLEADVANCEDAMDPROC)(GLenum target, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
 typedef void (APIENTRYP PFNGLNAMEDRENDERBUFFERSTORAGEMULTISAMPLEADVANCEDAMDPROC)(GLuint renderbuffer, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
+typedef void (APIENTRYP PFNGLGETPERFMONITORGROUPSAMDPROC)(GLint *numGroups, GLsizei groupsSize, GLuint *groups);
+typedef void (APIENTRYP PFNGLGETPERFMONITORCOUNTERSAMDPROC)(GLuint group, GLint *numCounters, GLint *maxActiveCounters, GLsizei counterSize, GLuint *counters);
+typedef void (APIENTRYP PFNGLGETPERFMONITORGROUPSTRINGAMDPROC)(GLuint group, GLsizei bufSize, GLsizei *length, GLchar *groupString);
+typedef void (APIENTRYP PFNGLGETPERFMONITORCOUNTERSTRINGAMDPROC)(GLuint group, GLuint counter, GLsizei bufSize, GLsizei *length, GLchar *counterString);
+typedef void (APIENTRYP PFNGLGETPERFMONITORCOUNTERINFOAMDPROC)(GLuint group, GLuint counter, GLenum pname, void *data);
+typedef void (APIENTRYP PFNGLGENPERFMONITORSAMDPROC)(GLsizei n, GLuint *monitors);
+typedef void (APIENTRYP PFNGLDELETEPERFMONITORSAMDPROC)(GLsizei n, GLuint *monitors);
+typedef void (APIENTRYP PFNGLSELECTPERFMONITORCOUNTERSAMDPROC)(GLuint monitor, GLboolean enable, GLuint group, GLint numCounters, GLuint *counterList);
+typedef void (APIENTRYP PFNGLBEGINPERFMONITORAMDPROC)(GLuint monitor);
+typedef void (APIENTRYP PFNGLENDPERFMONITORAMDPROC)(GLuint monitor);
+typedef void (APIENTRYP PFNGLGETPERFMONITORCOUNTERDATAAMDPROC)(GLuint monitor, GLenum pname, GLsizei dataSize, GLuint *data, GLint *bytesWritten);
 typedef void (APIENTRYP PFNGLGETUNSIGNEDBYTEVEXTPROC)(GLenum pname, GLubyte *data);
 typedef void (APIENTRYP PFNGLGETUNSIGNEDBYTEI_VEXTPROC)(GLenum target, GLuint index, GLubyte *data);
 typedef void (APIENTRYP PFNGLCREATEMEMORYOBJECTSEXTPROC)(GLsizei n, GLuint *memoryObjects);
@@ -6744,6 +6776,17 @@ GLAPI void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, G
 GLAPI void APIENTRY glEvaluateDepthValuesARB(void);
 GLAPI void APIENTRY glRenderbufferStorageMultisampleAdvancedAMD(GLenum target, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
 GLAPI void APIENTRY glNamedRenderbufferStorageMultisampleAdvancedAMD(GLuint renderbuffer, GLsizei samples, GLsizei storageSamples, GLenum internalformat, GLsizei width, GLsizei height);
+GLAPI void APIENTRY glGetPerfMonitorGroupsAMD(GLint *numGroups, GLsizei groupsSize, GLuint *groups);
+GLAPI void APIENTRY glGetPerfMonitorCountersAMD(GLuint group, GLint *numCounters, GLint *maxActiveCounters, GLsizei counterSize, GLuint *counters);
+GLAPI void APIENTRY glGetPerfMonitorGroupStringAMD(GLuint group, GLsizei bufSize, GLsizei *length, GLchar *groupString);
+GLAPI void APIENTRY glGetPerfMonitorCounterStringAMD(GLuint group, GLuint counter, GLsizei bufSize, GLsizei *length, GLchar *counterString);
+GLAPI void APIENTRY glGetPerfMonitorCounterInfoAMD(GLuint group, GLuint counter, GLenum pname, void *data);
+GLAPI void APIENTRY glGenPerfMonitorsAMD(GLsizei n, GLuint *monitors);
+GLAPI void APIENTRY glDeletePerfMonitorsAMD(GLsizei n, GLuint *monitors);
+GLAPI void APIENTRY glSelectPerfMonitorCountersAMD(GLuint monitor, GLboolean enable, GLuint group, GLint numCounters, GLuint *counterList);
+GLAPI void APIENTRY glBeginPerfMonitorAMD(GLuint monitor);
+GLAPI void APIENTRY glEndPerfMonitorAMD(GLuint monitor);
+GLAPI void APIENTRY glGetPerfMonitorCounterDataAMD(GLuint monitor, GLenum pname, GLsizei dataSize, GLuint *data, GLint *bytesWritten);
 GLAPI void APIENTRY glGetUnsignedBytevEXT(GLenum pname, GLubyte *data);
 GLAPI void APIENTRY glGetUnsignedBytei_vEXT(GLenum target, GLuint index, GLubyte *data);
 GLAPI void APIENTRY glCreateMemoryObjectsEXT(GLsizei n, GLuint *memoryObjects);

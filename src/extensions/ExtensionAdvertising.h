@@ -297,6 +297,18 @@ bool extFramebufferMultisampleBlitScaledRequested();
 // True unless APPGL_ADVERTISE_AMD_FRAMEBUFFER_MULTISAMPLE_ADVANCED=0.
 bool amdFramebufferMultisampleAdvancedRequested();
 
+// GL_AMD_performance_monitor, in either profile: one group of counters, the
+// pipeline statistics the runtime counts for the query targets of GL 4.6
+// section 4.2, each counter the count its query would make over a monitor's
+// session; the monitors, their sessions and their results (the runtime's
+// AppGLPerformanceMonitor.mm). The extension adds nothing to the shading
+// language. While the function is false the name is not advertised, its
+// shading-language macro is undefined, appglGetProcAddress resolves the
+// eleven commands to null and each returns at once if called through its
+// exported symbol.
+// False unless APPGL_ADVERTISE_AMD_PERFORMANCE_MONITOR=1.
+bool amdPerformanceMonitorRequested();
+
 // GL_ARB_vertex_program and GL_ARB_fragment_program: the assembly program
 // objects, their strings, parameters and queries, the two program modes and
 // the draw route that runs the bound programs. In a context of the

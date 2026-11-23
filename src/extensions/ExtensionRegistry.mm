@@ -386,6 +386,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (amdFramebufferMultisampleAdvancedRequested()) {
         appendExtensionIfMissing(state, "GL_AMD_framebuffer_multisample_advanced");
     }
+    // GL_AMD_performance_monitor, in either profile, while its flag is on:
+    // a group of counters of the pipeline statistics and the monitors.
+    if (amdPerformanceMonitorRequested()) {
+        appendExtensionIfMissing(state, "GL_AMD_performance_monitor");
+    }
     // GL_ARB_depth_clamp, in either profile, while its flag is on: depth
     // clamping is core from GL 3.2.
     if (arbDepthClampRequested()) {

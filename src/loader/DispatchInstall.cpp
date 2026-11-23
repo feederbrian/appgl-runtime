@@ -1,6 +1,7 @@
 #include "DispatchInstall.h"
 
 #include "../runtime/AppGLExternalObjects.h"
+#include "../runtime/AppGLPerformanceMonitor.h"
 #include "../runtime/AppGLRuntime.h"
 
 namespace appgl {
@@ -1361,6 +1362,11 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
                     FunctionId::glNamedRenderbufferStorageMultisampleAdvancedAMD}) {
         coverage.markImplemented(id, "GL_AMD_framebuffer_multisample_advanced command.");
     }
+
+    // GL_AMD_performance_monitor. appglGetProcAddress resolves its commands
+    // only while the name is requested at launch
+    // (extensions::amdPerformanceMonitorRequested).
+    installPerformanceMonitorDispatch(dispatch, coverage);
 
     // Phase A Group 8: wire the remaining <=3.3 entry points so the dispatch
     // table has no unimplementedReturn<> fallback for any manifest function in

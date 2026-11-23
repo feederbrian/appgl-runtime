@@ -1654,6 +1654,87 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_AMD_framebuffer_multisample_advanced",
         ("appgl::extensions", "amdFramebufferMultisampleAdvancedRequested"),
     ),
+    # GL_AMD_performance_monitor (its New Procedures and Functions): the
+    # counter groups and counters, the monitors, their sessions and their
+    # results, behind the extension's own launch flag
+    # (src/extensions/ExtensionAdvertising.h).
+    (
+        "glGetPerfMonitorGroupsAMD",
+        "void",
+        "GLint *numGroups, GLsizei groupsSize, GLuint *groups",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glGetPerfMonitorCountersAMD",
+        "void",
+        "GLuint group, GLint *numCounters, GLint *maxActiveCounters, GLsizei counterSize, GLuint *counters",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glGetPerfMonitorGroupStringAMD",
+        "void",
+        "GLuint group, GLsizei bufSize, GLsizei *length, GLchar *groupString",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glGetPerfMonitorCounterStringAMD",
+        "void",
+        "GLuint group, GLuint counter, GLsizei bufSize, GLsizei *length, GLchar *counterString",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glGetPerfMonitorCounterInfoAMD",
+        "void",
+        "GLuint group, GLuint counter, GLenum pname, void *data",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glGenPerfMonitorsAMD",
+        "void",
+        "GLsizei n, GLuint *monitors",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glDeletePerfMonitorsAMD",
+        "void",
+        "GLsizei n, GLuint *monitors",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glSelectPerfMonitorCountersAMD",
+        "void",
+        "GLuint monitor, GLboolean enable, GLuint group, GLint numCounters, GLuint *counterList",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glBeginPerfMonitorAMD",
+        "void",
+        "GLuint monitor",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glEndPerfMonitorAMD",
+        "void",
+        "GLuint monitor",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
+    (
+        "glGetPerfMonitorCounterDataAMD",
+        "void",
+        "GLuint monitor, GLenum pname, GLsizei dataSize, GLuint *data, GLint *bytesWritten",
+        "GL_AMD_performance_monitor",
+        ("appgl::extensions", "amdPerformanceMonitorRequested"),
+    ),
     # GL_EXT_memory_object and GL_EXT_semaphore (their New Procedures and
     # Functions): the two unsigned byte queries of the device and driver
     # identifiers, resolved while either name is requested
@@ -2186,6 +2267,15 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_MAX_DEPTH_STENCIL_FRAMEBUFFER_SAMPLES_AMD", "0x91B5"),
     ("GL_NUM_SUPPORTED_MULTISAMPLE_MODES_AMD", "0x91B6"),
     ("GL_SUPPORTED_MULTISAMPLE_MODES_AMD", "0x91B7"),
+    # GL_AMD_performance_monitor: the counter information names, the counter
+    # types and the result names.
+    ("GL_COUNTER_TYPE_AMD", "0x8BC0"),
+    ("GL_COUNTER_RANGE_AMD", "0x8BC1"),
+    ("GL_UNSIGNED_INT64_AMD", "0x8BC2"),
+    ("GL_PERCENTAGE_AMD", "0x8BC3"),
+    ("GL_PERFMON_RESULT_AVAILABLE_AMD", "0x8BC4"),
+    ("GL_PERFMON_RESULT_SIZE_AMD", "0x8BC5"),
+    ("GL_PERFMON_RESULT_AMD", "0x8BC6"),
     # GL_EXT_memory_object and GL_EXT_semaphore: the tiling parameter and
     # queries, the memory object parameters, the device and driver
     # identifiers and the texture layouts of the semaphore commands.
@@ -3439,6 +3529,13 @@ def classify_subsystem(name: str) -> str:
         "glGetSemaphoreParameter",
         "glWaitSemaphore",
         "glSignalSemaphore",
+        # GL_AMD_performance_monitor
+        "glGetPerfMonitor",
+        "glGenPerfMonitors",
+        "glDeletePerfMonitors",
+        "glSelectPerfMonitorCounters",
+        "glBeginPerfMonitor",
+        "glEndPerfMonitor",
     )
     if name.startswith(query_prefixes):
         return "queries and sync"

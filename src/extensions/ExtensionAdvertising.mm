@@ -1207,6 +1207,13 @@ bool amdFramebufferMultisampleAdvancedRequested() {
     return enabled;
 }
 
+bool amdPerformanceMonitorRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-amd-performance-monitor", {},
+        {"APPGL_ADVERTISE_AMD_PERFORMANCE_MONITOR"}, false);
+    return enabled;
+}
+
 bool arbVertexProgramRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-vertex-program", {},

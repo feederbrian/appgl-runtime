@@ -90,6 +90,10 @@ ObjectTable<GLSemaphoreName>& GLObjectStore::semaphoreNames() {
     return semaphoreNames_;
 }
 
+ObjectTable<GLPerfMonitorObject>& GLObjectStore::perfMonitors() {
+    return perfMonitors_;
+}
+
 GLsizei GLObjectStore::maxVertexAttribs() const {
     return maxVertexAttribs_;
 }

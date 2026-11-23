@@ -85,6 +85,7 @@ set(APPGL_SOURCES
   src/runtime/AppGLGroup8.cpp
   src/runtime/AppGLExternalObjects.mm
   src/runtime/AppGLMultisampleAdvanced.mm
+  src/runtime/AppGLPerformanceMonitor.cpp
   src/runtime/AppGLDiagnostics.cpp
   src/runtime/AppGLFeatureFlags.mm
   src/runtime/AppGLMemoryPressure.mm

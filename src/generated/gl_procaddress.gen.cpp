@@ -1290,6 +1290,10 @@ bool amdFramebufferMultisampleAdvancedRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool amdPerformanceMonitorRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool arbRobustnessRequested();
 }  // namespace appgl::extensions
 
@@ -3306,6 +3310,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glActiveProgramEXT", reinterpret_cast<AppGLProc>(&::glActiveProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glAlphaToCoverageDitherControlNV", reinterpret_cast<AppGLProc>(&::glAlphaToCoverageDitherControlNV), &appgl::extensions::nvAlphaToCoverageDitherControlRequested},
     {"glArrayElementEXT", reinterpret_cast<AppGLProc>(&::glArrayElementEXT), &appgl::extensions::extVertexArrayAvailable},
+    {"glBeginPerfMonitorAMD", reinterpret_cast<AppGLProc>(&::glBeginPerfMonitorAMD), &appgl::extensions::amdPerformanceMonitorRequested},
     {"glBindImageTextureEXT", reinterpret_cast<AppGLProc>(&::glBindImageTextureEXT), &appgl::extensions::extShaderImageLoadStoreRequested},
     {"glBindProgramARB", reinterpret_cast<AppGLProc>(&::glBindProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glBufferStorageMemEXT", reinterpret_cast<AppGLProc>(&::glBufferStorageMemEXT), &appgl::extensions::extMemoryObjectRequested},
@@ -3314,6 +3319,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glCreateShaderProgramEXT", reinterpret_cast<AppGLProc>(&::glCreateShaderProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glDeleteMemoryObjectsEXT", reinterpret_cast<AppGLProc>(&::glDeleteMemoryObjectsEXT), &appgl::extensions::extMemoryObjectRequested},
     {"glDeleteObjectARB", reinterpret_cast<AppGLProc>(&::glDeleteObjectARB), &appgl::extensions::arbShaderObjectsRequested},
+    {"glDeletePerfMonitorsAMD", reinterpret_cast<AppGLProc>(&::glDeletePerfMonitorsAMD), &appgl::extensions::amdPerformanceMonitorRequested},
     {"glDeleteProgramsARB", reinterpret_cast<AppGLProc>(&::glDeleteProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glDeleteSemaphoresEXT", reinterpret_cast<AppGLProc>(&::glDeleteSemaphoresEXT), &appgl::extensions::extSemaphoreRequested},
     {"glDepthBoundsEXT", reinterpret_cast<AppGLProc>(&::glDepthBoundsEXT), &appgl::extensions::extDepthBoundsTestRequested},
@@ -3321,9 +3327,11 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glEdgeFlagPointerEXT", reinterpret_cast<AppGLProc>(&::glEdgeFlagPointerEXT), &appgl::extensions::extVertexArrayAvailable},
+    {"glEndPerfMonitorAMD", reinterpret_cast<AppGLProc>(&::glEndPerfMonitorAMD), &appgl::extensions::amdPerformanceMonitorRequested},
     {"glEvaluateDepthValuesARB", reinterpret_cast<AppGLProc>(&::glEvaluateDepthValuesARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glFramebufferFetchBarrierEXT", reinterpret_cast<AppGLProc>(&::glFramebufferFetchBarrierEXT), &appgl::extensions::extShaderFramebufferFetchNonCoherentRequested},
     {"glFramebufferSampleLocationsfvARB", reinterpret_cast<AppGLProc>(&::glFramebufferSampleLocationsfvARB), &appgl::extensions::arbSampleLocationsRequested},
+    {"glGenPerfMonitorsAMD", reinterpret_cast<AppGLProc>(&::glGenPerfMonitorsAMD), &appgl::extensions::amdPerformanceMonitorRequested},
     {"glGenProgramsARB", reinterpret_cast<AppGLProc>(&::glGenProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGenSemaphoresEXT", reinterpret_cast<AppGLProc>(&::glGenSemaphoresEXT), &appgl::extensions::extSemaphoreRequested},
     {"glGetAttachedObjectsARB", reinterpret_cast<AppGLProc>(&::glGetAttachedObjectsARB), &appgl::extensions::arbShaderObjectsRequested},
@@ -3338,6 +3346,12 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glGetNamedProgramivEXT", reinterpret_cast<AppGLProc>(&::glGetNamedProgramivEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetObjectParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetObjectParameterfvARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glGetObjectParameterivARB", reinterpret_cast<AppGLProc>(&::glGetObjectParameterivARB), &appgl::extensions::arbShaderObjectsRequested},
+    {"glGetPerfMonitorCounterDataAMD", reinterpret_cast<AppGLProc>(&::glGetPerfMonitorCounterDataAMD), &appgl::extensions::amdPerformanceMonitorRequested},
+    {"glGetPerfMonitorCounterInfoAMD", reinterpret_cast<AppGLProc>(&::glGetPerfMonitorCounterInfoAMD), &appgl::extensions::amdPerformanceMonitorRequested},
+    {"glGetPerfMonitorCounterStringAMD", reinterpret_cast<AppGLProc>(&::glGetPerfMonitorCounterStringAMD), &appgl::extensions::amdPerformanceMonitorRequested},
+    {"glGetPerfMonitorCountersAMD", reinterpret_cast<AppGLProc>(&::glGetPerfMonitorCountersAMD), &appgl::extensions::amdPerformanceMonitorRequested},
+    {"glGetPerfMonitorGroupStringAMD", reinterpret_cast<AppGLProc>(&::glGetPerfMonitorGroupStringAMD), &appgl::extensions::amdPerformanceMonitorRequested},
+    {"glGetPerfMonitorGroupsAMD", reinterpret_cast<AppGLProc>(&::glGetPerfMonitorGroupsAMD), &appgl::extensions::amdPerformanceMonitorRequested},
     {"glGetPointervEXT", reinterpret_cast<AppGLProc>(&::glGetPointervEXT), &appgl::extensions::extVertexArrayAvailable},
     {"glGetProgramEnvParameterdvARB", reinterpret_cast<AppGLProc>(&::glGetProgramEnvParameterdvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramEnvParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetProgramEnvParameterfvARB), &appgl::extensions::assemblyProgramCommandsRequested},
@@ -3403,6 +3417,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glProgramUniformHandleui64ARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glProgramUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
     {"glRenderbufferStorageMultisampleAdvancedAMD", reinterpret_cast<AppGLProc>(&::glRenderbufferStorageMultisampleAdvancedAMD), &appgl::extensions::amdFramebufferMultisampleAdvancedRequested},
+    {"glSelectPerfMonitorCountersAMD", reinterpret_cast<AppGLProc>(&::glSelectPerfMonitorCountersAMD), &appgl::extensions::amdPerformanceMonitorRequested},
     {"glSemaphoreParameterui64vEXT", reinterpret_cast<AppGLProc>(&::glSemaphoreParameterui64vEXT), &appgl::extensions::extSemaphoreRequested},
     {"glSignalSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glSignalSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
     {"glTexBumpParameterfvATI", reinterpret_cast<AppGLProc>(&::glTexBumpParameterfvATI), &appgl::extensions::atiEnvmapBumpmapAvailable},

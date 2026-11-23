@@ -7181,6 +7181,105 @@
       "notes": ""
     },
     {
+      "name": "glGetPerfMonitorGroupsAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetPerfMonitorCountersAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetPerfMonitorGroupStringAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetPerfMonitorCounterStringAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetPerfMonitorCounterInfoAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGenPerfMonitorsAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glDeletePerfMonitorsAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glSelectPerfMonitorCountersAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glBeginPerfMonitorAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glEndPerfMonitorAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetPerfMonitorCounterDataAMD",
+      "subsystem": "queries and sync",
+      "introducedVersion": "GL_AMD_performance_monitor",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glGetUnsignedBytevEXT",
       "subsystem": "context and state",
       "introducedVersion": "GL_EXT_memory_object",

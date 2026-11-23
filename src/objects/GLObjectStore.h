@@ -2780,6 +2780,18 @@ struct GLMemoryObject {
 // the table holds the names in use and no state.
 struct GLSemaphoreName {};
 
+// GL_AMD_performance_monitor: a monitor GenPerfMonitorsAMD returned. Its
+// selected counters (a bit for each counter of the one group), whether a
+// session is active, and whether a session has ended since the last
+// selection, which makes its result available. Each selected counter of a
+// session counts through a query object the monitor keeps under a reserved
+// name (AppGLPerformanceMonitor.mm), invisible to the query commands.
+struct GLPerfMonitorObject {
+    std::uint32_t selectedCounters = 0;
+    bool active = false;
+    bool ended = false;
+};
+
 struct GLTransformFeedbackObject {
     bool active = false;
     bool paused = false;
@@ -2947,6 +2959,7 @@ public:
     ObjectTable<GLProgramPipelineObject>& programPipelines();
     ObjectTable<GLMemoryObject>& memoryObjects();
     ObjectTable<GLSemaphoreName>& semaphoreNames();
+    ObjectTable<GLPerfMonitorObject>& perfMonitors();
 
     GLsizei maxVertexAttribs() const;
     void initializeVertexArray(GLVertexArrayObject& vertexArray) const;
@@ -2977,6 +2990,7 @@ private:
     ObjectTable<GLProgramPipelineObject> programPipelines_;
     ObjectTable<GLMemoryObject> memoryObjects_;
     ObjectTable<GLSemaphoreName> semaphoreNames_;
+    ObjectTable<GLPerfMonitorObject> perfMonitors_;
     std::vector<std::string> deferredDeletes_;
 };
 
