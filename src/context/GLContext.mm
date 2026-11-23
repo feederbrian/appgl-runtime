@@ -50733,11 +50733,12 @@ void GLContext::Impl::updatePrimitiveGeneratedForNonGsDraw(
         case GL_LINE_STRIP_ADJACENCY:     prims = (n >= 4) ? n - 3 : 0; break;
         case GL_TRIANGLES_ADJACENCY:      prims = n / 6; break;
         case GL_TRIANGLE_STRIP_ADJACENCY: prims = (n >= 6) ? (n - 4) / 2 : 0; break;
-        case GL_PATCHES: {
-            const GLint pv = state ? state->tessellationState().patchVertices : 3;
-            prims = (pv > 0) ? (n / static_cast<std::size_t>(pv)) : 0;
+        case GL_PATCHES:
+            // The primitives of a patch draw are those the tessellation
+            // primitive generator emits (GL 4.6 section 13.4); the
+            // tessellation route that runs the draw counts them. A patch
+            // draw that reaches this count was not tessellated.
             break;
-        }
         default: break;
     }
     prims *= static_cast<std::size_t>(instanceCount);
@@ -50844,6 +50845,11 @@ void GLContext::Impl::updatePrimitiveCountersForNonGsDraw(
         q.sawDrawInScope = true;
         switch (q.target) {
             case GL_PRIMITIVES_GENERATED:
+                // A patch draw is counted by the tessellation route that
+                // runs it, with the primitives the tessellation primitive
+                // generator emits (GL 4.6 section 13.4), never with its
+                // patch count.
+                if (mode == GL_PATCHES) break;
                 q.result += static_cast<GLuint64>(prims);
                 if (std::getenv("APPGL_DUMP_TESOUT")) {
                     std::fprintf(stderr,
@@ -53229,9 +53235,25 @@ bool GLContext::Impl::writeGsXfbAndCheckDiscard(
             };
             switch (q.target) {
                 case GL_PRIMITIVES_GENERATED:
-                    if (program.gsPresent) {
-                        q.result += static_cast<GLuint64>(
-                            generatedPrimsForStream(q.index));
+                    // GL 4.6 section 13.4: the primitives the last vertex
+                    // processing stage emits to the query's stream, with or
+                    // without transform feedback or rasterizer discard. With
+                    // a geometry stage, the ones it emitted; without one, a
+                    // draw the tessellation emulator expanded (whichever
+                    // drawing command issued it) counts the primitives its
+                    // primitive generator emitted, all on stream zero
+                    // (section 14.1).
+                    if (program.gsPresent || ed.tessOutputVerticesPerPatch != 0) {
+                        const std::size_t generated =
+                            generatedPrimsForStream(q.index);
+                        q.result += static_cast<GLuint64>(generated);
+                        if (!program.gsPresent &&
+                            std::getenv("APPGL_TRACE_TESS") != nullptr) {
+                            std::fprintf(stderr,
+                                "[APPGL] tess-emul query: primitives generated "
+                                "%zu on stream %u\n",
+                                generated, static_cast<unsigned>(q.index));
+                        }
                     }
                     break;
                 case GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN:
