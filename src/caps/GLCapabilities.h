@@ -153,4 +153,10 @@ private:
     bool meshShaderSupported_ = false;
 };
 
+// The largest sample count the device stores, the value GL_MAX_SAMPLES
+// publishes: the powers of two from 2 up that the device accepts, up to the
+// first one it refuses; 1 when it refuses 2 or there is no device. The
+// device is an id<MTLDevice>.
+GLint64 deviceMaxSampleCount(void* metalDevice);
+
 }  // namespace appgl

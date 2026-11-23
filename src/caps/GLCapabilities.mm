@@ -925,6 +925,21 @@ void GLCapabilities::initializeFormatTable(void* rawMetalDevice) {
     }
 }
 
+GLint64 deviceMaxSampleCount(void* metalDevice) {
+    id<MTLDevice> device = (__bridge id<MTLDevice>)metalDevice;
+    GLint64 largest = 1;
+    if (device == nil) {
+        return largest;
+    }
+    for (NSUInteger n : {2u, 4u, 8u, 16u, 32u}) {
+        if (![device supportsTextureSampleCount:n]) {
+            break;
+        }
+        largest = static_cast<GLint64>(n);
+    }
+    return largest;
+}
+
 void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     id<MTLDevice> device = (__bridge id<MTLDevice>)rawMetalDevice;
 
@@ -954,14 +969,7 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
         // texStorageMultisample path correctly rejects unsupported counts
         // via `supportsTextureSampleCount:`. Sync what we advertise to
         // what Metal will actually accept.
-        maxSamples = 1;
-        for (NSUInteger n : {2u, 4u, 8u, 16u, 32u}) {
-            if ([device supportsTextureSampleCount:n]) {
-                maxSamples = static_cast<GLint64>(n);
-            } else {
-                break;
-            }
-        }
+        maxSamples = deviceMaxSampleCount(rawMetalDevice);
         // ARB_sparse_texture scaffold. Apple documents sparse color
         // textures from Apple6 onward; this runtime was empirically probed
         // on Apple7/M1 Max with sparseTileSizeInBytes=16384 and successful

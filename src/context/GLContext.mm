@@ -1214,12 +1214,20 @@ std::uint64_t envUInt64OrDefault(const char* primaryName,
     return static_cast<std::uint64_t>(parsed);
 }
 
-GLsizei defaultFramebufferMsaaSamplesFromEnv() {
+// The sample count of the default framebuffer: the count the environment
+// asks for when the device stores it, a power of two from 2 up to the
+// device's GL_MAX_SAMPLES; any other request gives one sample. The device
+// is an id<MTLDevice>.
+GLsizei defaultFramebufferMsaaSamplesFromEnv(void* metalDevice) {
     const std::uint64_t requested = envUInt64OrDefault(
         "APPGL_DEFAULT_FB_MSAA_SAMPLES",
         "APPGL_DEFAULT_FRAMEBUFFER_MSAA_SAMPLES",
         1);
-    return (requested == 2 || requested == 4)
+    const std::uint64_t largest = static_cast<std::uint64_t>(
+        std::max<GLint64>(deviceMaxSampleCount(metalDevice), 1));
+    const bool powerOfTwo =
+        requested >= 2 && (requested & (requested - 1)) == 0;
+    return (powerOfTwo && requested <= largest)
         ? static_cast<GLsizei>(requested)
         : 1;
 }
@@ -11096,10 +11104,11 @@ struct GLContext::Impl {
         contextFlags = creationFlags;
         defaultFramebufferAlphaBits = creationAlphaBits == 0 ? 0 : 8;
         registerProfileContext(this);
-        defaultFramebufferMsaaSamples = defaultFramebufferMsaaSamplesFromEnv();
         layer = (__bridge CAMetalLayer*)rawLayer;
         appgl::diagnostics::diagnosticOptions();
         device = MTLCreateSystemDefaultDevice();
+        defaultFramebufferMsaaSamples =
+            defaultFramebufferMsaaSamplesFromEnv((__bridge void*)device);
         if (layer != nil && device != nil) {
             layer.device = device;
             layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -43320,8 +43329,7 @@ fragment float4 appgl_scaled_resolve_array_fs(
                defaultDrawableLayerBoundsExceedRequest();
     }
     bool defaultFramebufferMsaaEnabled() const {
-        return defaultFramebufferMsaaSamples == 2 ||
-               defaultFramebufferMsaaSamples == 4;
+        return defaultFramebufferMsaaSamples > 1;
     }
     GLsizei defaultFramebufferSampleBuffers() const {
         return defaultFramebufferMsaaEnabled() ? 1 : 0;

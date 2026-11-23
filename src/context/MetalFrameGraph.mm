@@ -13597,10 +13597,12 @@ struct MetalFrameGraph::Impl {
           device((__bridge id<MTLDevice>)rawDevice),
           commandQueue((__bridge id<MTLCommandQueue>)rawCommandQueue),
           commandSubmission(rawCommandSubmission),
-          defaultFramebufferSamples((rawDefaultFramebufferSamples == 2u ||
-                                     rawDefaultFramebufferSamples == 4u)
-                                        ? rawDefaultFramebufferSamples
-                                        : 1u) {
+          defaultFramebufferSamples(
+              (rawDefaultFramebufferSamples > 1u &&
+               [(__bridge id<MTLDevice>)rawDevice
+                   supportsTextureSampleCount:rawDefaultFramebufferSamples])
+                  ? rawDefaultFramebufferSamples
+                  : 1u) {
 #if !__has_feature(objc_arc)
         [layer retain];
 #endif
@@ -14067,7 +14069,7 @@ struct MetalFrameGraph::Impl {
     }
 
     bool defaultFramebufferMsaaEnabled() const {
-        return defaultFramebufferSamples == 2u || defaultFramebufferSamples == 4u;
+        return defaultFramebufferSamples > 1u;
     }
 
     // Apple-family GPUs read colour attachments inside the fragment
