@@ -432,6 +432,23 @@ std::size_t appglExtDsaTexParameterElementCount(GLenum pname) {
         : 1u;
 }
 
+// GL 4.6 section 8.10: "An INVALID_ENUM error is generated if
+// Tex*Parameter{if} is called for a non-scalar parameter (pname
+// TEXTURE_BORDER_COLOR or TEXTURE_SWIZZLE_RGBA)". The texture and
+// multi-texture commands of EXT_direct_state_access operate as the
+// TexParameter command they name, so their scalar forms refuse the two
+// parameters of four values as well, and read nothing past their value.
+bool appglExtDsaScalarTexParameterRefused(appgl::GLContext& context,
+                                          GLenum pname,
+                                          const char* functionName) {
+    if (appglExtDsaTexParameterElementCount(pname) == 1u) {
+        return false;
+    }
+    context.pushError(GL_INVALID_ENUM, functionName,
+                      "pname takes four values: use the vector form");
+    return true;
+}
+
 std::size_t appglExtDsaTexEnvElementCount(GLenum pname) {
     return pname == GL_TEXTURE_ENV_COLOR ? 4u : 1u;
 }
@@ -2599,12 +2616,20 @@ extern "C" void APIENTRY glTextureParameterfEXT(GLuint texture,
             [texture, target, pname, param](appgl::GLContext& replayCtx) {
                 appglWithTextureBinding(replayCtx, texture, target,
                     "glTextureParameterfEXT",
-                    [&]() { (void)replayCtx.texParameterFloat(target, pname, &param); });
+                    [&]() {
+                        if (!appglExtDsaScalarTexParameterRefused(replayCtx, pname, "glTextureParameterfEXT")) {
+                            (void)replayCtx.texParameterFloat(target, pname, &param);
+                        }
+                    });
             })) {
         return;
     }
     appglWithTextureBinding(*ctx, texture, target, "glTextureParameterfEXT",
-        [&]() { (void)ctx->texParameterFloat(target, pname, &param); });
+        [&]() {
+            if (!appglExtDsaScalarTexParameterRefused(*ctx, pname, "glTextureParameterfEXT")) {
+                (void)ctx->texParameterFloat(target, pname, &param);
+            }
+        });
 }
 
 extern "C" void APIENTRY glTextureParameterfvEXT(GLuint texture,
@@ -2639,12 +2664,20 @@ extern "C" void APIENTRY glTextureParameteriEXT(GLuint texture,
             [texture, target, pname, param](appgl::GLContext& replayCtx) {
                 appglWithTextureBinding(replayCtx, texture, target,
                     "glTextureParameteriEXT",
-                    [&]() { (void)replayCtx.texParameterInteger(target, pname, &param); });
+                    [&]() {
+                        if (!appglExtDsaScalarTexParameterRefused(replayCtx, pname, "glTextureParameteriEXT")) {
+                            (void)replayCtx.texParameterInteger(target, pname, &param);
+                        }
+                    });
             })) {
         return;
     }
     appglWithTextureBinding(*ctx, texture, target, "glTextureParameteriEXT",
-        [&]() { (void)ctx->texParameterInteger(target, pname, &param); });
+        [&]() {
+            if (!appglExtDsaScalarTexParameterRefused(*ctx, pname, "glTextureParameteriEXT")) {
+                (void)ctx->texParameterInteger(target, pname, &param);
+            }
+        });
 }
 
 extern "C" void APIENTRY glTextureParameterivEXT(GLuint texture,
@@ -3314,13 +3347,17 @@ extern "C" void APIENTRY glMultiTexParameterfEXT(GLenum texunit,
     if (ctx->recordDisplayListCallback(
             [=](appgl::GLContext& replayCtx) {
                 appglWithActiveTexture(replayCtx, texunit, [&]() {
-                    (void)replayCtx.texParameterFloat(target, pname, &param);
+                    if (!appglExtDsaScalarTexParameterRefused(replayCtx, pname, "glMultiTexParameterfEXT")) {
+                        (void)replayCtx.texParameterFloat(target, pname, &param);
+                    }
                 });
             })) {
         return;
     }
     appglWithActiveTexture(*ctx, texunit, [&]() {
-        (void)ctx->texParameterFloat(target, pname, &param);
+        if (!appglExtDsaScalarTexParameterRefused(*ctx, pname, "glMultiTexParameterfEXT")) {
+            (void)ctx->texParameterFloat(target, pname, &param);
+        }
     });
 }
 
@@ -3357,13 +3394,17 @@ extern "C" void APIENTRY glMultiTexParameteriEXT(GLenum texunit,
     if (ctx->recordDisplayListCallback(
             [=](appgl::GLContext& replayCtx) {
                 appglWithActiveTexture(replayCtx, texunit, [&]() {
-                    (void)replayCtx.texParameterInteger(target, pname, &param);
+                    if (!appglExtDsaScalarTexParameterRefused(replayCtx, pname, "glMultiTexParameteriEXT")) {
+                        (void)replayCtx.texParameterInteger(target, pname, &param);
+                    }
                 });
             })) {
         return;
     }
     appglWithActiveTexture(*ctx, texunit, [&]() {
-        (void)ctx->texParameterInteger(target, pname, &param);
+        if (!appglExtDsaScalarTexParameterRefused(*ctx, pname, "glMultiTexParameteriEXT")) {
+            (void)ctx->texParameterInteger(target, pname, &param);
+        }
     });
 }
 
