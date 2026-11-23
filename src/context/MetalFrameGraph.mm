@@ -48518,8 +48518,14 @@ private:
         }
         // Half of the engage-only-while-disabled guarantee: this descriptor
         // is shared by clears, blits and resolves, so any collapsed sample
-        // positions from a previous user must never leak forward.
-        [reusablePassDescriptor setSamplePositions:nullptr count:0];
+        // positions from a previous user must never leak forward. Metal
+        // drops a descriptor's custom positions only when it is handed an
+        // array with a count of zero: given no array, it returns before it
+        // records the count and the positions stay, and every later pass
+        // built here would rasterize at them instead of the default
+        // locations (or carry them into a pass of another sample count).
+        static const MTLSamplePosition kNoSamplePositions[1] = {{0.5f, 0.5f}};
+        [reusablePassDescriptor setSamplePositions:kNoSamplePositions count:0];
         for (NSUInteger i = 0; i < 8; ++i) {
             MTLRenderPassColorAttachmentDescriptor* color =
                 reusablePassDescriptor.colorAttachments[i];
