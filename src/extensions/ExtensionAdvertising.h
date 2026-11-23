@@ -435,6 +435,18 @@ bool arbPointSpriteRequested();
 // True unless APPGL_ADVERTISE_ARB_POINT_PARAMETERS=0.
 bool arbPointParametersRequested();
 
+// GL_NV_texture_env_combine4: the COMBINE4_NV texture function of a
+// texture environment, Arg0 * Arg1 + Arg2 * Arg3 for ADD and the same less
+// 0.5 for ADD_SIGNED, its fourth argument's source and operand
+// (SOURCE3_RGB_NV, SOURCE3_ALPHA_NV, OPERAND3_RGB_NV, OPERAND3_ALPHA_NV), and
+// ZERO as a source of every argument of COMBINE and COMBINE4_NV, in a
+// context of the compatibility profile. While it is false the name is not
+// advertised, its shading-language macro is undefined and its directive
+// unknown, and the texture environment commands refuse COMBINE4_NV, the
+// four names and the ZERO source with INVALID_ENUM.
+// False unless APPGL_ADVERTISE_NV_TEXTURE_ENV_COMBINE4=1.
+bool nvTextureEnvCombine4Requested();
+
 // GL_EXT_texture_lod_bias: the level-of-detail bias of a texture unit
 // (TEXTURE_FILTER_CONTROL, GL 4.6 compatibility sections 8.14.1 and
 // 16.1) and MAX_TEXTURE_LOD_BIAS, under the extension's name in a

@@ -30140,6 +30140,68 @@ static float appgl_immediate_apply_combine_alpha(uint combine,
     }
 }
 
+// The COMBINE4_NV texture function (NV_texture_env_combine4, its additions
+// to section 3.8.9 of GL 1.2): ADD is Arg0 * Arg1 + Arg2 * Arg3 and
+// ADD_SIGNED the same less 0.5, for the RGB and the alpha function each;
+// the four arguments are taken as COMBINE takes its three (tables 3.22 and
+// 3.23 of the extension), a ZERO source giving 0. The results are
+// multiplied by RGB_SCALE and ALPHA_SCALE and clamped to [0, 1]. A function
+// other than ADD and ADD_SIGNED is undefined there; it is computed as
+// COMBINE computes it, from the first three arguments.
+static float4 appgl_immediate_combine4(float4 color,
+                                       float4 primary,
+                                       float4 combineSample,
+                                       float4 unitSample0,
+                                       float4 unitSample1,
+                                       AppGLImmediateStage stage) {
+    constexpr uint kAdd = 0x0104u;
+    constexpr uint kAddSigned = 0x8574u;
+    constexpr uint kDot3RGBA = 0x86AFu;
+    const uint rgbSource[4] = {stage.sourceRGB0, stage.sourceRGB1,
+                               stage.sourceRGB2, stage.sourceRGB3};
+    const uint rgbOperand[4] = {stage.operandRGB0, stage.operandRGB1,
+                                stage.operandRGB2, stage.operandRGB3};
+    const uint alphaSource[4] = {stage.sourceAlpha0, stage.sourceAlpha1,
+                                 stage.sourceAlpha2, stage.sourceAlpha3};
+    const uint alphaOperand[4] = {stage.operandAlpha0, stage.operandAlpha1,
+                                  stage.operandAlpha2, stage.operandAlpha3};
+    float3 rgb[4];
+    float alpha[4];
+    for (uint n = 0u; n < 4u; ++n) {
+        rgb[n] = appgl_immediate_combine_rgb_operand(
+            rgbOperand[n],
+            appgl_immediate_combine_source(rgbSource[n], primary, color,
+                                           combineSample, unitSample0,
+                                           unitSample1, stage));
+        alpha[n] = appgl_immediate_combine_alpha_operand(
+            alphaOperand[n],
+            appgl_immediate_combine_source(alphaSource[n], primary, color,
+                                           combineSample, unitSample0,
+                                           unitSample1, stage));
+    }
+    float4 combined;
+    if (stage.combineRGB == kAdd || stage.combineRGB == kAddSigned) {
+        combined.rgb = rgb[0] * rgb[1] + rgb[2] * rgb[3] -
+            (stage.combineRGB == kAddSigned ? 0.5f : 0.0f);
+    } else {
+        combined.rgb = appgl_immediate_apply_combine_rgb(
+            stage.combineRGB, rgb[0], rgb[1], rgb[2]);
+    }
+    if (stage.combineAlpha == kAdd || stage.combineAlpha == kAddSigned) {
+        combined.a = alpha[0] * alpha[1] + alpha[2] * alpha[3] -
+            (stage.combineAlpha == kAddSigned ? 0.5f : 0.0f);
+    } else {
+        combined.a = appgl_immediate_apply_combine_alpha(
+            stage.combineAlpha, alpha[0], alpha[1], alpha[2]);
+    }
+    if (stage.combineRGB == kDot3RGBA) {
+        combined.a = combined.r;
+    }
+    combined.rgb *= stage.rgbScale;
+    combined.a *= stage.alphaScale;
+    return clamp(combined, 0.0f, 1.0f);
+}
+
 // One texture unit's texture function (GL 4.6 compatibility section 16.1).
 // `color` is the result of the previous unit and `primary` the fragment's
 // colour before any unit; `unitSample0` and `unitSample1` are the texture
@@ -30164,6 +30226,13 @@ static float4 appgl_immediate_finish_sample(float4 color,
     constexpr uint kBaseRGBA = 6u;
     const float lum = sample.r;
     const float texAlpha = sample.a;
+    constexpr uint kEnvCombine4 = 0x8503u;
+    if (stage.envMode == kEnvCombine4) {
+        return appgl_immediate_combine4(
+            color, primary,
+            appgl_immediate_expand_combine_sample(sample, stage),
+            unitSample0, unitSample1, stage);
+    }
     if (stage.envMode == kEnvCombine) {
         const float4 combineSample =
             appgl_immediate_expand_combine_sample(sample, stage);

@@ -1994,6 +1994,12 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
         pushError(GL_INVALID_ENUM, "glTexEnv", "target is invalid");
         return;
     }
+    // NV_texture_env_combine4, while its flag is on: the COMBINE4_NV
+    // function, the fourth argument's source and operand, and ZERO as the
+    // source of any argument, of COMBINE as of COMBINE4_NV (the extension's
+    // modifications to EXT_texture_env_combine: "All params specified by
+    // Table 3.22 and Table 3.23 are valid").
+    const bool combine4 = extensions::nvTextureEnvCombine4Requested();
     const GLenum enumValue = static_cast<GLenum>(params[0]);
     auto setCombineMode = [&](GLenum& dst) {
         switch (enumValue) {
@@ -2019,7 +2025,8 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
             enumValue == GL_PRIMARY_COLOR ||
             enumValue == GL_PREVIOUS ||
             (enumValue >= GL_TEXTURE0 &&
-             enumValue < GL_TEXTURE0 + MatrixStateMirror::kMaxTextureUnits)) {
+             enumValue < GL_TEXTURE0 + MatrixStateMirror::kMaxTextureUnits) ||
+            (enumValue == GL_ZERO && combine4)) {
             dst[index] = enumValue;
             return true;
         }
@@ -2067,6 +2074,15 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
                 case GL_COMBINE:
                     env.mode = enumValue;
                     syncActiveEnv();
+                    return;
+                case GL_COMBINE4_NV:
+                    if (combine4) {
+                        env.mode = enumValue;
+                        syncActiveEnv();
+                        return;
+                    }
+                    pushError(GL_INVALID_ENUM, "glTexEnv",
+                              "texture env mode is invalid");
                     return;
                 default:
                     pushError(GL_INVALID_ENUM, "glTexEnv",
@@ -2127,6 +2143,33 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
         case GL_OPERAND2_ALPHA:
             if (setOperandAlpha(env.operandAlpha, 2u)) syncActiveEnv();
             return;
+        case GL_SOURCE3_RGB_NV:
+        case GL_SOURCE3_ALPHA_NV:
+        case GL_OPERAND3_RGB_NV:
+        case GL_OPERAND3_ALPHA_NV: {
+            if (!combine4) {
+                pushError(GL_INVALID_ENUM, "glTexEnv", "pname is invalid");
+                return;
+            }
+            // The fourth argument takes the values the first three take
+            // (the extension's Errors section).
+            std::array<GLenum, 3> value = {};
+            const bool accepted =
+                (pname == GL_SOURCE3_RGB_NV || pname == GL_SOURCE3_ALPHA_NV)
+                    ? setSource(value, 0u)
+                    : (pname == GL_OPERAND3_RGB_NV ? setOperandRGB(value, 0u)
+                                                   : setOperandAlpha(value, 0u));
+            if (!accepted) {
+                return;
+            }
+            GLenum& dst = pname == GL_SOURCE3_RGB_NV ? env.extension.sourceRGB3
+                : pname == GL_SOURCE3_ALPHA_NV       ? env.extension.sourceAlpha3
+                : pname == GL_OPERAND3_RGB_NV        ? env.extension.operandRGB3
+                                                     : env.extension.operandAlpha3;
+            dst = value[0];
+            syncActiveEnv();
+            return;
+        }
         case GL_TEXTURE_ENV_COLOR:
             env.color[0] = params[0];
             env.color[1] = params[1];
@@ -2215,6 +2258,21 @@ bool GLContext::getTexEnvFloatCompat(GLenum target, GLenum pname, GLfloat* param
         case GL_OPERAND0_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[0]); return true;
         case GL_OPERAND1_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[1]); return true;
         case GL_OPERAND2_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[2]); return true;
+        // NV_texture_env_combine4's fourth argument, while its flag is on.
+        case GL_SOURCE3_RGB_NV:
+        case GL_SOURCE3_ALPHA_NV:
+        case GL_OPERAND3_RGB_NV:
+        case GL_OPERAND3_ALPHA_NV:
+            if (!extensions::nvTextureEnvCombine4Requested()) {
+                pushError(GL_INVALID_ENUM, "glGetTexEnv", "pname is invalid");
+                return false;
+            }
+            params[0] = static_cast<GLfloat>(
+                pname == GL_SOURCE3_RGB_NV ? env.extension.sourceRGB3
+                : pname == GL_SOURCE3_ALPHA_NV ? env.extension.sourceAlpha3
+                : pname == GL_OPERAND3_RGB_NV ? env.extension.operandRGB3
+                                              : env.extension.operandAlpha3);
+            return true;
         case GL_RGB_SCALE: params[0] = env.rgbScale; return true;
         case GL_ALPHA_SCALE: params[0] = env.alphaScale; return true;
         case GL_TEXTURE_ENV_COLOR:

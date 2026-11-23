@@ -521,6 +521,11 @@ void seedBaseExtensions(RegistryState& state) {
         // and automatic mipmap generation (the GENERATE_MIPMAP parameter).
         state.activeExtensions.push_back("GL_EXT_texture_env_combine");
         state.activeExtensions.push_back("GL_SGIS_generate_mipmap");
+        // The COMBINE4_NV texture function of a texture environment, while
+        // its flag is on.
+        if (nvTextureEnvCombine4Requested()) {
+            state.activeExtensions.push_back("GL_NV_texture_env_combine4");
+        }
         // The stencil operations INCR_WRAP and DECR_WRAP under their EXT
         // name: core from GL 1.4 (GL 4.6 compatibility section 17.3.3)
         // and implemented wherever the stencil test is.

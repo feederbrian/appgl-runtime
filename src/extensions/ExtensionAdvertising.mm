@@ -989,6 +989,13 @@ bool arbPointParametersRequested() {
     return enabled;
 }
 
+bool nvTextureEnvCombine4Requested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-texture-env-combine4", {},
+        {"APPGL_ADVERTISE_NV_TEXTURE_ENV_COMBINE4"}, false);
+    return enabled;
+}
+
 bool extTextureSRGBDecodeRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-texture-srgb-decode", {},
