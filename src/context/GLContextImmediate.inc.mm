@@ -5416,10 +5416,12 @@ void GLContext::setMaterialFloatCompat(GLenum face, GLenum pname, const GLfloat*
         command.kind = Impl::DisplayListCommand::Kind::Material;
         command.enumValue = face;
         command.enumValue2 = pname;
-        command.values[0] = params[0];
-        command.values[1] = params[1];
-        command.values[2] = params[2];
-        command.values[3] = params[3];
+        // Table 12.2: SHININESS has one value, the colours four. Only the
+        // values the parameter has are read from params.
+        const std::size_t count = pname == GL_SHININESS ? 1u : 4u;
+        for (std::size_t k = 0; k < count; ++k) {
+            command.values[k] = params[k];
+        }
         impl_->displayLists.compileCommands.push_back(command);
         if (!impl_->displayLists.compileAndExecute) {
             return;

@@ -163,6 +163,36 @@
 #ifndef GL_LIGHT_MODEL_AMBIENT
 #define GL_LIGHT_MODEL_AMBIENT 0x0B53
 #endif
+#ifndef GL_LIGHT_MODEL_LOCAL_VIEWER
+#define GL_LIGHT_MODEL_LOCAL_VIEWER 0x0B51
+#endif
+#ifndef GL_LIGHT_MODEL_COLOR_CONTROL
+#define GL_LIGHT_MODEL_COLOR_CONTROL 0x81F8
+#endif
+#ifndef GL_EMISSION
+#define GL_EMISSION 0x1600
+#endif
+#ifndef GL_SHININESS
+#define GL_SHININESS 0x1601
+#endif
+#ifndef GL_COLOR_INDEXES
+#define GL_COLOR_INDEXES 0x1603
+#endif
+#ifndef GL_SPOT_EXPONENT
+#define GL_SPOT_EXPONENT 0x1205
+#endif
+#ifndef GL_SPOT_CUTOFF
+#define GL_SPOT_CUTOFF 0x1206
+#endif
+#ifndef GL_CONSTANT_ATTENUATION
+#define GL_CONSTANT_ATTENUATION 0x1207
+#endif
+#ifndef GL_LINEAR_ATTENUATION
+#define GL_LINEAR_ATTENUATION 0x1208
+#endif
+#ifndef GL_QUADRATIC_ATTENUATION
+#define GL_QUADRATIC_ATTENUATION 0x1209
+#endif
 #ifndef GL_CLIP_PLANE0
 #define GL_CLIP_PLANE0 0x3000
 #endif
@@ -1196,6 +1226,64 @@ extern "C" void APIENTRY glGetnPolygonStipple(GLsizei bufSize, GLubyte* pattern)
 
 // ── Fixed-function material state ───────────────────────────────────
 
+namespace {
+
+// GL 4.6 compatibility section 12.2.2, table 12.2: the number of values of
+// each lighting parameter. A vector command reads exactly that many values
+// from its pointer; a name the table does not list reads none, and the
+// command refuses it.
+std::size_t appglMaterialParameterValueCount(GLenum pname) {
+    switch (pname) {
+        case GL_AMBIENT:
+        case GL_DIFFUSE:
+        case GL_AMBIENT_AND_DIFFUSE:
+        case GL_SPECULAR:
+        case GL_EMISSION:
+            return 4;
+        case GL_COLOR_INDEXES:
+            return 3;
+        case GL_SHININESS:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+std::size_t appglLightParameterValueCount(GLenum pname) {
+    switch (pname) {
+        case GL_AMBIENT:
+        case GL_DIFFUSE:
+        case GL_SPECULAR:
+        case GL_POSITION:
+            return 4;
+        case GL_SPOT_DIRECTION:
+            return 3;
+        case GL_SPOT_EXPONENT:
+        case GL_SPOT_CUTOFF:
+        case GL_CONSTANT_ATTENUATION:
+        case GL_LINEAR_ATTENUATION:
+        case GL_QUADRATIC_ATTENUATION:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+std::size_t appglLightModelParameterValueCount(GLenum pname) {
+    switch (pname) {
+        case GL_LIGHT_MODEL_AMBIENT:
+            return 4;
+        case GL_LIGHT_MODEL_LOCAL_VIEWER:
+        case GL_LIGHT_MODEL_TWO_SIDE:
+        case GL_LIGHT_MODEL_COLOR_CONTROL:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+}  // namespace
+
 extern "C" void APIENTRY glColorMaterial(GLenum face, GLenum mode) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {
@@ -1213,19 +1301,22 @@ extern "C" void APIENTRY glMaterialfv(GLenum face, GLenum pname, const GLfloat* 
 }
 
 extern "C" void APIENTRY glMaterialf(GLenum face, GLenum pname, GLfloat param) {
-    glMaterialfv(face, pname, &param);
+    // The vector command reads as many values as the parameter has, so it
+    // is given four copies of the one value, as glMateriali gives it: never
+    // the memory past the value.
+    const GLfloat values[4] = {param, param, param, param};
+    glMaterialfv(face, pname, values);
 }
 
 extern "C" void APIENTRY glMaterialiv(GLenum face, GLenum pname, const GLint* params) {
     if (params == nullptr) {
         return;
     }
-    const GLfloat converted[4] = {
-        static_cast<GLfloat>(params[0]),
-        static_cast<GLfloat>(params[1]),
-        static_cast<GLfloat>(params[2]),
-        static_cast<GLfloat>(params[3]),
-    };
+    GLfloat converted[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const std::size_t count = appglMaterialParameterValueCount(pname);
+    for (std::size_t i = 0; i < count; ++i) {
+        converted[i] = static_cast<GLfloat>(params[i]);
+    }
     glMaterialfv(face, pname, converted);
 }
 
@@ -2302,21 +2393,13 @@ extern "C" void APIENTRY glLightiv(GLenum light, GLenum pname, const GLint* para
     if (params == nullptr) {
         return;
     }
-    if (pname != GL_AMBIENT &&
-        pname != GL_DIFFUSE &&
-        pname != GL_SPECULAR &&
-        pname != GL_POSITION &&
-        pname != GL_SPOT_DIRECTION) {
-        const GLfloat value = static_cast<GLfloat>(params[0]);
-        glLightfv(light, pname, &value);
-        return;
+    // Only the values the parameter has are read: three for the spot
+    // direction, four for the colours and the position, one otherwise.
+    GLfloat values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const std::size_t count = appglLightParameterValueCount(pname);
+    for (std::size_t i = 0; i < count; ++i) {
+        values[i] = static_cast<GLfloat>(params[i]);
     }
-    const GLfloat values[4] = {
-        static_cast<GLfloat>(params[0]),
-        static_cast<GLfloat>(params[1]),
-        static_cast<GLfloat>(params[2]),
-        static_cast<GLfloat>(params[3]),
-    };
     glLightfv(light, pname, values);
 }
 
@@ -5640,21 +5723,20 @@ extern "C" void APIENTRY glLightModeliv(GLenum pname, const GLint* params) {
     if (params == nullptr) {
         return;
     }
-    if (pname == GL_LIGHT_MODEL_TWO_SIDE) {
-        const GLfloat value = static_cast<GLfloat>(params[0]);
-        glLightModelfv(pname, &value);
-        return;
+    // Only the values the parameter has are read: four for the ambient
+    // colour, one otherwise.
+    GLfloat values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const std::size_t count = appglLightModelParameterValueCount(pname);
+    for (std::size_t i = 0; i < count; ++i) {
+        values[i] = static_cast<GLfloat>(params[i]);
     }
-    const GLfloat values[4] = {
-        static_cast<GLfloat>(params[0]),
-        static_cast<GLfloat>(params[1]),
-        static_cast<GLfloat>(params[2]),
-        static_cast<GLfloat>(params[3]),
-    };
     glLightModelfv(pname, values);
 }
 
 extern "C" void APIENTRY glLightModeli(GLenum pname, GLint param) {
+    // Four copies of the one value, as glLightModelf gives them: the vector
+    // command never reads past it.
     const GLfloat value = static_cast<GLfloat>(param);
-    glLightModelfv(pname, &value);
+    const GLfloat values[4] = {value, value, value, value};
+    glLightModelfv(pname, values);
 }
