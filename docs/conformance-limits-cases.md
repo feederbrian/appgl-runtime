@@ -29,7 +29,7 @@ Measured 2026-09-01. Test names are Piglit labels; the suite is given per row gr
 - [W04 — Sixty-four-bit values across a Metal stage boundary](#w04-sixty-four-bit-values-across-a-metal-stage-boundary) · 280 tests
 - [W19 — Bindless images over Tier 1 argument buffers](#w19-bindless-images-over-tier-1-argument-buffers) · 50 tests
 - [W16 — Rasteriser coverage control Metal does not expose](#w16-rasteriser-coverage-control-metal-does-not-expose) · 10 tests
-- [W12 — Compressed formats with no Metal pixel format](#w12-compressed-formats-with-no-metal-pixel-format) · 7 tests
+- [W12 — Compressed formats with no Metal pixel format](#w12-compressed-formats-with-no-metal-pixel-format) · 4 tests
 - [W18 — Derivatives inside a Metal kernel function](#w18-derivatives-inside-a-metal-kernel-function) · 6 tests
 - [W11 — Host-OS object interop with no macOS import path](#w11-host-os-object-interop-with-no-macos-import-path) · 2 tests
 - [W06 — The numeric envelope of the double-float transport](#w06-the-numeric-envelope-of-the-double-float-transport) · 1 tests
@@ -2656,43 +2656,40 @@ spec@intel_conservative_rasterization@compiler@post_depth_coverage.gl.vert
 ## W12 — Compressed formats with no Metal pixel format
 
 **Class:** combination  
-**Gate:** Neither format exists in Metal's pixel-format enumeration: zero of the enumerated cases match the 3dfx family, and the ASTC entries are exhaustively two-dimensional block footprints from 4x4 to 12x12 with no volumetric block. Software half: unlike the other compressed families, neither can fall back onto an existing Metal block format, so each would need a complete codec written from scratch.  
-**Tests affected:** 7
+**Gate:** The 3dfx format does not exist in Metal's pixel-format enumeration: zero of the enumerated cases match the 3dfx family. Software half: unlike the other compressed families, it cannot fall back onto an existing Metal block format, so it would need a complete codec written from scratch.  
+**Tests affected:** 4
 
-Compressed-format coverage is otherwise a success story in this catalog — the BC families, ETC2 and EAC, ASTC's two-dimensional footprints and the luminance-alpha variants either work today or are tractable format-table entries. These seven rows are the residue where the borrowing trick does not apply.
+Compressed-format coverage is otherwise a success story in this catalog — the BC families, ETC2 and EAC, ASTC's two-dimensional footprints and the luminance-alpha variants either work today or are tractable format-table entries. These four rows are the residue where the borrowing trick does not apply.
 
-The 3dfx format has no Metal pixel format and no block layout close enough to reinterpret, so serving four rows would mean vendoring or writing a complete encoder and decoder for a format with two block geometries. The volumetric ASTC rows are a different shape: two-dimensional ASTC is fully present and the GPU decodes it in fixed-function hardware, but the test sweeps three-dimensional block dimensions from 3x3x3 through 6x6x6, and no volumetric footprint appears anywhere in the enumeration. The only remaining route is CPU decompression, which defeats the purpose of a compressed format and would break the compressed-image round trip.
+The 3dfx format has no Metal pixel format and no block layout close enough to reinterpret, so serving its four rows would mean writing a decoder for a format with two block geometries and, because its tests also upload uncompressed images in the format and read the blocks back, an encoder as well.
 
-Both reopen conditions are verifiable by re-enumerating Metal's pixel formats rather than by re-reading release notes, which is the right discipline for a claim of this shape.
+The reopen condition on Metal is verifiable by re-enumerating Metal's pixel formats rather than by re-reading release notes, which is the right discipline for a claim of this shape.
+
+**Correction to the earlier entry.** It also counted the three volumetric ASTC tests, which are no longer behind this wall. The ASTC formats of three-dimensional blocks (OES_texture_compression_astc, 3x3x3 through 6x6x6) are now decoded on the GPU when an image is specified, by a compute kernel written from the format's own specification (appendix C.2 of the extension). That route is neither of the two the entry named: no Metal pixel format holds the blocks, and no codec is vendored. Nor is it the CPU decompression the entry set aside: the decode runs on the GPU, once for each image specified, and the round trip is kept, because each level keeps the blocks it was given, which GetCompressedTexImage returns, beside the decoded texels the sampler reads (RGBA16Float, or RGBA8Unorm_sRGB for the sRGB formats). The decode follows the LDR profile, as the two-dimensional formats do here: HDR content decodes to the error colour. The extension's name is not offered by default, because a desktop context does not list OES names; an application asks for it with the advertise-oes-texture-compression-astc option or APPGL_ADVERTISE_OES_TEXTURE_COMPRESSION_ASTC=1, and the three tests run with it.
 
 **Evidence**
 
 - Metal pixel-format enumeration: zero of the enumerated cases match the 3dfx family; BC1 through BC7, ETC2, EAC, ASTC and PVRTC are all present as positive controls
-- Metal pixel-format enumeration: the complete compressed ASTC list is 4x4 through 12x12 in sRGB, LDR and HDR — every footprint two-dimensional
-- specs/piglit/tests/spec/oes_texture_compression_astc/oes_compressed_astc-miptree-3d.c:225-235 — the block dimension list runs 3x3x3 through 6x6x6
-- src/caps/GLCapabilities.mm — no format-table entry can be constructed for either family because there is no target Metal format
+- src/caps/GLCapabilities.mm — no format-table entry can be constructed for the 3dfx family because there is no target Metal format
 
 **Apple documentation**
 
 - metal/MTLPixelFormat.md
 - metal/MTLPixelFormat.md:167-196
 
-**Re-opens when:** Re-open only if Metal adds the 3dfx format or volumetric ASTC pixel formats — verify by re-listing the pixel-format enumeration, not by reading release notes — or if a licence-compatible codec is vendored for an unrelated reason.
+**Re-opens when:** Re-open if Metal adds the 3dfx format — verify by re-listing the pixel-format enumeration, not by reading release notes — or when the format is given the route the volumetric ASTC formats now take: a decode on the GPU when an image is specified, with an encoder for the uncompressed uploads its tests make.
 
 <details>
-<summary>All 7 affected tests</summary>
+<summary>All 4 affected tests</summary>
 
 
-*Piglit OpenGL — 7*
+*OpenGL — 4*
 
 ```
 spec@3dfx_texture_compression_fxt1@compressedteximage gl_compressed_rgb_fxt1_3dfx
 spec@3dfx_texture_compression_fxt1@compressedteximage gl_compressed_rgba_fxt1_3dfx
 spec@3dfx_texture_compression_fxt1@fbo-generatemipmap-formats
 spec@3dfx_texture_compression_fxt1@fxt1-teximage
-spec@oes_texture_compression_astc@miptree-3d-gl hdr
-spec@oes_texture_compression_astc@miptree-3d-gl ldr
-spec@oes_texture_compression_astc@miptree-3d-gl srgb
 ```
 
 </details>

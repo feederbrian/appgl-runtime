@@ -1107,6 +1107,13 @@ bool khrTextureCompressionAstcSliced3dRequested() {
     return enabled;
 }
 
+bool oesTextureCompressionAstcRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-oes-texture-compression-astc", {},
+        {"APPGL_ADVERTISE_OES_TEXTURE_COMPRESSION_ASTC"}, false);
+    return enabled;
+}
+
 bool extTextureSrgbR8Requested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-texture-srgb-r8", {},

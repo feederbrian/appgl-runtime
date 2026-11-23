@@ -156,6 +156,15 @@ bool extDepthBoundsTestRequested();
 // and an ASTC image of TEXTURE_3D is refused with INVALID_OPERATION.
 bool khrTextureCompressionAstcSliced3dRequested();
 
+// GL_OES_texture_compression_astc: the ASTC formats of three-dimensional
+// blocks (3x3x3 to 6x6x6), decoded on the GPU when an image is specified,
+// beside the LDR profile, for TEXTURE_3D. False unless
+// APPGL_ADVERTISE_OES_TEXTURE_COMPRESSION_ASTC=1: a desktop context does
+// not list OES names. While it is false the name is not advertised and the
+// twenty formats are unknown to every entry point; the extension has no
+// shading-language part.
+bool oesTextureCompressionAstcRequested();
+
 // GL_EXT_texture_sRGB_R8 and GL_EXT_texture_sRGB_RG8: the internal formats
 // SR8_EXT and SRG8_EXT, 8-bit red and red-green components encoded in the
 // sRGB color space and decoded when sampled (GL 4.6 section 8.24), for

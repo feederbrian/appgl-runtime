@@ -136,6 +136,18 @@ bool isASTCSliced3dAvailable(ExtensionContext& ctx) {
     return [device supportsFamily:MTLGPUFamilyApple3];
 }
 
+// GL_OES_texture_compression_astc: the ASTC formats of three-dimensional
+// blocks. Metal has no pixel format for them: an image is decoded on the
+// GPU when it is specified (AstcVolumeDecode.h). Offered beside the LDR
+// profile while its flag is on; off by default.
+const char* astcVolumeExtensionString() {
+    return "GL_OES_texture_compression_astc";
+}
+
+bool isASTCVolumeAvailable(ExtensionContext& ctx) {
+    return oesTextureCompressionAstcRequested() && isASTCLDRAvailable(ctx);
+}
+
 struct CompressionExtensionRegistrar {
     CompressionExtensionRegistrar() {
         ExtensionRegistry::registerModule({
@@ -160,6 +172,15 @@ struct CompressionExtensionRegistrar {
             "texture_compression_astc_sliced_3d",
             astcSliced3dExtensionString,
             isASTCSliced3dAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+        ExtensionRegistry::registerModule({
+            "texture_compression_astc_volume",
+            astcVolumeExtensionString,
+            isASTCVolumeAvailable,
             nullptr,
             nullptr,
             {},

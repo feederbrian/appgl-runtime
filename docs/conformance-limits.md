@@ -28,14 +28,14 @@ So the three categories that matter are:
 
 ## The walls
 
-2,089 of the 10,217 non-passing rows are blocked by 16 distinct walls. Grouped by what is actually in the way:
+2,086 of the 10,217 non-passing rows are blocked by 16 distinct walls. Grouped by what is actually in the way:
 
 | Class | Rows | What it means |
 |---|---:|---|
 | hardware-gated | 714 | The GPU silicon in this machine cannot do it. Measured against the device, not inferred from documentation. |
 | platform-gated | 10 | macOS, Metal, or the window system forbids it, independently of what the GPU could do. |
 | software-gated | 1,009 | Nothing physical is in the way. The machinery is absent, incomplete, or blocked by a design invariant inside AppGL or a vendored dependency. |
-| combination | 356 | More than one wall applies; each is named in the entry. |
+| combination | 353 | More than one wall applies; each is named in the entry. |
 
 | # | Wall | Class | Rows | Re-opens when |
 |---|---|---|---:|---|
@@ -50,8 +50,8 @@ So the three categories that matter are:
 | W15 | [Features absent from every layer of the stack](conformance-limits-cases.md#w15-features-absent-from-every-layer-of-the-stack) | software-gated | 22 | Re-open per member. Samples-identical: only if upstream glslang gains the builtin, making the fork change a rebase rather than an invention, or if the negated-require rows leave the scored population. Variable compute group size: only after compute shader and atomic counters are both advertised and green, then re-derive the population. Pinned memory: if a no-copy client-storage buffer path is built for any other reason. |
 | W09 | [Features with no expressible Metal counterpart](conformance-limits-cases.md#w09-features-with-no-expressible-metal-counterpart) | platform-gated | 10 | Re-open per feature: if a Metal release adds a third triangle fill mode member; if the Metal Standard Library gains a clock or timestamp intrinsic, verified by re-running the clock probe until it reports advancing counters like its control; or if Metal gains a per-primitive viewport mask output. |
 | W16 | [Rasteriser coverage control Metal does not expose](conformance-limits-cases.md#w16-rasteriser-coverage-control-metal-does-not-expose) | combination | 10 | Re-open the conservative-rasterisation rows only if Metal adds a conservative rasterisation pipeline state; re-test by probing for an inner-coverage fragment attribute alongside the post-depth-coverage positive control. Re-open the dither rows only if Metal gains an explicit alpha-to-coverage dither control. |
-| W12 | [Compressed formats with no Metal pixel format](conformance-limits-cases.md#w12-compressed-formats-with-no-metal-pixel-format) | combination | 7 | Re-open only if Metal adds the 3dfx format or volumetric ASTC pixel formats — verify by re-listing the pixel-format enumeration, not by reading release notes — or if a licence-compatible codec is vendored for an unrelated reason. |
 | W18 | [Derivatives inside a Metal kernel function](conformance-limits-cases.md#w18-derivatives-inside-a-metal-kernel-function) | combination | 6 | Re-open if a Metal release permits derivative intrinsics in kernel functions — re-run the probe and watch that single rejection line — or if SPIRV-Cross gains a compute-derivative emulation over threadgroup memory that AppGL can adopt. |
+| W12 | [Compressed formats with no Metal pixel format](conformance-limits-cases.md#w12-compressed-formats-with-no-metal-pixel-format) | combination | 4 | Re-open if Metal adds the 3dfx format — verify by re-listing the pixel-format enumeration, not by reading release notes — or when the format is given the route the volumetric ASTC formats now take: a decode on the GPU when an image is specified, with an encoder for the uncompressed uploads its tests make. |
 | W02 | [Measured device-capability gaps other than sample count](conformance-limits-cases.md#w02-measured-device-capability-gaps-other-than-sample-count) | hardware-gated | 2 | Re-run the depth-bounds probe under the Metal validation layer on the target GPU; re-open if the unsupported-device assertion stops firing and the functional cases discard as specified. For ASTC, re-open only if a per-texel dump shows the delta is not confined to edge and void-extent texels, or exceeds one sRGB code at the source. |
 | W11 | [Host-OS object interop with no macOS import path](conformance-limits-cases.md#w11-host-os-object-interop-with-no-macos-import-path) | combination | 2 | Re-open if either Apple documents a file-descriptor or mach-port import for a shared event, or the project adopts the intra-process shared-event framing and accepts advertising the non-file-descriptor extension alone. |
 | W06 | [The numeric envelope of the double-float transport](conformance-limits-cases.md#w06-the-numeric-envelope-of-the-double-float-transport) | combination | 1 | Re-open only if the double-float carrier is replaced by a full binary64 soft-float, or if Apple ships a Metal data type with binary64 range on this GPU family — watch the Metal data-type enumeration for a double entry. |
