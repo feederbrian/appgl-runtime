@@ -37,6 +37,7 @@ struct AssemblyProgramTarget;
 struct AssemblyDrawPair;
 struct DrawSampleLocations;
 struct WindowRectangles;
+struct ViewportSwizzle;
 enum class BeginEndCommandClass : std::uint8_t;  // AppGLBeginEndCommands.h
 namespace assembly {
 struct StateBinding;
@@ -111,6 +112,17 @@ public:
     // with the box in `box`, -1 after INVALID_VALUE for an index of
     // MAX_WINDOW_RECTANGLES_EXT or more, 0 for any other name.
     int queryWindowRectangleBox(GLenum target, GLuint index, GLint box[4]);
+    // GL_NV_viewport_swizzle: ViewportSwizzleNV (the extension's section
+    // 13.X), placed in a display list under construction; false when it
+    // raised an error. The state (MetalFrameGraph.h ViewportSwizzle) is read
+    // by every route that hands clip coordinates on to clipping.
+    bool setViewportSwizzle(GLuint index, GLenum swizzlex, GLenum swizzley,
+                            GLenum swizzlez, GLenum swizzlew);
+    const ViewportSwizzle& viewportSwizzleState() const;
+    // VIEWPORT_SWIZZLE_{X,Y,Z,W}_NV of viewport `index` while the extension
+    // is advertised: 1 with the value in `value`, -1 after INVALID_VALUE for
+    // an index of MAX_VIEWPORTS or more, 0 for any other name.
+    int queryViewportSwizzle(GLenum target, GLuint index, GLint& value);
     void setDepthRangeIndexed(GLuint index, GLdouble nearVal, GLdouble farVal);
     void setDepthRangeArray(GLuint first, GLsizei count, const GLdouble* v);
     bool queryFloatIndexed(GLenum target, GLuint index, GLfloat* data);

@@ -13841,6 +13841,22 @@ void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint* box
                           "WindowRectanglesEXT sets the window rectangles.");
     }
 }
+// GL_NV_viewport_swizzle: the swizzle of each viewport of the viewport group
+// (GLContextState.inc.mm). appglGetProcAddress resolves the command only while
+// extensions::nvViewportSwizzleRequested() is true; while it is false a call
+// through the exported symbol returns at once.
+void APIENTRY glViewportSwizzleNV(GLuint index, GLenum swizzlex, GLenum swizzley,
+                                  GLenum swizzlez, GLenum swizzlew) {
+    if (!extensions::nvViewportSwizzleRequested()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glViewportSwizzleNV");
+    if (!ctx) return;
+    if (ctx->setViewportSwizzle(index, swizzlex, swizzley, swizzlez, swizzlew)) {
+        markStateFunction(FunctionId::glViewportSwizzleNV,
+                          "ViewportSwizzleNV sets a viewport's swizzle.");
+    }
+}
 // GL_EXT_depth_bounds_test: the bounds of the depth bounds test
 // (GLContextState.inc.mm). appglGetProcAddress resolves the command only
 // while extensions::extDepthBoundsTestRequested() is true; while it is false

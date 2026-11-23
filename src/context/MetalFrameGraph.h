@@ -240,6 +240,74 @@ struct WindowRectangles {
     }
 };
 
+// GL_NV_viewport_swizzle: the swizzle of each viewport (the extension's
+// section 13.X and New State), state of the viewport group. Each primitive
+// sent to viewport v has v's swizzle applied to its clip coordinates, after
+// transform feedback and before clipping and perspective division: component
+// c of the new position is the component that c's value names, negated for a
+// NEGATIVE_* value. A value is held as its token's offset from
+// VIEWPORT_SWIZZLE_POSITIVE_X_NV: twice the index of the component it takes
+// (x 0, y 1, z 2, w 3), plus one when it negates. Every viewport initially
+// takes (POSITIVE_X, POSITIVE_Y, POSITIVE_Z, POSITIVE_W), which changes no
+// position.
+struct ViewportSwizzle {
+    static constexpr std::size_t kViewports = 16;
+    static constexpr std::array<std::uint8_t, 4> kIdentity{0, 2, 4, 6};
+    std::array<std::array<std::uint8_t, 4>, kViewports> codes{};
+
+    ViewportSwizzle() { codes.fill(kIdentity); }
+    // The viewport whose swizzle a primitive takes: an index past the last
+    // viewport, whose viewport transformation section 13.6.1 leaves
+    // undefined, takes the last one, as the vertex functions do.
+    static std::size_t viewportOf(std::size_t viewport) {
+        return std::min(viewport, kViewports - 1);
+    }
+    bool identityAt(std::size_t viewport) const {
+        return codes[viewportOf(viewport)] == kIdentity;
+    }
+    // True when some viewport changes the positions sent to it.
+    bool active() const {
+        for (const auto& c : codes) {
+            if (c != kIdentity) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // True when every viewport takes the same swizzle.
+    bool uniform() const {
+        for (const auto& c : codes) {
+            if (c != codes[0]) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // The clip coordinates `in` as viewport `viewport` swizzles them.
+    void apply(std::size_t viewport, const float in[4], float out[4]) const {
+        const auto& c = codes[viewportOf(viewport)];
+        for (std::size_t k = 0; k < 4; ++k) {
+            const float value = in[c[k] >> 1];
+            out[k] = (c[k] & 1u) != 0 ? -value : value;
+        }
+    }
+    // Viewport `viewport`'s four values packed three bits each, x lowest,
+    // as the vertex functions read them.
+    std::uint32_t word(std::size_t viewport) const {
+        const auto& c = codes[viewportOf(viewport)];
+        return static_cast<std::uint32_t>(c[0]) |
+               (static_cast<std::uint32_t>(c[1]) << 3) |
+               (static_cast<std::uint32_t>(c[2]) << 6) |
+               (static_cast<std::uint32_t>(c[3]) << 9);
+    }
+    bool operator==(const ViewportSwizzle& other) const {
+        return codes == other.codes;
+    }
+    bool operator!=(const ViewportSwizzle& other) const {
+        return !(*this == other);
+    }
+};
+
 // GL_AMD_depth_clamp_separate: with depth clamping enabled at one plane only,
 // a draw's clip mode clamps at both planes and the plane whose clamping is
 // disabled stays clipped, by a clip distance the last vertex processing

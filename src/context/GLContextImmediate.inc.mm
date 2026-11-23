@@ -5124,6 +5124,10 @@ void GLContext::pushAttribCompat(GLbitfield mask) {
         snapshot.hasWindowRectangles = true;
         snapshot.windowRectangles = impl_->windowRectangles;
     }
+    if ((mask & GL_VIEWPORT_BIT) != 0) {
+        snapshot.hasViewportSwizzle = true;
+        snapshot.viewportSwizzle = impl_->viewportSwizzle;
+    }
     if ((mask & (GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT)) != 0) {
         snapshot.hasDepthBoundsTest = true;
         snapshot.depthBoundsTest = impl_->state->isEnabled(GL_DEPTH_BOUNDS_TEST_EXT);
@@ -5193,6 +5197,9 @@ void GLContext::popAttribCompat() {
     }
     if (snapshot.hasWindowRectangles) {
         impl_->windowRectangles = snapshot.windowRectangles;
+    }
+    if (snapshot.hasViewportSwizzle) {
+        impl_->viewportSwizzle = snapshot.viewportSwizzle;
     }
     if (snapshot.hasDepthBoundsTest) {
         setEnabled(GL_DEPTH_BOUNDS_TEST_EXT, snapshot.depthBoundsTest);

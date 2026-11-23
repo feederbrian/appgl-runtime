@@ -935,6 +935,13 @@ bool extWindowRectanglesRequested() {
     return enabled;
 }
 
+bool nvViewportSwizzleRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-viewport-swizzle", {},
+        {"APPGL_ADVERTISE_NV_VIEWPORT_SWIZZLE"}, false);
+    return enabled;
+}
+
 bool nvFogDistanceRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-fog-distance", {}, {"APPGL_ADVERTISE_NV_FOG_DISTANCE"}, true);

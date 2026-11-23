@@ -490,6 +490,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (extWindowRectanglesRequested()) {
         appendExtensionIfMissing(state, "GL_EXT_window_rectangles");
     }
+    // The viewport swizzles of the viewport group, in either profile, while
+    // the flag is on.
+    if (nvViewportSwizzleRequested()) {
+        appendExtensionIfMissing(state, "GL_NV_viewport_swizzle");
+    }
     // The sRGB decode parameter of texture and sampler objects, in either
     // profile, while its flag is on.
     if (extTextureSRGBDecodeRequested()) {

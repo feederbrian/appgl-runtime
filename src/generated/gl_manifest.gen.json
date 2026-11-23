@@ -7413,6 +7413,15 @@
       "firstPassingTestId": "",
       "firstPassingBenchmarkId": "",
       "notes": ""
+    },
+    {
+      "name": "glViewportSwizzleNV",
+      "subsystem": "context and state",
+      "introducedVersion": "GL_NV_viewport_swizzle",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
     }
   ]
 }

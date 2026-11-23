@@ -1357,6 +1357,10 @@ namespace appgl::extensions {
 bool nvPrimitiveRestartAvailable();
 }  // namespace appgl::extensions
 
+namespace appgl::extensions {
+bool nvViewportSwizzleRequested();
+}  // namespace appgl::extensions
+
 namespace {
 
 struct ProcEntry {
@@ -3412,6 +3416,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glVertexAttribL1ui64ARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glVertexAttribL1ui64vARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64vARB), &appgl::extensions::bindlessTextureRequested},
     {"glVertexPointerEXT", reinterpret_cast<AppGLProc>(&::glVertexPointerEXT), &appgl::extensions::extVertexArrayAvailable},
+    {"glViewportSwizzleNV", reinterpret_cast<AppGLProc>(&::glViewportSwizzleNV), &appgl::extensions::nvViewportSwizzleRequested},
     {"glWaitSemaphoreEXT", reinterpret_cast<AppGLProc>(&::glWaitSemaphoreEXT), &appgl::extensions::extSemaphoreRequested},
     {"glWindowRectanglesEXT", reinterpret_cast<AppGLProc>(&::glWindowRectanglesEXT), &appgl::extensions::extWindowRectanglesRequested},
 };

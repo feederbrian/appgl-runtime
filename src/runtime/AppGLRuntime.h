@@ -674,6 +674,9 @@ void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint 
 void APIENTRY glEvaluateDepthValuesARB(void);
 // GL_EXT_window_rectangles (1 function)
 void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLint* box);
+// GL_NV_viewport_swizzle (1 function)
+void APIENTRY glViewportSwizzleNV(GLuint index, GLenum swizzlex, GLenum swizzley,
+                                  GLenum swizzlez, GLenum swizzlew);
 // GL_EXT_depth_bounds_test (1 function)
 void APIENTRY glDepthBoundsEXT(GLclampd zmin, GLclampd zmax);
 // GL_EXT_shader_image_load_store (2 functions)

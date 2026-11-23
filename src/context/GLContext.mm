@@ -226,6 +226,9 @@
 #ifndef GL_SCISSOR_BIT
 #define GL_SCISSOR_BIT 0x00080000
 #endif
+#ifndef GL_VIEWPORT_BIT
+#define GL_VIEWPORT_BIT 0x00000800
+#endif
 #ifndef GL_POLYGON_STIPPLE
 #define GL_POLYGON_STIPPLE 0x0B42
 #endif
@@ -44319,6 +44322,9 @@ fragment float4 appgl_scaled_resolve_array_fs(
     bool immediateTranslatedDrawHoldsNoPolygons = false;
     // GL_EXT_window_rectangles: the window rectangles (MetalFrameGraph.h).
     WindowRectangles windowRectangles;
+    // GL_NV_viewport_swizzle: the swizzle of each viewport
+    // (MetalFrameGraph.h).
+    ViewportSwizzle viewportSwizzle;
     static constexpr GLsizei kMaxSelectNameStackDepth = 64;
     struct SelectionState {
         GLenum renderMode = GL_RENDER;
@@ -45133,6 +45139,10 @@ fragment float4 appgl_scaled_resolve_array_fs(
         // (its issue 20).
         bool hasWindowRectangles = false;
         WindowRectangles windowRectangles;
+        // VIEWPORT_BIT: the viewport swizzles of GL_NV_viewport_swizzle (its
+        // New State).
+        bool hasViewportSwizzle = false;
+        ViewportSwizzle viewportSwizzle;
         // GL_EXT_depth_bounds_test's New State: the enable belongs to
         // ENABLE_BIT and DEPTH_BUFFER_BIT, the bounds to DEPTH_BUFFER_BIT.
         bool hasDepthBoundsTest = false;

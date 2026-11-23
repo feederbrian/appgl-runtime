@@ -4980,6 +4980,42 @@ typedef void(APIENTRY *GLVULKANPROCNV)(void);
 #ifndef GL_NUM_WINDOW_RECTANGLES_EXT
 #define GL_NUM_WINDOW_RECTANGLES_EXT 0x8F15
 #endif
+#ifndef GL_VIEWPORT_SWIZZLE_POSITIVE_X_NV
+#define GL_VIEWPORT_SWIZZLE_POSITIVE_X_NV 0x9350
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_NEGATIVE_X_NV
+#define GL_VIEWPORT_SWIZZLE_NEGATIVE_X_NV 0x9351
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_POSITIVE_Y_NV
+#define GL_VIEWPORT_SWIZZLE_POSITIVE_Y_NV 0x9352
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_NEGATIVE_Y_NV
+#define GL_VIEWPORT_SWIZZLE_NEGATIVE_Y_NV 0x9353
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_POSITIVE_Z_NV
+#define GL_VIEWPORT_SWIZZLE_POSITIVE_Z_NV 0x9354
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_NEGATIVE_Z_NV
+#define GL_VIEWPORT_SWIZZLE_NEGATIVE_Z_NV 0x9355
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_POSITIVE_W_NV
+#define GL_VIEWPORT_SWIZZLE_POSITIVE_W_NV 0x9356
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_NEGATIVE_W_NV
+#define GL_VIEWPORT_SWIZZLE_NEGATIVE_W_NV 0x9357
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_X_NV
+#define GL_VIEWPORT_SWIZZLE_X_NV 0x9358
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_Y_NV
+#define GL_VIEWPORT_SWIZZLE_Y_NV 0x9359
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_Z_NV
+#define GL_VIEWPORT_SWIZZLE_Z_NV 0x935A
+#endif
+#ifndef GL_VIEWPORT_SWIZZLE_W_NV
+#define GL_VIEWPORT_SWIZZLE_W_NV 0x935B
+#endif
 #ifndef GL_DEPTH_BOUNDS_TEST_EXT
 #define GL_DEPTH_BOUNDS_TEST_EXT 0x8890
 #endif
@@ -5864,6 +5900,7 @@ typedef void (APIENTRYP PFNGLWINDOWRECTANGLESEXTPROC)(GLenum mode, GLsizei count
 typedef void (APIENTRYP PFNGLDEPTHBOUNDSEXTPROC)(GLclampd zmin, GLclampd zmax);
 typedef void (APIENTRYP PFNGLBINDIMAGETEXTUREEXTPROC)(GLuint index, GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLint format);
 typedef void (APIENTRYP PFNGLMEMORYBARRIEREXTPROC)(GLbitfield barriers);
+typedef void (APIENTRYP PFNGLVIEWPORTSWIZZLENVPROC)(GLuint index, GLenum swizzlex, GLenum swizzley, GLenum swizzlez, GLenum swizzlew);
 typedef void (APIENTRYP PFNGLPROGRAMPARAMETERIARBPROC)(GLuint program, GLenum pname, GLint value);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERTEXTUREARBPROC)(GLenum target, GLenum attachment, GLuint texture, GLint level);
 
@@ -6690,6 +6727,7 @@ GLAPI void APIENTRY glWindowRectanglesEXT(GLenum mode, GLsizei count, const GLin
 GLAPI void APIENTRY glDepthBoundsEXT(GLclampd zmin, GLclampd zmax);
 GLAPI void APIENTRY glBindImageTextureEXT(GLuint index, GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLint format);
 GLAPI void APIENTRY glMemoryBarrierEXT(GLbitfield barriers);
+GLAPI void APIENTRY glViewportSwizzleNV(GLuint index, GLenum swizzlex, GLenum swizzley, GLenum swizzlez, GLenum swizzlew);
 GLAPI void APIENTRY glProgramParameteriARB(GLuint program, GLenum pname, GLint value);
 GLAPI void APIENTRY glFramebufferTextureARB(GLenum target, GLenum attachment, GLuint texture, GLint level);
 

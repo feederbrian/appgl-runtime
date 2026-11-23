@@ -599,6 +599,17 @@ bool arbPostDepthCoverageRequested();
 // True unless APPGL_ADVERTISE_EXT_WINDOW_RECTANGLES=0.
 bool extWindowRectanglesRequested();
 
+// GL_NV_viewport_swizzle: ViewportSwizzleNV and the swizzle of each viewport
+// it sets, state of the viewport group (the extension's section 13.X and New
+// State), with its four components by the indexed Get commands, in either
+// profile. While it is false the name is not advertised, the state names are
+// unknown to every entry point, appglGetProcAddress resolves the command to
+// null and the command returns at once if called through its exported
+// symbol, so every viewport keeps the swizzle that changes nothing. The
+// extension adds nothing to the shading language.
+// False unless APPGL_ADVERTISE_NV_VIEWPORT_SWIZZLE=1.
+bool nvViewportSwizzleRequested();
+
 // GL_EXT_texture_sRGB_decode: TEXTURE_SRGB_DECODE_EXT, a parameter of
 // texture and sampler objects, in either profile: with SKIP_DECODE_EXT a
 // lookup returns the stored components of a texture of an sRGB format

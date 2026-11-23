@@ -507,6 +507,52 @@ void GLContext::setDepthRangeArray(GLuint first, GLsizei count, const GLdouble* 
     impl_->state->setDepthRangeArray(first, count, v);
 }
 
+// GL_NV_viewport_swizzle, section 13.X: ViewportSwizzleNV sets the x, y, z
+// and w swizzle of viewport `index`. An index of MAX_VIEWPORTS or more is
+// INVALID_VALUE, and a value that is not one of
+// VIEWPORT_SWIZZLE_{POSITIVE,NEGATIVE}_{X,Y,Z,W}_NV is INVALID_ENUM (the
+// extension's Errors); an erroneous call changes nothing. The command is a
+// state command that a display list under construction keeps, as
+// ViewportIndexedf is, the call being checked when the list executes.
+bool GLContext::setViewportSwizzle(GLuint index, GLenum swizzlex, GLenum swizzley,
+                                   GLenum swizzlez, GLenum swizzlew) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback(
+            [index, swizzlex, swizzley, swizzlez, swizzlew](GLContext& replayContext) {
+                replayContext.setViewportSwizzle(index, swizzlex, swizzley,
+                                                 swizzlez, swizzlew);
+            })) {
+        return true;
+    }
+    // MAX_VIEWPORTS is 16, the viewports the state holds.
+    if (static_cast<GLint64>(index) >=
+            std::min<GLint64>(queryMaxViewports(impl_->capabilities.get()),
+                              static_cast<GLint64>(ViewportSwizzle::kViewports))) {
+        pushError(GL_INVALID_VALUE, "glViewportSwizzleNV",
+                  "index is not less than GL_MAX_VIEWPORTS");
+        return false;
+    }
+    const GLenum values[4] = {swizzlex, swizzley, swizzlez, swizzlew};
+    for (const GLenum value : values) {
+        if (value < GL_VIEWPORT_SWIZZLE_POSITIVE_X_NV ||
+            value > GL_VIEWPORT_SWIZZLE_NEGATIVE_W_NV) {
+            pushError(GL_INVALID_ENUM, "glViewportSwizzleNV",
+                      "a swizzle is not a GL_VIEWPORT_SWIZZLE_* value");
+            return false;
+        }
+    }
+    auto& codes = impl_->viewportSwizzle.codes[index];
+    for (std::size_t c = 0; c < 4; ++c) {
+        codes[c] = static_cast<std::uint8_t>(values[c] -
+                                             GL_VIEWPORT_SWIZZLE_POSITIVE_X_NV);
+    }
+    return true;
+}
+
+const ViewportSwizzle& GLContext::viewportSwizzleState() const {
+    return impl_->viewportSwizzle;
+}
+
 #elif defined(APPGL_GLCONTEXT_STATE_TESSELLATION_PATCH)
 // The patch parameters are display-list state: a list being compiled
 // records them and applies them on replay, so a draw recorded after them

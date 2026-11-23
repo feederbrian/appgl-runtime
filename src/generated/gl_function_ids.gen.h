@@ -828,6 +828,7 @@ enum class FunctionId : std::size_t {
     glDepthBoundsEXT,
     glBindImageTextureEXT,
     glMemoryBarrierEXT,
+    glViewportSwizzleNV,
     Count,
 };
 
@@ -1662,6 +1663,7 @@ inline constexpr GLFunctionMetadata kGLFunctionMetadata[] = {
     {FunctionId::glDepthBoundsEXT, "glDepthBoundsEXT", "context and state", "GL_EXT_depth_bounds_test"},
     {FunctionId::glBindImageTextureEXT, "glBindImageTextureEXT", "textures and samplers", "GL_EXT_shader_image_load_store"},
     {FunctionId::glMemoryBarrierEXT, "glMemoryBarrierEXT", "compute", "GL_EXT_shader_image_load_store"},
+    {FunctionId::glViewportSwizzleNV, "glViewportSwizzleNV", "context and state", "GL_NV_viewport_swizzle"},
 };
 
 inline constexpr std::size_t kGLFunctionCount = static_cast<std::size_t>(FunctionId::Count);

@@ -1855,6 +1855,16 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_shader_image_load_store",
         ("appgl::extensions", "extShaderImageLoadStoreRequested"),
     ),
+    # GL_NV_viewport_swizzle (its New Procedures and Functions): the swizzle
+    # of each viewport of the viewport group, behind the extension's own
+    # launch flag (src/extensions/ExtensionAdvertising.h).
+    (
+        "glViewportSwizzleNV",
+        "void",
+        "GLuint index, GLenum swizzlex, GLenum swizzley, GLenum swizzlez, GLenum swizzlew",
+        "GL_NV_viewport_swizzle",
+        ("appgl::extensions", "nvViewportSwizzleRequested"),
+    ),
 ]
 
 # Commands of an extension that are another command of the runtime under the
@@ -2157,6 +2167,20 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_WINDOW_RECTANGLE_MODE_EXT", "0x8F13"),
     ("GL_MAX_WINDOW_RECTANGLES_EXT", "0x8F14"),
     ("GL_NUM_WINDOW_RECTANGLES_EXT", "0x8F15"),
+    # GL_NV_viewport_swizzle: the eight swizzle values and the four
+    # components of a viewport's swizzle.
+    ("GL_VIEWPORT_SWIZZLE_POSITIVE_X_NV", "0x9350"),
+    ("GL_VIEWPORT_SWIZZLE_NEGATIVE_X_NV", "0x9351"),
+    ("GL_VIEWPORT_SWIZZLE_POSITIVE_Y_NV", "0x9352"),
+    ("GL_VIEWPORT_SWIZZLE_NEGATIVE_Y_NV", "0x9353"),
+    ("GL_VIEWPORT_SWIZZLE_POSITIVE_Z_NV", "0x9354"),
+    ("GL_VIEWPORT_SWIZZLE_NEGATIVE_Z_NV", "0x9355"),
+    ("GL_VIEWPORT_SWIZZLE_POSITIVE_W_NV", "0x9356"),
+    ("GL_VIEWPORT_SWIZZLE_NEGATIVE_W_NV", "0x9357"),
+    ("GL_VIEWPORT_SWIZZLE_X_NV", "0x9358"),
+    ("GL_VIEWPORT_SWIZZLE_Y_NV", "0x9359"),
+    ("GL_VIEWPORT_SWIZZLE_Z_NV", "0x935A"),
+    ("GL_VIEWPORT_SWIZZLE_W_NV", "0x935B"),
     # GL_EXT_depth_bounds_test: the test's enable and its bounds.
     ("GL_DEPTH_BOUNDS_TEST_EXT", "0x8890"),
     ("GL_DEPTH_BOUNDS_EXT", "0x8891"),

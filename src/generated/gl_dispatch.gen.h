@@ -829,6 +829,7 @@ struct GLDispatchTable {
     PFNGLDEPTHBOUNDSEXTPROC glDepthBoundsEXT = nullptr;
     PFNGLBINDIMAGETEXTUREEXTPROC glBindImageTextureEXT = nullptr;
     PFNGLMEMORYBARRIEREXTPROC glMemoryBarrierEXT = nullptr;
+    PFNGLVIEWPORTSWIZZLENVPROC glViewportSwizzleNV = nullptr;
 };
 
 }  // namespace appgl

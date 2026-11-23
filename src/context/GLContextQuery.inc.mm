@@ -293,6 +293,17 @@ bool GLContext::queryFloatIndexed(GLenum target, GLuint index, GLfloat* data) {
             return true;
         }
     }
+    {
+        // GL_NV_viewport_swizzle: one component of a viewport's swizzle.
+        GLint swizzle = 0;
+        const int found = queryViewportSwizzle(target, index, swizzle);
+        if (found != 0) {
+            if (found > 0) {
+                *data = static_cast<GLfloat>(swizzle);
+            }
+            return found > 0;
+        }
+    }
     if (queryIndexedTextureMatrix(matrixState(), target, index, data)) {
         return true;
     }
@@ -390,6 +401,17 @@ bool GLContext::queryDoubleIndexed(GLenum target, GLuint index, GLdouble* data) 
             return true;
         }
     }
+    {
+        // GL_NV_viewport_swizzle: one component of a viewport's swizzle.
+        GLint swizzle = 0;
+        const int found = queryViewportSwizzle(target, index, swizzle);
+        if (found != 0) {
+            if (found > 0) {
+                *data = static_cast<GLdouble>(swizzle);
+            }
+            return found > 0;
+        }
+    }
     if (queryIndexedTextureMatrix(matrixState(), target, index, data)) {
         return true;
     }
@@ -472,6 +494,17 @@ bool GLContext::queryBooleanIndexed(GLenum target, GLuint index, GLboolean* data
                 data[c] = windowRectangleBox[c] != 0 ? GL_TRUE : GL_FALSE;
             }
             return true;
+        }
+    }
+    {
+        // GL_NV_viewport_swizzle: one component of a viewport's swizzle.
+        GLint swizzle = 0;
+        const int found = queryViewportSwizzle(target, index, swizzle);
+        if (found != 0) {
+            if (found > 0) {
+                *data = swizzle != 0 ? GL_TRUE : GL_FALSE;
+            }
+            return found > 0;
         }
     }
     if (isExtDsaTextureEnableIndexedTarget(target)) {
@@ -1050,6 +1083,27 @@ int GLContext::queryWindowRectangleBox(GLenum target, GLuint index, GLint box[4]
     for (std::size_t c = 0; c < 4; ++c) {
         box[c] = b[c];
     }
+    return 1;
+}
+
+/* VIEWPORT_SWIZZLE_{X,Y,Z,W}_NV, one component of the swizzle of viewport
+ * `index` (GL_NV_viewport_swizzle, New State), by the indexed Get commands
+ * the extension names; an index of MAX_VIEWPORTS or more is INVALID_VALUE
+ * (section 22.1). */
+int GLContext::queryViewportSwizzle(GLenum target, GLuint index, GLint& value) {
+    if (target < GL_VIEWPORT_SWIZZLE_X_NV || target > GL_VIEWPORT_SWIZZLE_W_NV ||
+        !extensions::nvViewportSwizzleRequested()) {
+        return 0;
+    }
+    if (static_cast<GLint64>(index) >=
+            std::min<GLint64>(queryMaxViewports(impl_->capabilities.get()),
+                              static_cast<GLint64>(ViewportSwizzle::kViewports))) {
+        pushError(GL_INVALID_VALUE);
+        return -1;
+    }
+    value = static_cast<GLint>(
+        GL_VIEWPORT_SWIZZLE_POSITIVE_X_NV +
+        impl_->viewportSwizzle.codes[index][target - GL_VIEWPORT_SWIZZLE_X_NV]);
     return 1;
 }
 
@@ -2442,6 +2496,17 @@ bool GLContext::queryIntegerIndexed(GLenum pname, GLuint index, GLint* data) {
             return true;
         }
     }
+    {
+        // GL_NV_viewport_swizzle: one component of a viewport's swizzle.
+        GLint swizzle = 0;
+        const int found = queryViewportSwizzle(pname, index, swizzle);
+        if (found != 0) {
+            if (found > 0) {
+                *data = swizzle;
+            }
+            return found > 0;
+        }
+    }
     // GL 4.3+ separated-format per-binding-point VAO state (§10.3.8).
     // `GL_VERTEX_BINDING_{STRIDE,DIVISOR,BUFFER,OFFSET}` are indexed by
     // binding point. CTS `vertex_attrib_binding.basic-state*` queries
@@ -2643,6 +2708,17 @@ bool GLContext::queryInteger64Indexed(GLenum pname, GLuint index, GLint64* data)
                 data[c] = static_cast<GLint64>(windowRectangleBox[c]);
             }
             return true;
+        }
+    }
+    {
+        // GL_NV_viewport_swizzle: one component of a viewport's swizzle.
+        GLint swizzle = 0;
+        const int found = queryViewportSwizzle(pname, index, swizzle);
+        if (found != 0) {
+            if (found > 0) {
+                *data = static_cast<GLint64>(swizzle);
+            }
+            return found > 0;
         }
     }
     // GL 4.3+ separated-format — same per-binding queries as the

@@ -7357,3 +7357,12 @@ extern "C" void APIENTRY glMemoryBarrierEXT(GLbitfield barriers) {
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glMemoryBarrierEXT, "glMemoryBarrierEXT");
 }
+
+extern "C" void APIENTRY glViewportSwizzleNV(GLuint index, GLenum swizzlex, GLenum swizzley, GLenum swizzlez, GLenum swizzlew) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glViewportSwizzleNV, "glViewportSwizzleNV");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glViewportSwizzleNV) {
+        fn(index, swizzlex, swizzley, swizzlez, swizzlew);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glViewportSwizzleNV, "glViewportSwizzleNV");
+}

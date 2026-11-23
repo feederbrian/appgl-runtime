@@ -1198,6 +1198,13 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     coverage.markImplemented(FunctionId::glWindowRectanglesEXT,
                              "GL_EXT_window_rectangles command.");
 
+    // GL_NV_viewport_swizzle. appglGetProcAddress resolves its command only
+    // while the extension is requested at launch
+    // (extensions::nvViewportSwizzleRequested).
+    dispatch.glViewportSwizzleNV = &impl::glViewportSwizzleNV;
+    coverage.markImplemented(FunctionId::glViewportSwizzleNV,
+                             "GL_NV_viewport_swizzle command.");
+
     // GL_EXT_depth_bounds_test. appglGetProcAddress resolves its command only
     // while the extension is requested at launch
     // (extensions::extDepthBoundsTestRequested).
