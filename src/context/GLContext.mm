@@ -44214,6 +44214,11 @@ fragment float4 appgl_scaled_resolve_array_fs(
     std::uint64_t meshCountedDraws = 0;
     std::uint64_t meshQuerySnapshotsTaken = 0;
     bool meshQuerySnapshotWanted = false;
+    // GL 4.6 core section 15.3: while FRAGMENT_SHADER_INVOCATIONS is
+    // counted, the counter slot of a drawing command that runs a fragment
+    // function, recorded in every query whose scope the draw is in
+    // (GLContextQuery.inc.mm); null and zero when nothing counts.
+    void reserveFragmentInvocationCounter(void*& counter, std::uint32_t& byteOffset);
 
     // CKPT85 helpers — Impl methods can't call the public GLContext
     // getters directly without a back-pointer dance, so these inlines
@@ -50832,11 +50837,7 @@ void GLContext::Impl::updatePrimitiveCountersForNonGsDraw(
     }
     // GL 4.6 §22.1 / §22.3 — advance pipeline-stats counters for
     // every active query whose target tracks one of the per-draw
-    // quantities. FS_INVOCATIONS is gated on whether rasterizer-
-    // discard is off (discard skips the FS); we don't mask on
-    // per-fragment coverage yet — advancing by at least 1 is enough
-    // to satisfy the EQUAL_OR_GREATER check in CTS
-    // pipeline_statistics_query_tests_ARB.functional_*_invocations.
+    // quantities. FRAGMENT_SHADER_INVOCATIONS is counted on the GPU.
     objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
         if (!q.active) return;
         q.sawDrawInScope = true;
@@ -50882,17 +50883,14 @@ void GLContext::Impl::updatePrimitiveCountersForNonGsDraw(
                 // LOWER BOUND (>= 1 invocation per non-culled patch); the exact
                 // domain-vertex count depends on TCS-written tess levels that
                 // live on the GPU. CTS functional_tess_queries checks both with
-                // EQUAL_OR_GREATER, the same contract as
-                // GL_FRAGMENT_SHADER_INVOCATIONS. The mode guard is load-bearing:
+                // EQUAL_OR_GREATER. The mode guard is load-bearing:
                 // without it a GL_TRIANGLES draw would credit triangle counts to
                 // a patch counter.
                 if (mode == GL_PATCHES) q.result += static_cast<GLuint64>(prims);
                 break;
             case GL_FRAGMENT_SHADER_INVOCATIONS:
-                // Lower-bound credit — real per-pixel count isn't
-                // tracked. At least one fragment ran when a primitive
-                // was drawn. Sufficient for EQUAL_OR_GREATER tests.
-                if (prims > 0) q.result += 1;
+                // GL 4.6 core section 15.3: counted on the GPU by the
+                // draw's fragment function (reserveFragmentInvocationCounter).
                 break;
             case GL_SAMPLES_PASSED:
             case GL_ANY_SAMPLES_PASSED:
@@ -50962,8 +50960,7 @@ void GLContext::Impl::updateSubmittedPipelineStatsForNonGsDraw(
                 // LOWER BOUND (>= 1 invocation per non-culled patch); the exact
                 // domain-vertex count depends on TCS-written tess levels that
                 // live on the GPU. CTS functional_tess_queries checks both with
-                // EQUAL_OR_GREATER, the same contract as
-                // GL_FRAGMENT_SHADER_INVOCATIONS. The mode guard is load-bearing:
+                // EQUAL_OR_GREATER. The mode guard is load-bearing:
                 // without it a GL_TRIANGLES draw would credit triangle counts to
                 // a patch counter.
                 if (mode == GL_PATCHES) q.result += static_cast<GLuint64>(prims);
@@ -64437,6 +64434,12 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         info.tessEvalMSL != nullptr &&
         !info.tessEvalMSL->empty() &&
         !(info.pointMode && runTessTFWrite);
+    // GL 4.6 core section 15.3: a draw that rasterizes counts its fragment
+    // shader invocations while FRAGMENT_SHADER_INVOCATIONS is counted.
+    if (tessWillRender) {
+        reserveFragmentInvocationCounter(info.fragmentInvocationCounter,
+                                         info.fragmentInvocationCounterOffset);
+    }
     declareTessSubmissionGroup(info, tessVertexBufferNames,
                                tessSampledTextureNames, tessWillRender);
 
@@ -64742,6 +64745,16 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
 {
     (void)first;
     if (!appglEnvEnabledDefaultOff("APPGL_ENABLE_MESH_GS")) {
+        return false;
+    }
+    // GL 4.6 core section 15.3: this route's fragment function is built with
+    // the program and does not count its invocations. While
+    // FRAGMENT_SHADER_INVOCATIONS is counted, a program the interpreted
+    // route can draw is drawn there: it draws its output through the
+    // translated route, which counts them.
+    if ((activeQueryTargetMask &
+         activeQueryTargetBit(ActiveQueryFragmentShaderInvocations)) != 0 &&
+        program.geometryEmulated) {
         return false;
     }
     // GL_EXT_window_rectangles: this route's fragment function is built with
@@ -68652,6 +68665,17 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
     for (GLuint texName : tdi.writtenImageTextureNames) {
         prepareLazyFboCanonicalClearForTextureGpuWrite(
             texName, "translated-draw-storage-image-write");
+    }
+    // GL 4.6 core section 15.3: a draw that runs a fragment function while
+    // FRAGMENT_SHADER_INVOCATIONS is counted takes a counter of its own.
+    // Every translated draw sets the counter here, so a reused draw record
+    // carries none from an earlier draw.
+    tdi.fragmentInvocationCounter = nullptr;
+    tdi.fragmentInvocationCounterOffset = 0;
+    if (tdi.fragmentMSL != nullptr && !tdi.fragmentMSL->empty() &&
+        !tdi.rasterizerDiscard) {
+        reserveFragmentInvocationCounter(tdi.fragmentInvocationCounter,
+                                         tdi.fragmentInvocationCounterOffset);
     }
     tdi.encodedNothing = false;
     bool ok = false;

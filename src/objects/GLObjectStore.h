@@ -2749,6 +2749,18 @@ struct GLQueryObject {
     bool meshEndWordsHeld = false;
     std::array<std::uint32_t, 16> meshBeginWords{};
     std::array<std::uint32_t, 16> meshEndWords{};
+    // GL 4.6 core section 15.3: FRAGMENT_SHADER_INVOCATIONS is counted on
+    // the GPU. Each drawing command made while this query was active took a
+    // counter slot of its own, which its fragment function adds to: the
+    // slots in runs of consecutive slots of one chunk of counter storage
+    // (opaque here), each chunk held until the counts are read. The first
+    // read of the result waits for the GPU and adds them to the result.
+    struct FragmentInvocationSlots {
+        std::shared_ptr<void> chunk;
+        std::uint32_t firstByteOffset = 0;
+        std::uint32_t slotCount = 0;
+    };
+    std::vector<FragmentInvocationSlots> fragmentInvocationSlots;
 };
 
 struct GLSyncObject {

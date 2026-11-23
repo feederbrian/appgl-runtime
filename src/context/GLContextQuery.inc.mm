@@ -3500,6 +3500,20 @@ void GLContext::resolveOcclusionQueryIfPending(GLQueryObject& query) {
     // Every read of a query's result comes here first; the counts mesh-tasks
     // draws made on the GPU are added to the result here too.
     resolveMeshDrawCountsIfPending(query);
+    // GL 4.6 core section 15.3: the fragment shader invocations the draws
+    // of the scope counted on the GPU, once their work has completed.
+    if (!query.fragmentInvocationSlots.empty() && !query.active) {
+        finish();
+        GLuint64 invocations = 0;
+        for (const auto& run : query.fragmentInvocationSlots) {
+            for (std::uint32_t i = 0; i < run.slotCount; ++i) {
+                invocations += MetalFrameGraph::fragmentInvocationSlotCount(
+                    run.chunk, run.firstByteOffset + i * 8u);
+            }
+        }
+        query.fragmentInvocationSlots.clear();
+        query.result += invocations;
+    }
     if (!query.occlusionPending) {
         return;
     }
@@ -3521,6 +3535,8 @@ void GLContext::discardOcclusionQuery(GLQueryObject& query) {
     // the GPU: it is dropped.
     query.meshCountsPending = false;
     query.meshCountsEnded = false;
+    // So are the fragment shader invocation counters of such a scope.
+    query.fragmentInvocationSlots.clear();
     if (impl_->frameGraph == nullptr) {
         return;
     }
@@ -3792,6 +3808,48 @@ void GLContext::resolveMeshDrawCountsIfPending(GLQueryObject& query) {
         counts.groupsWithPrimitives[block] = delta(block * 8 + 4);
     }
     query.result += meshDrawCountOfTarget(query.target, counts);
+}
+
+// GL 4.6 core section 15.3: FRAGMENT_SHADER_INVOCATIONS counts every
+// invocation of the fragment shader, which only the GPU sees. While a query
+// of that target is active, each drawing command that runs a fragment
+// function takes a counter slot of its own; its function adds one for each
+// invocation (MetalFrameGraph.mm, rewriteFragmentMSLForInvocationCount), and
+// every query whose scope the draw is in keeps the slot, to add its count
+// when the result is read (resolveOcclusionQueryIfPending). A draw a route
+// leaves uncounted adds nothing. Clears and other commands that draw through
+// internal passes take no slot: they are not counted (the extension's issue
+// 23).
+void GLContext::Impl::reserveFragmentInvocationCounter(void*& counter,
+                                                       std::uint32_t& byteOffset) {
+    counter = nullptr;
+    byteOffset = 0;
+    constexpr std::uint64_t kFragmentInvocationsBit =
+        activeQueryTargetBit(ActiveQueryFragmentShaderInvocations);
+    if ((activeQueryTargetMask & kFragmentInvocationsBit) == 0 ||
+        frameGraph == nullptr || objects == nullptr) {
+        return;
+    }
+    std::shared_ptr<void> chunk;
+    void* buffer = nullptr;
+    std::uint32_t offset = 0;
+    if (!frameGraph->reserveFragmentInvocationSlot(chunk, buffer, offset)) {
+        return;
+    }
+    objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
+        if (!q.active || q.target != GL_FRAGMENT_SHADER_INVOCATIONS) {
+            return;
+        }
+        auto& runs = q.fragmentInvocationSlots;
+        if (!runs.empty() && runs.back().chunk == chunk &&
+            runs.back().firstByteOffset + runs.back().slotCount * 8u == offset) {
+            ++runs.back().slotCount;
+        } else {
+            runs.push_back({chunk, offset, 1u});
+        }
+    });
+    counter = buffer;
+    byteOffset = offset;
 }
 
 #elif defined(APPGL_GLCONTEXT_QUERY_CREATE)

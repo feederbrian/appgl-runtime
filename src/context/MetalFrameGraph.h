@@ -1252,6 +1252,16 @@ struct TranslatedDrawInfo {
     // buffer holds the clear until a fragment writes it).
     bool encodedNothing = false;
 
+    // GL 4.6 core section 15.3: the counter of a draw made while
+    // FRAGMENT_SHADER_INVOCATIONS is counted: two 32-bit words (low, high)
+    // at this byte offset of this buffer, a slot the caller reserved for
+    // the draw (MetalFrameGraph::reserveFragmentInvocationSlot). The serial
+    // encoder draws such a draw with a variant of its fragment function
+    // that adds one to it for each invocation. Null: the draw is not
+    // counted and its function is the program's own.
+    void* fragmentInvocationCounter = nullptr;  // id<MTLBuffer>
+    std::uint32_t fragmentInvocationCounterOffset = 0;
+
     // FBO render target override.  When non-null, encodeTranslatedDraw
     // renders into this texture instead of the default framebuffer's
     // drawable/offscreen texture.  The caller (GLContext::drawArrays etc.)
@@ -1885,6 +1895,10 @@ struct MetalTessDrawInfo {
     // GL_NV_viewport_swizzle: as TranslatedDrawInfo::viewportSwizzle, for
     // the positions of the evaluation stage.
     ViewportSwizzle viewportSwizzle;
+    // GL 4.6 core section 15.3: as TranslatedDrawInfo::
+    // fragmentInvocationCounter, for a draw that rasterizes.
+    void* fragmentInvocationCounter = nullptr;  // id<MTLBuffer>
+    std::uint32_t fragmentInvocationCounterOffset = 0;
 
     bool depthTestEnabled = false;
     GLenum depthFunc = GL_LESS;
@@ -2253,6 +2267,20 @@ public:
     static constexpr std::uint64_t kMeshQueryCurrentTotals = ~std::uint64_t{0};
     bool snapshotMeshQueryTotals(std::uint64_t sequence);
     bool readMeshQueryTotals(std::uint64_t sequence, std::array<std::uint32_t, 16>& words);
+    // GL 4.6 core section 15.3: the counters of fragment shader invocations.
+    // A draw that counts takes one slot of two 32-bit words (an invocation
+    // adds one to the low word and carries into the high one) in a chunk of
+    // shared counter storage, zero when made; slots are handed out in order
+    // and never reused, so a slot holds the count of one draw. `chunk`
+    // keeps the storage for whoever reads the slot later; the draw binds
+    // `buffer` at `byteOffset`. False when no storage could be made.
+    // fragmentInvocationSlotCount reads a slot once the work of the draw
+    // that took it has completed (the caller waits for it first).
+    bool reserveFragmentInvocationSlot(std::shared_ptr<void>& chunk,
+                                       void*& buffer,
+                                       std::uint32_t& byteOffset);
+    static std::uint64_t fragmentInvocationSlotCount(const std::shared_ptr<void>& chunk,
+                                                     std::uint32_t byteOffset);
     // S24 rename-on-write hazard watermarks: a live-pointer buffer bind
     // stamps openCommandBufferSubmitIndex(); a later CPU write while
     // that index exceeds completedCommandBufferWatermark() must rename.

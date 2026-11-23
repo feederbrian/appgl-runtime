@@ -408,9 +408,9 @@ bool nvCopyDepthToColorAvailable();
 // targets (VERTICES_SUBMITTED to CLIPPING_OUTPUT_PRIMITIVES, GL 4.6
 // section 4.2) under the extension's name, in either profile. The targets
 // are core and are accepted either way, and the extension adds nothing to
-// the shading language. FRAGMENT_SHADER_INVOCATIONS and
-// TESS_EVALUATION_SHADER_INVOCATIONS count one for each draw with a
-// primitive and one for each patch, not one for each invocation, and a draw
+// the shading language. FRAGMENT_SHADER_INVOCATIONS counts the fragment
+// functions' invocations on the GPU. TESS_EVALUATION_SHADER_INVOCATIONS
+// counts one for each patch, not one for each invocation, and a draw
 // with a geometry stage adds only to the two geometry counts. While it is
 // false the name is not advertised, its shading-language macro is
 // undefined and a directive that requires it fails.

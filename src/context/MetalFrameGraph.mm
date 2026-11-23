@@ -5556,6 +5556,12 @@ static bool translatedDrawParallelCaptureEligible(
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return false;
     }
+    // And for a draw that counts its fragment shader invocations, whose
+    // counting variant of the fragment function the serial encoder makes.
+    if (info.fragmentInvocationCounter != nullptr) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return false;
+    }
     const TranslatedDrawPlan* translatedPlan = info.translatedPlan;
     if (translatedPlan == nullptr || !translatedPlan->valid) {
         reason = ParallelEncodeBoundaryReason::PipelineNotPrepared;
@@ -12880,6 +12886,121 @@ void appglReportViewportSwizzleRefusal(const char* route, const char* reason)
     }
 }
 
+// GL 4.6 core section 15.3: FRAGMENT_SHADER_INVOCATIONS counts every
+// invocation of the fragment shader. A draw made while it is counted takes
+// this variant of its fragment function, which adds one to the draw's
+// counter (two 32-bit words, low and high, at fragment buffer `slot`) as
+// each invocation starts, before any statement of the shader, so that an
+// invocation that discards counts as one that ran (section 15.2). Helper
+// invocations, which run only to give derivatives their neighbours' values,
+// are not counted. Returns false, the text unchanged, for a form this
+// rewrite does not know: no fragment entry point main0 with a body, no free
+// slot, or a text that already names the counter.
+static constexpr const char* kFragmentInvocationCounterName = "appgl_FragmentInvocations";
+static constexpr const char* kFragmentInvocationCountHelper =
+    "static inline __attribute__((always_inline))\n"
+    "void appgl_CountFragmentInvocation(device atomic_uint* counter)\n"
+    "{\n"
+    "    if (simd_is_helper_thread())\n"
+    "    {\n"
+    "        return;\n"
+    "    }\n"
+    "    const uint previous = atomic_fetch_add_explicit(&counter[0], 1u, memory_order_relaxed);\n"
+    "    if (previous == 0xFFFFFFFFu)\n"
+    "    {\n"
+    "        atomic_fetch_add_explicit(&counter[1], 1u, memory_order_relaxed);\n"
+    "    }\n"
+    "}\n\n";
+
+static bool rewriteFragmentMSLForInvocationCount(std::string& msl, NSInteger slot)
+{
+    if (slot < 0 ||
+        msl.find(kFragmentInvocationCounterName) != std::string::npos ||
+        msl.find("appgl_CountFragmentInvocation") != std::string::npos) {
+        return false;
+    }
+    std::size_t openParen = 0;
+    std::size_t closeParen = 0;
+    std::vector<std::string> params;
+    if (!appglMain0Parameters(msl, &openParen, &closeParen, &params)) {
+        return false;
+    }
+    // main0 is the fragment entry point: the line that declares it names
+    // the fragment qualifier before the name.
+    const std::size_t lineBreak = msl.rfind('\n', openParen);
+    const std::size_t declaration = lineBreak == std::string::npos ? 0 : lineBreak + 1;
+    const std::size_t qualifier = msl.find("fragment ", declaration);
+    if (qualifier == std::string::npos || qualifier > openParen) {
+        return false;
+    }
+    const std::size_t bodyOpen = msl.find_first_not_of(" \t\r\n", closeParen + 1);
+    if (bodyOpen == std::string::npos || msl[bodyOpen] != '{') {
+        return false;
+    }
+    static constexpr const char* kNamespaceLine = "using namespace metal;";
+    const std::size_t namespaceLine = msl.find(kNamespaceLine);
+    if (namespaceLine == std::string::npos || namespaceLine > openParen) {
+        return false;
+    }
+    const std::size_t helperAt = namespaceLine + std::strlen(kNamespaceLine);
+    bool emptyParams = true;
+    for (const std::string& param : params) {
+        emptyParams = emptyParams &&
+                      param.find_first_not_of(" \t\r\n") == std::string::npos;
+    }
+    const std::string parameter =
+        std::string(emptyParams ? "" : ", ") + "device atomic_uint* " +
+        kFragmentInvocationCounterName + " [[buffer(" +
+        std::to_string(static_cast<long>(slot)) + ")]]";
+    std::string out;
+    out.reserve(msl.size() + std::strlen(kFragmentInvocationCountHelper) +
+                parameter.size() + 96);
+    out.append(msl, 0, helperAt);
+    out += "\n\n";
+    out += kFragmentInvocationCountHelper;
+    out.append(msl, helperAt, closeParen - helperAt);
+    out += parameter;
+    out.append(msl, closeParen, bodyOpen + 1 - closeParen);
+    out += "\n    appgl_CountFragmentInvocation(";
+    out += kFragmentInvocationCounterName;
+    out += ");";
+    out.append(msl, bodyOpen + 1, std::string::npos);
+    msl = std::move(out);
+    return true;
+}
+
+// GL 4.6 core section 15.3: a draw a route left uncounted while
+// FRAGMENT_SHADER_INVOCATIONS was counted adds nothing to the count. One
+// stderr line names the route and the reason (the first eight of the
+// process, then every 256th). With APPGL_TRACE_FRAGMENT_COUNT set, every
+// draw that takes a counter says which it was.
+static void appglNoteFragmentInvocationCount(const char* route, unsigned program,
+                                             const char* uncounted, NSInteger slot,
+                                             std::uint32_t byteOffset)
+{
+    static const bool trace = std::getenv("APPGL_TRACE_FRAGMENT_COUNT") != nullptr;
+    if (trace) {
+        std::fprintf(stderr,
+                     "[APPGL_FRAGMENT_COUNT] route=%s program=%u counted=%d "
+                     "reason=%s slot=%ld offset=%u\n",
+                     route, program, uncounted == nullptr ? 1 : 0,
+                     uncounted != nullptr ? uncounted : "-",
+                     static_cast<long>(slot), byteOffset);
+        std::fflush(stderr);
+    }
+    if (uncounted == nullptr) {
+        return;
+    }
+    static std::atomic<std::uint64_t> uncountedDraws{0};
+    const std::uint64_t count = uncountedDraws.fetch_add(1) + 1;
+    if (count <= 8 || count % 256 == 0) {
+        std::fprintf(stderr,
+                     "[APPGL fragment-invocations-not-counted] route=%s reason=%s count=%llu\n",
+                     route, uncounted, static_cast<unsigned long long>(count));
+        std::fflush(stderr);
+    }
+}
+
 // GL numbers primitives as the application issued them; Metal numbers the
 // primitives the encoder emitted. The expansion of GL_QUADS / GL_QUAD_STRIP
 // emits two triangles per quad and a GL_POLYGON becomes one fan of n-2
@@ -18018,6 +18139,52 @@ struct MetalFrameGraph::Impl {
         ScopedOwnedObjCObject advancedBlendSourceCopyRelease;
         id<MTLTexture> advancedBlendSourceCopyTexture = nil;
 
+        // GL 4.6 core section 15.3: a draw that counts its fragment shader
+        // invocations takes the counting variant of its function
+        // (rewriteFragmentMSLForInvocationCount), its counter bound at a free
+        // fragment buffer slot below. Every invocation counts on a target of
+        // one sample, and where the function runs once for each sample
+        // anyway (per-sample shading or a per-sample input). On a target of
+        // more samples a function that runs once for each pixel is left as
+        // it is and the draw uncounted: Metal runs a function that writes a
+        // buffer once for each covered sample, so the variant would change
+        // how the draw runs. The variant's text keys its own pipeline, and
+        // no plan is kept for it.
+        NSInteger fragmentInvocationCounterSlot = -1;
+        bool fragmentInvocationCountRewritten = false;
+        if (info.fragmentInvocationCounter != nullptr && hasFragmentStage &&
+            !info.rasterizerDiscard) {
+            const char* uncounted = nullptr;
+            if (attachmentSampleCount > 1 && !forcePerSampleFS &&
+                !fragmentMslRunsPerSample(*info.fragmentMSL)) {
+                uncounted = "multisample-target";
+            } else {
+                std::string countingMSL = *info.fragmentMSL;
+                fragmentInvocationCounterSlot =
+                    appglFreeFragmentBufferSlot(countingMSL);
+                if (fragmentInvocationCounterSlot < 0) {
+                    uncounted = "no-free-fragment-buffer";
+                } else if (!rewriteFragmentMSLForInvocationCount(
+                               countingMSL, fragmentInvocationCounterSlot)) {
+                    uncounted = "fragment-function-form";
+                } else {
+                    fragmentInvocationCountRewritten = true;
+                    info.fragmentMSL = keepEncodedFragmentVariant(
+                        info, std::move(countingMSL));
+                    info.programMslVolatile = true;
+                    info.mslPredicateCacheValid = false;
+                    info.metalFragmentFunction = nullptr;
+                    info.metalFragmentFunctionOut = nullptr;
+                }
+            }
+            if (!fragmentInvocationCountRewritten) {
+                fragmentInvocationCounterSlot = -1;
+            }
+            appglNoteFragmentInvocationCount(
+                "translated", static_cast<unsigned>(info.program), uncounted,
+                fragmentInvocationCounterSlot, info.fragmentInvocationCounterOffset);
+        }
+
         // GL 4.6 core section 14.4.1: at a target that stores one sample
         // (single-sample rasterization, section 14.3.1) a point of size 1
         // on a pixel edge is drawn into the pixel the compatibility
@@ -18159,6 +18326,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("border_two_sample");
             } else if (storageImageAliasRewritten) {
                 rejectTranslatedPlan("storage_image_alias");
+            } else if (fragmentInvocationCountRewritten) {
+                rejectTranslatedPlan("fragment_invocation_count");
             } else if (hasAdditionalColorTargets) {
                 rejectTranslatedPlan("mrt_extra_color");
             } else if (forceArgBufEnv) {
@@ -18273,6 +18442,7 @@ struct MetalFrameGraph::Impl {
             : windowRectanglesFragmentRewritten ? "window_rectangles"
             : depthClampPlaneVertexRewritten ? "depth_clamp_plane"
             : pointPixelCentreVertexRewritten ? "point_pixel_centre"
+            : fragmentInvocationCountRewritten ? "fragment_invocation_count"
             : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
@@ -20433,6 +20603,15 @@ struct MetalFrameGraph::Impl {
                 &sampleMask,
                 sizeof(sampleMask),
                 static_cast<NSUInteger>(sampleMaskSlot));
+        }
+        // GL 4.6 core section 15.3: the draw's counter, at the slot its
+        // counting variant names.
+        if (fragmentInvocationCountRewritten) {
+            bindFragmentBufferIfNeeded(
+                encodeSubtimeSamplePtr,
+                (__bridge id<MTLBuffer>)info.fragmentInvocationCounter,
+                static_cast<NSUInteger>(info.fragmentInvocationCounterOffset),
+                static_cast<NSUInteger>(fragmentInvocationCounterSlot));
         }
         // GL_EXT_depth_bounds_test: the bounds the function tests the stored
         // depth against, at the slot its text names.
@@ -41946,6 +42125,36 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             }
             appglTraceDepthClampFragment("tessellation", declined, clampLow, clampHigh);
         }
+        // GL 4.6 core section 15.3: a draw that counts its fragment shader
+        // invocations takes the counting variant of its function, as on the
+        // translated route, its counter bound below. This route draws into a
+        // target of one sample.
+        std::string tessCountingFragmentMSL;
+        NSInteger tessFragmentInvocationCounterSlot = -1;
+        if (info.fragmentInvocationCounter != nullptr) {
+            const char* uncounted = nullptr;
+            if (info.fboColorTexture != nullptr &&
+                ((__bridge id<MTLTexture>)info.fboColorTexture).sampleCount > 1) {
+                uncounted = "multisample-target";
+            } else {
+                tessCountingFragmentMSL = *tessFragmentSource;
+                tessFragmentInvocationCounterSlot =
+                    appglFreeFragmentBufferSlot(tessCountingFragmentMSL);
+                if (tessFragmentInvocationCounterSlot < 0) {
+                    uncounted = "no-free-fragment-buffer";
+                } else if (!rewriteFragmentMSLForInvocationCount(
+                               tessCountingFragmentMSL,
+                               tessFragmentInvocationCounterSlot)) {
+                    uncounted = "fragment-function-form";
+                    tessFragmentInvocationCounterSlot = -1;
+                } else {
+                    tessFragmentSource = &tessCountingFragmentMSL;
+                }
+            }
+            appglNoteFragmentInvocationCount(
+                "tessellation", static_cast<unsigned>(info.program), uncounted,
+                tessFragmentInvocationCounterSlot, info.fragmentInvocationCounterOffset);
+        }
         id<MTLLibrary> fsLib = getOrCompileLibrary(*tessFragmentSource);
         if (fsLib == nil) return false;
         MTLFunctionConstantValues* emptyConstants = [[MTLFunctionConstantValues alloc] init];
@@ -42433,6 +42642,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                                  info.tessEvalRenderUniformSize, 16);
         }
         [enc setTessellationFactorBuffer:hwFactorBuf offset:0 instanceStride:0];
+        if (tessFragmentInvocationCounterSlot >= 0) {
+            [enc setFragmentBuffer:(__bridge id<MTLBuffer>)info.fragmentInvocationCounter
+                            offset:static_cast<NSUInteger>(info.fragmentInvocationCounterOffset)
+                           atIndex:static_cast<NSUInteger>(tessFragmentInvocationCounterSlot)];
+        }
         if (isPhase3) {
             [enc setVertexBuffer:cpOutBuf offset:0 atIndex:22];
             [enc setVertexBuffer:patchOutBuf offset:0 atIndex:20];
@@ -47794,6 +48008,47 @@ public:
         return true;
     }
 
+    // GL 4.6 core section 15.3: the counters of fragment shader invocations
+    // (MetalFrameGraph.h). A chunk is one shared buffer of
+    // kFragmentInvocationSlotsPerChunk slots of 8 bytes, zero when made. The
+    // frame graph holds the chunk it hands slots from; a reader of a slot
+    // holds its chunk; a command buffer that bound the buffer keeps its own
+    // reference until it completes.
+    struct FragmentInvocationChunk {
+        id<MTLBuffer> buffer = nil;
+        ~FragmentInvocationChunk() { [buffer release]; }
+    };
+    static constexpr std::uint32_t kFragmentInvocationSlotsPerChunk = 4096;
+    std::shared_ptr<FragmentInvocationChunk> fragmentInvocationChunk;
+    std::uint32_t fragmentInvocationNextSlot = 0;
+
+    bool reserveFragmentInvocationSlot(std::shared_ptr<void>& chunk,
+                                       void*& buffer,
+                                       std::uint32_t& byteOffset) {
+        if (fragmentInvocationChunk == nullptr ||
+            fragmentInvocationNextSlot >= kFragmentInvocationSlotsPerChunk) {
+            if (device == nil) {
+                return false;
+            }
+            id<MTLBuffer> storage = [device
+                newBufferWithLength:static_cast<NSUInteger>(kFragmentInvocationSlotsPerChunk) * 8u
+                            options:MTLResourceStorageModeShared];
+            if (storage == nil) {
+                return false;
+            }
+            std::memset(storage.contents, 0, storage.length);
+            auto made = std::make_shared<FragmentInvocationChunk>();
+            made->buffer = storage;
+            fragmentInvocationChunk = std::move(made);
+            fragmentInvocationNextSlot = 0;
+        }
+        chunk = fragmentInvocationChunk;
+        buffer = (__bridge void*)fragmentInvocationChunk->buffer;
+        byteOffset = fragmentInvocationNextSlot * 8u;
+        ++fragmentInvocationNextSlot;
+        return true;
+    }
+
 private:
 
     void resetReusablePassAttachment(MTLRenderPassAttachmentDescriptor* attachment) {
@@ -51320,6 +51575,25 @@ bool MetalFrameGraph::snapshotMeshQueryTotals(std::uint64_t sequence) {
 bool MetalFrameGraph::readMeshQueryTotals(std::uint64_t sequence,
                                           std::array<std::uint32_t, 16>& words) {
     return impl_->readMeshQueryTotals(sequence, words);
+}
+
+bool MetalFrameGraph::reserveFragmentInvocationSlot(std::shared_ptr<void>& chunk,
+                                                    void*& buffer,
+                                                    std::uint32_t& byteOffset) {
+    return impl_->reserveFragmentInvocationSlot(chunk, buffer, byteOffset);
+}
+
+std::uint64_t MetalFrameGraph::fragmentInvocationSlotCount(
+    const std::shared_ptr<void>& chunk, std::uint32_t byteOffset) {
+    const auto* held =
+        static_cast<const Impl::FragmentInvocationChunk*>(chunk.get());
+    if (held == nullptr || held->buffer == nil ||
+        static_cast<NSUInteger>(byteOffset) + 8u > held->buffer.length) {
+        return 0;
+    }
+    const auto* words = reinterpret_cast<const std::uint32_t*>(
+        static_cast<const std::uint8_t*>(held->buffer.contents) + byteOffset);
+    return (static_cast<std::uint64_t>(words[1]) << 32) | words[0];
 }
 
 std::uint64_t MetalFrameGraph::openCommandBufferSubmitIndex() const {
