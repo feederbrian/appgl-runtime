@@ -444,7 +444,7 @@ bool arbPointParametersRequested();
 // advertised, its shading-language macro is undefined and its directive
 // unknown, and the texture environment commands refuse COMBINE4_NV, the
 // four names and the ZERO source with INVALID_ENUM.
-// False unless APPGL_ADVERTISE_NV_TEXTURE_ENV_COMBINE4=1.
+// True unless APPGL_ADVERTISE_NV_TEXTURE_ENV_COMBINE4=0.
 bool nvTextureEnvCombine4Requested();
 
 // GL_EXT_texture_lod_bias: the level-of-detail bias of a texture unit

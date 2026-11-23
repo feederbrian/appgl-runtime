@@ -992,7 +992,7 @@ bool arbPointParametersRequested() {
 bool nvTextureEnvCombine4Requested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-texture-env-combine4", {},
-        {"APPGL_ADVERTISE_NV_TEXTURE_ENV_COMBINE4"}, false);
+        {"APPGL_ADVERTISE_NV_TEXTURE_ENV_COMBINE4"}, true);
     return enabled;
 }
 
