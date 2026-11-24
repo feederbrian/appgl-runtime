@@ -2423,10 +2423,13 @@ public:
                                  GLsizei width, GLsizei height,
                                  const std::uint8_t* rgbaPixels,
                                  std::size_t sourceRowBytes);
+    // `alphaOne`: the colour read from `srcTex` takes alpha one (its format
+    // has no alpha), so the window's alpha is set to one after the resolve.
     bool resolveMultisampleColorToDefaultFramebuffer(void* srcTex,
                                                      std::uint32_t srcSlice,
                                                      GLsizei width,
-                                                     GLsizei height);
+                                                     GLsizei height,
+                                                     bool alphaOne = false);
     bool resolveDefaultFramebufferMsaaColor();
     std::uint32_t defaultFramebufferSampleCount() const;
 

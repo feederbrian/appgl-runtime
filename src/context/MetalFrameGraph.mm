@@ -30319,7 +30319,8 @@ fragment float4 appgl_msaa_color_resolve_copy_fs(
     bool resolveMultisampleColorToDefaultFramebuffer(void* srcTexVoid,
                                                      std::uint32_t srcSlice,
                                                      GLsizei width,
-                                                     GLsizei height) {
+                                                     GLsizei height,
+                                                     bool alphaOne = false) {
         ++msaaDefaultColorResolveCalls;
         auto fail = [&]() {
             ++msaaDefaultColorResolveFailures;
@@ -30452,9 +30453,10 @@ fragment float4 appgl_msaa_color_resolve_copy_fs(
         // A resolve writes every channel of the image a framebuffer object
         // holds. A window without alpha bitplanes keeps alpha one: an
         // alpha-only fill follows (the window's own multisample image already
-        // holds one).
-        if (defaultFramebufferAlphaHeld && src != defaultMsaaColorTexture &&
-            !encodeHeldAlphaFill(dst)) {
+        // holds one). So does a read buffer whose format has no alpha
+        // (`alphaOne`): its colour is read with alpha one.
+        if ((defaultFramebufferAlphaHeld || alphaOne) &&
+            src != defaultMsaaColorTexture && !encodeHeldAlphaFill(dst)) {
             return fail();
         }
         ++msaaDefaultColorResolveSuccesses;
@@ -52460,9 +52462,10 @@ bool MetalFrameGraph::resolveMultisampleColorToDefaultFramebuffer(
     void* srcTex,
     std::uint32_t srcSlice,
     GLsizei width,
-    GLsizei height) {
+    GLsizei height,
+    bool alphaOne) {
     return impl_->resolveMultisampleColorToDefaultFramebuffer(
-        srcTex, srcSlice, width, height);
+        srcTex, srcSlice, width, height, alphaOne);
 }
 
 bool MetalFrameGraph::resolveDefaultFramebufferMsaaColor() {

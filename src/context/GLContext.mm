@@ -38498,6 +38498,209 @@ fragment float4 appgl_scaled_resolve_array_fs(
             }
             return false;
         };
+        // GL 4.6 core section 18.3.1 (compatibility 18.3.2) writes the
+        // values a blit takes from the read buffer, and a value read from a
+        // colour buffer takes zero, zero, zero and one for a red, green,
+        // blue or alpha component that the buffer's base internal format
+        // lacks (section 18.2.3). Formats of several base formats share one
+        // Metal pixel format (an RGB, alpha, luminance or intensity format
+        // is stored with four components), and a draw stores every
+        // component it writes, so the stored image of such a buffer holds
+        // components its format lacks. The staging below converts each
+        // pixel it reads by that rule; the routes that resolve or copy the
+        // stored image on the GPU set those components afterwards in the
+        // pixels they wrote, where the destination keeps them.
+        //
+        // The internal format of a colour image of a framebuffer: a
+        // texture's as the attached texture or view names it, else its
+        // level's (the format the staging's reads convert by).
+        auto blitColorInternalFormat =
+            [&](const GLFramebufferAttachment& attachment) -> GLenum {
+            if (attachment.kind == GLFramebufferAttachment::Kind::Texture) {
+                const ResolvedTextureAttachment resolved =
+                    resolveTextureAttachmentStorage(attachment);
+                if (!resolved.valid || resolved.storageTexture == nullptr) {
+                    return 0;
+                }
+                if (resolved.attachedTexture != nullptr &&
+                    resolved.attachedTexture->desc.internalFormat != 0) {
+                    return resolved.attachedTexture->desc.internalFormat;
+                }
+                const auto level =
+                    resolved.storageTexture->levels.find(resolved.level);
+                return level != resolved.storageTexture->levels.end()
+                    ? level->second.desc.internalFormat
+                    : 0;
+            }
+            if (attachment.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
+                const GLRenderbufferObject* renderbuffer =
+                    objects->renderbuffers().get(attachment.object);
+                return renderbuffer != nullptr ? renderbuffer->internalFormat
+                                               : 0;
+            }
+            return 0;
+        };
+        // The components a read of a colour buffer of `internalFormat`
+        // takes as constants (those canonicalizeFboReadbackRGBA8 sets).
+        auto componentsReadAsConstants =
+            [](GLenum internalFormat) -> MTLColorWriteMask {
+            switch (compatUploadBaseForInternalFormat(internalFormat)) {
+                case CompatUploadBase::Red:
+                case CompatUploadBase::Luminance:
+                case CompatUploadBase::Intensity:
+                    return MTLColorWriteMaskGreen | MTLColorWriteMaskBlue |
+                           MTLColorWriteMaskAlpha;
+                case CompatUploadBase::Rg:
+                    return MTLColorWriteMaskBlue | MTLColorWriteMaskAlpha;
+                case CompatUploadBase::Rgb:
+                    return MTLColorWriteMaskAlpha;
+                case CompatUploadBase::Alpha:
+                    return MTLColorWriteMaskRed | MTLColorWriteMaskGreen |
+                           MTLColorWriteMaskBlue;
+                case CompatUploadBase::LuminanceAlpha:
+                    return MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
+                case CompatUploadBase::Rgba:
+                    break;
+            }
+            return MTLColorWriteMaskNone;
+        };
+        // The components a GPU resolve or copy of the read buffer's stored
+        // image must set afterwards, for a destination that keeps the
+        // components `kept`: those the read format lacks, the destination
+        // keeps and the Metal pixel format `stored` holds. False when that
+        // cannot be said and the pair keeps the staging: an integer alpha,
+        // luminance or intensity format stores its components first, in
+        // other positions than the ones they are read from, and a pixel
+        // format whose components this does not know. `drawFormat` is 0 for
+        // the default framebuffer.
+        auto blitComponentsToSet =
+            [&](GLenum readFormat,
+                GLenum drawFormat,
+                MTLPixelFormat stored,
+                MTLColorWriteMask kept,
+                MTLColorWriteMask& components) -> bool {
+            components = MTLColorWriteMaskNone;
+            const MTLColorWriteMask lacking =
+                componentsReadAsConstants(readFormat) & kept;
+            if (lacking == MTLColorWriteMaskNone) {
+                return true;
+            }
+            GLfloat leadingLanes[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            if (packLegacyIntegerBaseStorageLanes(readFormat, leadingLanes) ||
+                (drawFormat != 0 &&
+                 packLegacyIntegerBaseStorageLanes(drawFormat,
+                                                   leadingLanes))) {
+                return false;
+            }
+            MTLColorWriteMask storedComponents = MTLColorWriteMaskNone;
+            switch (stored) {
+                case MTLPixelFormatBGRA8Unorm:
+                case MTLPixelFormatBGRA8Unorm_sRGB:
+                case MTLPixelFormatRGB10A2Unorm:
+                case MTLPixelFormatRGB10A2Uint:
+                case MTLPixelFormatBGR10A2Unorm:
+                    storedComponents = MTLColorWriteMaskAll;
+                    break;
+                case MTLPixelFormatRG11B10Float:
+                case MTLPixelFormatRGB9E5Float:
+                    storedComponents = MTLColorWriteMaskRed |
+                                       MTLColorWriteMaskGreen |
+                                       MTLColorWriteMaskBlue;
+                    break;
+                default:
+                    switch (nativeFormatInfo(stored).channels) {
+                        case 1:
+                            storedComponents = MTLColorWriteMaskRed;
+                            break;
+                        case 2:
+                            storedComponents =
+                                MTLColorWriteMaskRed | MTLColorWriteMaskGreen;
+                            break;
+                        case 4:
+                            storedComponents = MTLColorWriteMaskAll;
+                            break;
+                        default:
+                            return false;
+                    }
+                    break;
+            }
+            components = lacking & storedComponents;
+            return true;
+        };
+        // For the GPU routes between framebuffer objects: the components of
+        // the read buffer that `dstAttachment` keeps and a route must set,
+        // decided before the routes run (false: the pair keeps the staging,
+        // as does a destination image the step below cannot draw into).
+        auto blitComponentsToSetForImages =
+            [&](const GLFramebufferAttachment& srcAttachment,
+                const GLFramebufferAttachment& dstAttachment,
+                MTLColorWriteMask& components) -> bool {
+            components = MTLColorWriteMaskNone;
+            const MetalAttachmentBlitView srcView =
+                resolveMetalAttachmentBlitView(srcAttachment);
+            const MetalAttachmentBlitView dstView =
+                resolveMetalAttachmentBlitView(dstAttachment, true);
+            if (srcView.texture == nil || dstView.texture == nil) {
+                return true;  // no GPU route takes the pair
+            }
+            const GLenum drawFormat = blitColorInternalFormat(dstAttachment);
+            const MTLColorWriteMask kept = drawFormat == 0
+                ? MTLColorWriteMaskAll
+                : (MTLColorWriteMaskAll &
+                   ~componentsReadAsConstants(drawFormat));
+            if (!blitComponentsToSet(blitColorInternalFormat(srcAttachment),
+                                     drawFormat, srcView.texture.pixelFormat,
+                                     kept, components)) {
+                return false;
+            }
+            const MTLTextureType type = dstView.texture.textureType;
+            return components == MTLColorWriteMaskNone ||
+                   (frameGraph != nullptr &&
+                    (type == MTLTextureType2D ||
+                     type == MTLTextureType2DArray ||
+                     type == MTLTextureType2DMultisample ||
+                     type == MTLTextureType2DMultisampleArray ||
+                     type == MTLTextureType3D));
+        };
+        // The step itself, after a route wrote the window: zero, zero, zero
+        // and one drawn into `components` of every sample of the window's
+        // pixels, whose rows the routes place as the whole image, as the
+        // render order of the clip origin for a texture level, or as the
+        // order a renderbuffer records.
+        auto setBlitReadComponents =
+            [&](const GLFramebufferAttachment& dstAttachment,
+                MTLColorWriteMask components) -> bool {
+            if (components == MTLColorWriteMaskNone) {
+                return true;
+            }
+            const MetalAttachmentBlitView dstView =
+                resolveMetalAttachmentBlitView(dstAttachment, true);
+            if (frameGraph == nullptr || dstView.texture == nil) {
+                return false;
+            }
+            const bool wholeImage =
+                writeWindow.x == 0 && writeWindow.y == 0 &&
+                writeWindow.width == dstView.width &&
+                writeWindow.height == dstView.height;
+            const bool rowsFlipped = dstView.textureObject != nullptr
+                ? state->clipOrigin() != GL_UPPER_LEFT
+                : dstView.yFlip;
+            const GLint metalY = wholeImage || !rowsFlipped
+                ? writeWindow.y
+                : dstView.height - writeWindow.y - writeWindow.height;
+            const float zeroOne[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            const std::int64_t zeroOneInteger[4] = {0, 0, 0, 1};
+            return frameGraph->drawTextureColorClear(
+                (__bridge void*)dstView.texture,
+                static_cast<std::uint32_t>(dstView.level),
+                static_cast<std::uint32_t>(dstView.slice),
+                writeWindow.x, metalY, writeWindow.width, writeWindow.height,
+                zeroOne, zeroOneInteger,
+                (components & MTLColorWriteMaskRed) != 0,
+                (components & MTLColorWriteMaskGreen) != 0,
+                (components & MTLColorWriteMaskBlue) != 0,
+                (components & MTLColorWriteMaskAlpha) != 0);
+        };
         // A scaled resolve whose rectangles differ in size: the samples of
         // the read image are filtered on the GPU into the pixels of the
         // write window, window row 0 first, for the staging writers below.
@@ -38530,12 +38733,21 @@ fragment float4 appgl_scaled_resolve_array_fs(
                     (__bridge void*)srcView.texture);
                 frameGraph->endRenderPass();
             }
-            return filterScaledResolveWindow(
-                srcView.texture, srcView.slice, srcView.width, srcView.height,
-                srcView.yFlip, writeWindow.x, writeWindow.y,
-                writeWindow.width, writeWindow.height,
-                {srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1},
-                window);
+            if (!filterScaledResolveWindow(
+                    srcView.texture, srcView.slice, srcView.width,
+                    srcView.height, srcView.yFlip, writeWindow.x,
+                    writeWindow.y, writeWindow.width, writeWindow.height,
+                    {srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1},
+                    window)) {
+                return false;
+            }
+            // The filtered pixels are values read from the read buffer: the
+            // components its format lacks take their constants.
+            const GLenum readFormat = blitColorInternalFormat(srcAttachment);
+            for (std::size_t i = 0; i + 4u <= window.size(); i += 4u) {
+                canonicalizeFboReadbackRGBA8(readFormat, window.data() + i);
+            }
+            return true;
         };
         auto tryMetalDefaultColorResolveBlit =
             [&](const GLFramebufferAttachment& srcAttachment) {
@@ -38546,6 +38758,22 @@ fragment float4 appgl_scaled_resolve_array_fs(
                 resolveMetalAttachmentBlitView(srcAttachment);
             if (srcView.texture == nil || srcView.texture.sampleCount <= 1 ||
                 !isExactFullColorResolveRect(srcView, dstWidth, dstHeight)) {
+                return false;
+            }
+            // The window keeps red, green and blue, and alpha where it has
+            // alpha bitplanes. A read buffer that lacks red, green or blue
+            // keeps the staging; an alpha it lacks is set to one after the
+            // resolve.
+            MTLColorWriteMask setAfter = MTLColorWriteMaskNone;
+            if (!blitComponentsToSet(
+                    blitColorInternalFormat(srcAttachment), 0,
+                    srcView.texture.pixelFormat,
+                    MTLColorWriteMaskRed | MTLColorWriteMaskGreen |
+                        MTLColorWriteMaskBlue |
+                        (defaultFramebufferHasAlpha() ? MTLColorWriteMaskAlpha
+                                                      : MTLColorWriteMaskNone),
+                    setAfter) ||
+                (setAfter & ~MTLColorWriteMaskAlpha) != MTLColorWriteMaskNone) {
                 return false;
             }
             drainFramebufferAttachmentProducer(srcAttachment,
@@ -38563,7 +38791,8 @@ fragment float4 appgl_scaled_resolve_array_fs(
                     (__bridge void*)srcView.texture,
                     static_cast<std::uint32_t>(srcView.slice),
                     dstWidth,
-                    dstHeight)) {
+                    dstHeight,
+                    setAfter != MTLColorWriteMaskNone)) {
                 return false;
             }
             defaultFramebufferShadowValid = false;
@@ -40716,17 +40945,25 @@ fragment float4 appgl_scaled_resolve_array_fs(
                                               srcAttachment, *dstAttachment);
                             continue;
                         }
-                        if (!tryMetalFullColorResolveBlit(
-                                *srcAttachment, *dstAttachment) &&
-                            !tryMetalColorResolveWindowBlit(
-                                *srcAttachment, *dstAttachment) &&
-                            !tryMetalMultisampleColorCopyBlit(
-                                *srcAttachment, *dstAttachment)) {
+                        // The components of the read buffer the routes
+                        // below must set afterwards (blitComponentsToSet).
+                        MTLColorWriteMask setAfter = MTLColorWriteMaskNone;
+                        if (!blitComponentsToSetForImages(
+                                *srcAttachment, *dstAttachment, setAfter) ||
+                            (!tryMetalFullColorResolveBlit(
+                                 *srcAttachment, *dstAttachment) &&
+                             !tryMetalColorResolveWindowBlit(
+                                 *srcAttachment, *dstAttachment) &&
+                             !tryMetalMultisampleColorCopyBlit(
+                                 *srcAttachment, *dstAttachment)) ||
+                            !setBlitReadComponents(*dstAttachment, setAfter)) {
                             allColorDestinationsResolved = false;
                             break;
                         }
-                        logColorBlitRoute("metal", srcAttachment,
-                                          *dstAttachment);
+                        logColorBlitRoute(
+                            setAfter == MTLColorWriteMaskNone
+                                ? "metal" : "metal-set-components",
+                            srcAttachment, *dstAttachment);
                     }
                     metalResolvedColor =
                         sawColorDestination && allColorDestinationsResolved;
