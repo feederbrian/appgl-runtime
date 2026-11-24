@@ -526,7 +526,7 @@ bool atiEnvmapBumpmapAvailable();
 // to null, each returns at once if called through its exported symbol, and
 // Enable, Disable, IsEnabled and the Get commands refuse the extension's
 // state values with INVALID_ENUM.
-// False unless APPGL_ADVERTISE_ATI_FRAGMENT_SHADER=1.
+// True unless APPGL_ADVERTISE_ATI_FRAGMENT_SHADER=0.
 bool atiFragmentShaderRequested();
 bool atiFragmentShaderAvailable();
 

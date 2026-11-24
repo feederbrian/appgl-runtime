@@ -1024,7 +1024,7 @@ bool atiEnvmapBumpmapAvailable() {
 bool atiFragmentShaderRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ati-fragment-shader", {},
-        {"APPGL_ADVERTISE_ATI_FRAGMENT_SHADER"}, false);
+        {"APPGL_ADVERTISE_ATI_FRAGMENT_SHADER"}, true);
     return enabled;
 }
 
