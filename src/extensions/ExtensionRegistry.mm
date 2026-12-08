@@ -541,6 +541,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (nvViewportSwizzleRequested()) {
         appendExtensionIfMissing(state, "GL_NV_viewport_swizzle");
     }
+    // The fill rectangle polygon mode, in either profile, while the flag is
+    // on.
+    if (nvFillRectangleRequested()) {
+        appendExtensionIfMissing(state, "GL_NV_fill_rectangle");
+    }
     // The sRGB decode parameter of texture and sampler objects, in either
     // profile, while its flag is on.
     if (extTextureSRGBDecodeRequested()) {

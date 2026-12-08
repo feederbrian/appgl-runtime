@@ -671,8 +671,7 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
             return false;
         }
         const auto& raster = impl_->state->rasterState();
-        return raster.polygonModeFront == GL_FILL &&
-            raster.polygonModeBack == GL_FILL;
+        return polygonModesFill(raster);
     }();
     const bool suppressLegacyFixedFunctionForTf =
         transformFeedbackCaptureActiveForLegacyDraw;
@@ -1211,6 +1210,13 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         appglReportViewportSwizzleRefusal("solid-colour", "positions-without-w");
         return true;
     }
+    // GL_NV_fill_rectangle: this route draws the array's triangles as
+    // triangles; in the FILL_RECTANGLE_NV polygon mode such a draw is
+    // refused by name and draws nothing.
+    if (impl_->state->fillRectangleRasterization()) {
+        appglReportFillRectangleRefusal("solid-colour", "triangles-not-filled");
+        return true;
+    }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     impl_->keepDrawFramebufferDepthStencilRowOrder(
@@ -1475,8 +1481,7 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
             return false;
         }
         const auto& raster = impl_->state->rasterState();
-        return raster.polygonModeFront == GL_FILL &&
-            raster.polygonModeBack == GL_FILL;
+        return polygonModesFill(raster);
     }();
     const bool suppressLegacyFixedFunctionForTf =
         transformFeedbackCaptureActiveForLegacyDraw;
@@ -2375,6 +2380,13 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     // viewport that swizzles is refused by name and draws nothing.
     if (!impl_->viewportSwizzle.identityAt(0)) {
         appglReportViewportSwizzleRefusal("solid-colour", "positions-without-w");
+        return true;
+    }
+    // GL_NV_fill_rectangle: this route draws the array's triangles as
+    // triangles; in the FILL_RECTANGLE_NV polygon mode such a draw is
+    // refused by name and draws nothing.
+    if (impl_->state->fillRectangleRasterization()) {
+        appglReportFillRectangleRefusal("solid-colour", "triangles-not-filled");
         return true;
     }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);

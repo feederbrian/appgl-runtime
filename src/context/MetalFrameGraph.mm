@@ -13060,6 +13060,39 @@ void appglReportViewportSwizzleRefusal(const char* route, const char* reason)
     }
 }
 
+// GL_NV_fill_rectangle: a draw of triangles in the FILL_RECTANGLE_NV mode
+// that a route cannot draw as their bounding rectangles. One stderr line
+// names the route and the reason (the first eight of the process, then every
+// 256th); nothing is drawn, and it is not a GL error.
+void appglReportFillRectangleRefusal(const char* route, const char* reason)
+{
+    static std::atomic<std::uint64_t> refusals{0};
+    const std::uint64_t count = refusals.fetch_add(1) + 1;
+    if (count <= 8 || count % 256 == 0) {
+        std::fprintf(stderr,
+                     "[APPGL fill-rectangle-refused] route=%s reason=%s count=%llu\n",
+                     route != nullptr ? route : "(none)",
+                     reason != nullptr ? reason : "(none)",
+                     static_cast<unsigned long long>(count));
+        std::fflush(stderr);
+    }
+}
+
+void appglTraceFillRectangle(const char* route, std::size_t triangles,
+                             std::size_t rectangles, std::size_t culled)
+{
+    static const bool trace =
+        std::getenv("APPGL_TRACE_FILL_RECTANGLE") != nullptr;
+    if (!trace) {
+        return;
+    }
+    std::fprintf(stderr,
+                 "[APPGL fill-rectangle] route=%s triangles=%zu rectangles=%zu culled=%zu\n",
+                 route != nullptr ? route : "(none)", triangles, rectangles,
+                 culled);
+    std::fflush(stderr);
+}
+
 // GL 4.6 core section 15.3: FRAGMENT_SHADER_INVOCATIONS counts every
 // invocation of the fragment shader. A draw made while it is counted takes
 // this variant of its fragment function, which adds one to the draw's

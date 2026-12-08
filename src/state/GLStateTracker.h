@@ -16,6 +16,12 @@
 #ifndef GL_ALPHA_TEST_REF
 #define GL_ALPHA_TEST_REF 0x0BC2
 #endif
+#ifndef GL_QUAD_STRIP
+#define GL_QUAD_STRIP 0x0008
+#endif
+#ifndef GL_POLYGON
+#define GL_POLYGON 0x0009
+#endif
 
 namespace appgl {
 
@@ -130,6 +136,39 @@ struct GLRasterState {
     GLfloat pointSize = 1.0f;
     GLenum pointSpriteCoordOrigin = GL_UPPER_LEFT;
 };
+
+// The polygon modes under which the polygons of a draw are filled: FILL on
+// both faces, or FILL_RECTANGLE_NV on both (GL_NV_fill_rectangle), under
+// which each triangle is filled as its window-aligned bounding box. The
+// draw routes that choose by the polygon mode take the two alike, and draw
+// points and lines as in FILL mode under either.
+inline bool polygonModesFill(const GLRasterState& raster) {
+    return (raster.polygonModeFront == GL_FILL &&
+            raster.polygonModeBack == GL_FILL) ||
+           (raster.polygonModeFront == GL_FILL_RECTANGLE_NV &&
+            raster.polygonModeBack == GL_FILL_RECTANGLE_NV);
+}
+
+// The primitive types whose primitives reach the rasterizer as triangles
+// when no geometry or tessellation stage runs (GL 4.6 compatibility section
+// 10.1: quadrilaterals and polygons are taken apart as triangles, and the
+// adjacent vertices of the adjacency types are not drawn): the primitives
+// the polygon modes apply to.
+inline bool primitiveModeAssemblesTriangles(GLenum mode) {
+    switch (mode) {
+        case GL_TRIANGLES:
+        case GL_TRIANGLE_STRIP:
+        case GL_TRIANGLE_FAN:
+        case GL_TRIANGLES_ADJACENCY:
+        case GL_TRIANGLE_STRIP_ADJACENCY:
+        case GL_QUADS:
+        case GL_QUAD_STRIP:
+        case GL_POLYGON:
+            return true;
+        default:
+            return false;
+    }
+}
 
 struct GLFixedFunctionFogState {
     GLfloat start = 0.0f;
@@ -360,6 +399,13 @@ public:
     void setCullFace(GLenum mode);
     void setFrontFace(GLenum mode);
     void setPolygonMode(GLenum face, GLenum mode);
+    // GL_NV_fill_rectangle: whether both polygon modes are
+    // FILL_RECTANGLE_NV, under which a triangle is rasterized as its
+    // window-aligned bounding box; and whether the two modes agree on it
+    // (both are or neither is), without which Begin and every drawing command
+    // generate INVALID_OPERATION.
+    bool fillRectangleRasterization() const;
+    bool fillRectangleModesAgree() const;
     void setPolygonFillMode(GLenum mode);
     void setPolygonOffset(GLfloat factor, GLfloat units);
     void setPolygonOffsetClamp(GLfloat factor, GLfloat units, GLfloat clamp);
@@ -523,8 +569,10 @@ public:
     // Returns true if a draw command may proceed under the current state. In core
     // profile this rejects VAO 0 (the default vertex array) — bound by spec to be
     // GL_INVALID_OPERATION since 3.2 core. Compatibility profile permits VAO 0 as
-    // the default vertex array. The caller is responsible for translating a false
-    // return into the appropriate GL error and skipping applyDirtyStateForDraw.
+    // the default vertex array. Either profile rejects front and back polygon
+    // modes of which only one is FILL_RECTANGLE_NV (GL_NV_fill_rectangle). The
+    // caller is responsible for translating a false return into the
+    // appropriate GL error and skipping applyDirtyStateForDraw.
     bool validateForDraw() const;
 
     void applyDirtyStateForDraw(GLObjectStore& objects);

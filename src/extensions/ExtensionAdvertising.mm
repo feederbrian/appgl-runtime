@@ -942,6 +942,13 @@ bool nvViewportSwizzleRequested() {
     return enabled;
 }
 
+bool nvFillRectangleRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-fill-rectangle", {},
+        {"APPGL_ADVERTISE_NV_FILL_RECTANGLE"}, false);
+    return enabled;
+}
+
 bool nvFogDistanceRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-fog-distance", {}, {"APPGL_ADVERTISE_NV_FOG_DISTANCE"}, true);

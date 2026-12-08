@@ -597,6 +597,12 @@ bool GLContext::drawMeshTasksRecords(GLProgramObject& program,
     if (!impl_->validateCurrentProgramPipelineForDraw()) {
         return false;
     }
+    // GL_NV_fill_rectangle: INVALID_OPERATION when only one of the front and
+    // back polygon modes is FILL_RECTANGLE_NV, as for every drawing command.
+    if (!impl_->state->fillRectangleModesAgree()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // GL 4.6 section 10.9: conditional rendering discards the command.
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;

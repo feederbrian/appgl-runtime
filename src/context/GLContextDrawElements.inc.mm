@@ -169,8 +169,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
             return false;
         }
         const auto& raster = impl_->state->rasterState();
-        return raster.polygonModeFront == GL_FILL &&
-            raster.polygonModeBack == GL_FILL;
+        return polygonModesFill(raster);
     }();
     // The fixed-function legacy-array encoder cannot capture a bound shader's
     // transform-feedback outputs. Suppress it while capture is live; paused
@@ -1640,6 +1639,13 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     // viewport that swizzles is refused by name and draws nothing.
     if (!impl_->viewportSwizzle.identityAt(0)) {
         appglReportViewportSwizzleRefusal("solid-colour", "positions-without-w");
+        return true;
+    }
+    // GL_NV_fill_rectangle: this route draws the array's triangles as
+    // triangles; in the FILL_RECTANGLE_NV polygon mode such a draw is
+    // refused by name and draws nothing.
+    if (impl_->state->fillRectangleRasterization()) {
+        appglReportFillRectangleRefusal("solid-colour", "triangles-not-filled");
         return true;
     }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);

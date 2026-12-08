@@ -1338,6 +1338,16 @@ void GLStateTracker::setPolygonMode(GLenum face, GLenum mode) {
     markDirty(DirtyBit::RasterState);
 }
 
+bool GLStateTracker::fillRectangleRasterization() const {
+    return raster_.polygonModeFront == GL_FILL_RECTANGLE_NV &&
+           raster_.polygonModeBack == GL_FILL_RECTANGLE_NV;
+}
+
+bool GLStateTracker::fillRectangleModesAgree() const {
+    return (raster_.polygonModeFront == GL_FILL_RECTANGLE_NV) ==
+           (raster_.polygonModeBack == GL_FILL_RECTANGLE_NV);
+}
+
 void GLStateTracker::setPolygonFillMode(GLenum mode) {
     raster_.polygonModeFront = mode;
     raster_.polygonModeBack = mode;
@@ -2598,6 +2608,12 @@ void GLStateTracker::setClipDepthMode(GLenum depth) {
 GLenum GLStateTracker::clipDepthMode() const { return clipDepthMode_; }
 
 bool GLStateTracker::validateForDraw() const {
+    // GL_NV_fill_rectangle (the extension's changes to section 14.6.4): a
+    // drawing command generates INVALID_OPERATION when only one of the front
+    // and back polygon modes is FILL_RECTANGLE_NV.
+    if (!fillRectangleModesAgree()) {
+        return false;
+    }
     // GL 3.2+ core profile: drawing with VAO 0 is GL_INVALID_OPERATION. This guard
     // is what the future glDraw* entrypoints must consult before pushing work.
     // Compatibility profile keeps VAO 0 legal as the default vertex array.

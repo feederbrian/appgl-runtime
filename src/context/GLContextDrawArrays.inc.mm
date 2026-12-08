@@ -161,8 +161,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             !currentGenericVertexArraySuppliesProgramInput(program)) {
             const auto& raster = impl_->state->rasterState();
             routeLegacyClientArrayThroughTranslatedProgram =
-                raster.polygonModeFront == GL_FILL &&
-                raster.polygonModeBack == GL_FILL;
+                polygonModesFill(raster);
         }
         // GL 4.6 compatibility profile, sections 10.2, 10.4 and 11.1.1: the
         // fixed-function arrays and the generic arrays are separate state,
@@ -177,8 +176,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         // record feeds, or be a generic input whose array is disabled, which
         // takes its current value, as on the instanced route. A transform feedback
         // that is active, a program pipeline, a geometry or tessellation
-        // stage, a polygon mode other than FILL and a gl_DrawID read past
-        // the first draw of a multi-draw keep the routes they had.
+        // stage, a polygon mode other than FILL (polygonModesFill) and a
+        // gl_DrawID read past the first draw of a multi-draw keep the routes
+        // they had.
         if (programName != 0 && first >= 0 &&
             !isTransformFeedbackActive() &&
             programUsesCompatVertexInput(program) &&
@@ -212,9 +212,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             }
             const auto& raster = impl_->state->rasterState();
             routeLegacyClientArrayWithGenericArrays =
-                inputsFed &&
-                raster.polygonModeFront == GL_FILL &&
-                raster.polygonModeBack == GL_FILL;
+                inputsFed && polygonModesFill(raster);
         }
     }
     const bool transformFeedbackActiveForLegacyDraw =
@@ -257,8 +255,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             return false;
         }
         const auto& raster = impl_->state->rasterState();
-        return raster.polygonModeFront == GL_FILL &&
-            raster.polygonModeBack == GL_FILL;
+        return polygonModesFill(raster);
     }();
     if (!suppressLegacyFixedFunctionForTf &&
         !routeLegacyClientArrayThroughTranslatedProgram &&
@@ -4070,6 +4067,13 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         appglReportViewportSwizzleRefusal("solid-colour", "positions-without-w");
         return true;
     }
+    // GL_NV_fill_rectangle: this route draws the array's triangles as
+    // triangles; in the FILL_RECTANGLE_NV polygon mode such a draw is
+    // refused by name and draws nothing.
+    if (impl_->state->fillRectangleRasterization()) {
+        appglReportFillRectangleRefusal("solid-colour", "triangles-not-filled");
+        return true;
+    }
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     impl_->keepDrawFramebufferDepthStencilRowOrder(
@@ -4257,8 +4261,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 return false;
             }
             const auto& raster = impl_->state->rasterState();
-            return raster.polygonModeFront == GL_FILL &&
-                raster.polygonModeBack == GL_FILL;
+            return polygonModesFill(raster);
         }();
         if (routeLegacyClientArrayThroughTranslatedProgram) {
             std::vector<std::uint32_t> sequentialIndices(

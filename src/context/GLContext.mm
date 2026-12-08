@@ -59793,10 +59793,11 @@ static void populateTranslatedDrawFixedFunctionState(
     }
     tdi.pointSpriteCoordOrigin = state.rasterState().pointSpriteCoordOrigin;
     // Polygon stipple (GL 4.6 compatibility section 14.6.2) masks the
-    // fragments of polygons rasterized in FILL mode.
+    // fragments of polygons rasterized in FILL mode, and those of the
+    // rectangles of the FILL_RECTANGLE_NV mode (GL_NV_fill_rectangle), as
+    // the fixed-function draws mask every filled triangle.
     if (context != nullptr && state.isEnabled(GL_POLYGON_STIPPLE) &&
-        state.rasterState().polygonModeFront == GL_FILL &&
-        state.rasterState().polygonModeBack == GL_FILL) {
+        polygonModesFill(state.rasterState())) {
         tdi.polygonStippleEnabled = true;
         tdi.polygonStipple = context->polygonStipplePattern();
     }
@@ -63865,6 +63866,22 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         return false;
     }
     if (program.tessControlOutputVertices <= 0) return false;
+    // GL_NV_fill_rectangle: in the FILL_RECTANGLE_NV polygon mode each
+    // triangle the evaluation stage hands on is rasterized as its
+    // window-aligned bounding box. This route hands the triangles to the
+    // rasterizer as they are: such a draw takes the emulated route when that
+    // route can run the program, and is refused by name otherwise. Isolines
+    // and point mode hand on no triangles and are drawn here.
+    if (state->fillRectangleRasterization() &&
+        !state->isEnabled(GL_RASTERIZER_DISCARD) &&
+        program.tessGenMode != GL_ISOLINES && !program.tessGenPointMode) {
+        if (program.tessellationEmulated || program.tessellationInterpreted) {
+            return false;
+        }
+        appglReportFillRectangleRefusal("metal-tessellation",
+                                        "program-not-run-on-cpu-route");
+        return true;
+    }
     // An output declared without a location and the fragment input of its
     // name carry different numbers in the two functions this route links by
     // number. The emulated route pairs them by name (GL 4.6 section 7.4.1);
@@ -65009,6 +65026,15 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     // program and hands on the positions unswizzled; the interpreted route
     // swizzles the positions it replays (encodeEmulatedGsDraw).
     if (viewportSwizzle.active()) {
+        return false;
+    }
+    // GL_NV_fill_rectangle: this route's mesh function hands the triangles it
+    // emits to the rasterizer as they are; in the FILL_RECTANGLE_NV polygon
+    // mode a geometry stage that emits triangles is drawn by the interpreted
+    // route (encodeEmulatedGsDraw), which hands on rectangles or refuses the
+    // draw by name.
+    if (state->fillRectangleRasterization() &&
+        program.gsOutputTopology == GL_TRIANGLE_STRIP) {
         return false;
     }
     // GL_AMD_depth_clamp_separate: this route's mesh function is built with
@@ -66457,6 +66483,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
         owner);
     if (immediateTranslatedDrawHoldsNoPolygons) {
         tdi.polygonStippleEnabled = false;
+        // GL_NV_fill_rectangle: nor are they filled as rectangles.
+        tdi.fillRectangleApplied = true;
     }
     assignTranslatedDrawProgramMsl(tdi, *program);
     tdi.vertexReflection = &program->vertexReflection;
@@ -68515,6 +68543,22 @@ void GLContext::Impl::evictRenderPsoTotalCacheIfNeeded() {
 bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
     TranslatedDrawInfo& tdi,
     const TranslatedDrawPreflightSnapshot* preflight) {
+    // GL_NV_fill_rectangle (the extension's changes to section 14.6.4 of the
+    // OpenGL 4.3 compatibility profile): in the FILL_RECTANGLE_NV polygon mode
+    // the rasterizer fills the window-aligned bounding box of each triangle,
+    // which Metal does not. A route that has replaced the draw's triangles by
+    // their rectangles says so (fillRectangleApplied); a draw of triangles any
+    // other route hands on is refused by name and draws nothing, rather than
+    // drawn as triangles. Points and lines are drawn as they are.
+    const bool fillRectangleApplied = tdi.fillRectangleApplied;
+    tdi.fillRectangleApplied = false;
+    if (state->fillRectangleRasterization() && !fillRectangleApplied &&
+        !state->isEnabled(GL_RASTERIZER_DISCARD) &&
+        primitiveModeAssemblesTriangles(tdi.mode)) {
+        appglReportFillRectangleRefusal("translated", "triangles-not-filled");
+        tdi.encodedNothing = true;
+        return true;
+    }
     const auto wrapperPrepStart = drawPathProfile.enabled ? glDrawProfileNow() : GLDrawProfileTimePoint{};
     const bool hasPreflightVao =
         preflight != nullptr && preflight->vao != nullptr;

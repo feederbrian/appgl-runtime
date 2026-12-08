@@ -685,6 +685,17 @@ bool arbPostDepthCoverageRequested();
 // True unless APPGL_ADVERTISE_EXT_WINDOW_RECTANGLES=0.
 bool extWindowRectanglesRequested();
 
+// GL_NV_fill_rectangle: the polygon mode FILL_RECTANGLE_NV, under which a
+// triangle is rasterized as its window-aligned bounding box after the last
+// vertex processing stage (the extension's changes to section 14.6.4), and
+// the error of Begin and of every drawing command when only one of the
+// front and back modes is FILL_RECTANGLE_NV, in either profile. While it is
+// false the name is not advertised and PolygonMode refuses the mode as an
+// unknown name (INVALID_ENUM). The extension adds no command and nothing to
+// the shading language.
+// False unless APPGL_ADVERTISE_NV_FILL_RECTANGLE=1.
+bool nvFillRectangleRequested();
+
 // GL_NV_viewport_swizzle: ViewportSwizzleNV and the swizzle of each viewport
 // it sets, state of the viewport group (the extension's section 13.X and New
 // State), with its four components by the indexed Get commands, in either

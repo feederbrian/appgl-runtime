@@ -2473,6 +2473,9 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_VIEWPORT_SWIZZLE_Y_NV", "0x9359"),
     ("GL_VIEWPORT_SWIZZLE_Z_NV", "0x935A"),
     ("GL_VIEWPORT_SWIZZLE_W_NV", "0x935B"),
+    # GL_NV_fill_rectangle: the polygon mode that fills each triangle's
+    # window-aligned bounding box.
+    ("GL_FILL_RECTANGLE_NV", "0x933C"),
     # GL_EXT_depth_bounds_test: the test's enable and its bounds.
     ("GL_DEPTH_BOUNDS_TEST_EXT", "0x8890"),
     ("GL_DEPTH_BOUNDS_EXT", "0x8891"),

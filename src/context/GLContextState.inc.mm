@@ -694,6 +694,22 @@ void GLContext::setFrontFace(GLenum mode) {
 }
 
 void GLContext::setPolygonMode(GLenum face, GLenum mode) {
+    // GL 4.6 compatibility section 14.6.4: face is FRONT, BACK or
+    // FRONT_AND_BACK and mode POINT, LINE or FILL; any other value generates
+    // INVALID_ENUM and leaves the state unchanged. GL_NV_fill_rectangle adds
+    // the mode FILL_RECTANGLE_NV, a mode only while its name is advertised.
+    if (face != GL_FRONT && face != GL_BACK && face != GL_FRONT_AND_BACK) {
+        pushError(GL_INVALID_ENUM);
+        return;
+    }
+    const bool modeValid =
+        mode == GL_POINT || mode == GL_LINE || mode == GL_FILL ||
+        (mode == GL_FILL_RECTANGLE_NV &&
+         extensions::nvFillRectangleRequested());
+    if (!modeValid) {
+        pushError(GL_INVALID_ENUM);
+        return;
+    }
     impl_->state->setPolygonMode(face, mode);
 }
 

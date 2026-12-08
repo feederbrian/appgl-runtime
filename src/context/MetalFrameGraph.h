@@ -334,6 +334,18 @@ void appglReportDepthBoundsRefusal(const char* route, const char* reason);
 // draw is drawn.
 void appglReportViewportSwizzleRefusal(const char* route, const char* reason);
 
+// GL_NV_fill_rectangle: names, on stderr, a draw of triangles in the
+// FILL_RECTANGLE_NV polygon mode that a route cannot draw as the triangles'
+// window-aligned bounding rectangles and refuses (route: the route; reason:
+// why), at a limited rate (MetalFrameGraph.mm). Nothing of the draw is drawn.
+void appglReportFillRectangleRefusal(const char* route, const char* reason);
+
+// GL_NV_fill_rectangle: with APPGL_TRACE_FILL_RECTANGLE set, names on stderr
+// each draw whose triangles a route replaced by their bounding rectangles
+// (route: the route; triangles, rectangles and culled: the counts).
+void appglTraceFillRectangle(const char* route, std::size_t triangles,
+                             std::size_t rectangles, std::size_t culled);
+
 // Describes a single draw call. Phase A Group 7 delivers a minimal draw path:
 // one vertex attribute (vec3 position at attribute 0) and one fragment uniform
 // (vec4 color). Later groups extend this to cover the full vertex/fragment
@@ -1252,6 +1264,16 @@ struct TranslatedDrawInfo {
     // row order stay as they were (GL 4.6 core section 17.4.3: a cleared
     // buffer holds the clear until a fragment writes it).
     bool encodedNothing = false;
+
+    // GL_NV_fill_rectangle: set by a route before it hands the draw to
+    // encodeTranslatedDrawAndMarkFbo (which reads and clears it) when the
+    // rule of the FILL_RECTANGLE_NV polygon mode is applied to the draw
+    // already: the route has replaced its triangles by their window-aligned
+    // bounding rectangles, or its triangles are no polygons (points or lines
+    // the route expanded into triangles). In that mode a draw of triangles
+    // without it is refused by name, so that no route draws polygons as
+    // triangles.
+    bool fillRectangleApplied = false;
 
     // GL 4.6 core section 15.3: the counter of a draw made while
     // FRAGMENT_SHADER_INVOCATIONS is counted: two 32-bit words (low, high)

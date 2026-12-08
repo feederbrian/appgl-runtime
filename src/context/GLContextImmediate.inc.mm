@@ -7638,6 +7638,15 @@ void GLContext::beginImmediate(GLenum mode) {
         pushError(GL_INVALID_OPERATION);
         return;
     }
+    // GL_NV_fill_rectangle: Begin generates INVALID_OPERATION when only one
+    // of the front and back polygon modes is FILL_RECTANGLE_NV (the
+    // extension's changes to section 14.6.4); checked when the Begin
+    // executes.
+    if (!(impl_->displayLists.compiling && !impl_->displayLists.replaying) &&
+        !impl_->state->fillRectangleModesAgree()) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
     // With a program mode enabled the primitive is drawn by the bound
     // programs: Begin generates INVALID_OPERATION for an invalid one and does
     // not start a primitive. The program's inputs are taken per vertex as a
@@ -8548,8 +8557,7 @@ void GLContext::endImmediate() {
         !immediateProgram->hasTessellation &&
         !immediateProgram->gsPresent &&
         immediateProgramUsesVertexID &&
-        immediateRaster.polygonModeFront == GL_FILL &&
-        immediateRaster.polygonModeBack == GL_FILL;
+        polygonModesFill(immediateRaster);
     if (preserveLogicalVertexIDs) {
         // The vertices as specified, with each one's snapshot of the
         // attributes the 64-byte vertex does not carry (section 10.7.3).
@@ -12049,6 +12057,16 @@ void GLContext::endImmediate() {
         return touched;
     };
 
+    // GL_NV_fill_rectangle (the extension's changes to section 14.6.4): in
+    // the FILL_RECTANGLE_NV polygon mode each triangle is filled as its
+    // window-aligned bounding box, which this route does not draw: a draw of
+    // triangles is refused by name and draws nothing. Points and lines (those
+    // expanded into triangles above among them) are drawn as they are.
+    if (impl_->state->fillRectangleRasterization() &&
+        polygonOffsetPrimitiveMode == GL_TRIANGLES) {
+        appglReportFillRectangleRefusal("fixed-function", "triangles-not-filled");
+        return;
+    }
     if (!impl_->materializeLazyFboCanonicalClearsForDrawFramebuffer()) {
         return;
     }
@@ -14967,6 +14985,15 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             }
         }
         pointVertices.swap(clipped);
+    }
+    // GL_NV_fill_rectangle (the extension's changes to section 14.6.4): in
+    // the FILL_RECTANGLE_NV polygon mode each triangle is filled as its
+    // window-aligned bounding box, which this route does not draw: the draw's
+    // triangles are refused by name and not drawn.
+    if (!fillVertices.empty() && impl_->state->fillRectangleRasterization()) {
+        appglReportFillRectangleRefusal("fixed-function-arrays",
+                                        "triangles-not-filled");
+        fillVertices.clear();
     }
     if (fillVertices.empty() && lineVertices.empty() && pointVertices.empty()) {
         return true;

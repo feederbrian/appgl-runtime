@@ -247,6 +247,17 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                           "polygon mode POINT is not applied to the triangles "
                           "of mesh draws yet");
         }
+        // GL_NV_fill_rectangle: in the FILL_RECTANGLE_NV mode each triangle
+        // is rasterized as its window-aligned bounding box; the triangles a
+        // mesh function emits reach the rasterizer as they are.
+        if (mesh.outputType == GL_TRIANGLES && (frontDrawn || backDrawn) &&
+            impl_->state->fillRectangleRasterization() &&
+            !impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
+            appglReportFillRectangleRefusal("mesh-tasks", "triangles-not-filled");
+            return refuse("polygon-mode-fill-rectangle",
+                          "polygon mode FILL_RECTANGLE_NV is not applied to the "
+                          "triangles of mesh draws");
+        }
     }
     // Each stage's reflection is its own program's (equal to the copy a
     // pipeline's composition holds), so that its resources resolve against
