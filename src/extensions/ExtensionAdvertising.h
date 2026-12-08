@@ -173,7 +173,7 @@ bool oesTextureCompressionAstcRequested();
 // advertised, its shading-language macro is undefined and its directive
 // unknown, and the two formats are unknown to every entry point and missing
 // from COMPRESSED_TEXTURE_FORMATS; the extension has no commands.
-// False unless APPGL_ADVERTISE_3DFX_TEXTURE_COMPRESSION_FXT1=1.
+// True unless APPGL_ADVERTISE_3DFX_TEXTURE_COMPRESSION_FXT1=0.
 bool tdfxTextureCompressionFxt1Requested();
 
 // GL_EXT_texture_sRGB_R8 and GL_EXT_texture_sRGB_RG8: the internal formats
