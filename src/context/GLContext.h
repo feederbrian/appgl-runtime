@@ -43,6 +43,10 @@ enum class BeginEndCommandClass : std::uint8_t;  // AppGLBeginEndCommands.h
 namespace assembly {
 struct StateBinding;
 }  // namespace assembly
+namespace atifs {
+struct FragmentDraw;
+struct Shader;
+}  // namespace atifs
 class GLContext {
 public:
     enum class FramebufferTextureNameError {
@@ -1766,6 +1770,16 @@ private:
     // commands (queryAssemblyProgramState asks it first): false for any other
     // pname and while the extension is not available.
     bool queryAtiFragmentShaderState(GLenum pname, GLdouble* values, int& count);
+    // True when the bound ATI_fragment_shader shader draws: the mode is
+    // enabled, no GLSL program, program pipeline or fragment program mode
+    // takes the fragment stage (fp is the enabled fragment program, else
+    // null), and the shader is valid; `draw` then holds it and the state its
+    // text reads (GLContextFragmentShaderAti.inc.mm).
+    bool atiFragmentShaderDraw(const AssemblyProgramObject* fp, atifs::FragmentDraw& draw);
+    // The shader's eight constants as it reads them, into the vec4 array at
+    // `location` of `count` elements.
+    void loadAtiFragmentShaderConstants(GLuint program, GLint location, GLint count,
+                                        const atifs::Shader& shader);
     GLProgramObject* validateProgramUniformTarget(GLuint program);
     AssemblyProgramTarget* assemblyTarget(GLenum target);
     AssemblyProgramObject* assemblyBoundObject(GLenum target);
@@ -1801,13 +1815,19 @@ private:
     bool rasterPosThroughVertexStage(float x, float y, float z, float w);
     bool checkAssemblyProgramModes(const char* command, const AssemblyProgramObject*& vp,
                                    const AssemblyProgramObject*& fp, bool& assemblyDraws);
-    AssemblyDrawPair* assemblyDrawPair(const AssemblyProgramObject* vp, const AssemblyProgramObject* fp);
+    // `ati`: the ATI_fragment_shader shader that draws in place of the
+    // fixed-function fragment stage (fp then null).
+    AssemblyDrawPair* assemblyDrawPair(const AssemblyProgramObject* vp, const AssemblyProgramObject* fp,
+                                       const atifs::FragmentDraw* ati = nullptr);
     void releaseAssemblyDrawPair(AssemblyDrawPair& pair);
     GLuint allocateAssemblyInternalName();
     void loadAssemblyParameters(GLuint program, GLint location, GLint count,
                                 const AssemblyProgramObject& object);
     std::array<float, 4> evaluateAssemblyState(const assembly::StateBinding& binding);
-    std::string assemblyFixedFunctionVertexText(const AssemblyProgramObject& fp, std::string& key);
+    // The fixed-function vertex stage for a fragment stage that reads the
+    // attributes `attributesRead` (bits of assembly::kFragmentTexCoordBase
+    // and the other fragment attribute slots).
+    std::string assemblyFixedFunctionVertexText(std::uint64_t attributesRead, std::string& key);
     std::string assemblyFixedFunctionFragmentText(std::string& key);
     // The link itself. linkProgram takes the inputs the link reads before
     // it runs and keeps them with a successful executable (section 7.5).

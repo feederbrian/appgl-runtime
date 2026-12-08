@@ -410,7 +410,7 @@ std::string assemblyLoweredText(const AssemblyProgramObject& object, std::uint64
 
 }  // namespace
 
-std::string GLContext::assemblyFixedFunctionVertexText(const AssemblyProgramObject& fp, std::string& key) {
+std::string GLContext::assemblyFixedFunctionVertexText(std::uint64_t attributesRead, std::string& key) {
     GLStateTracker& st = *impl_->state;
     AssemblyFixedVertexState s;
     for (GLenum plane = 0; plane < 8; ++plane) {
@@ -436,7 +436,7 @@ std::string GLContext::assemblyFixedFunctionVertexText(const AssemblyProgramObje
             s.texGenMode[unit][c] = impl_->texGenUnits[unit][c].mode;
         }
     }
-    s.attributesRead = fp.program.attributesRead;
+    s.attributesRead = attributesRead;
     s.fogCoordSource = impl_->fog.coordSource;
     s.fogDistanceMode = impl_->fog.distanceMode;
     return assemblyFixedVertexGlsl(s, key);
@@ -611,7 +611,8 @@ void GLContext::releaseAssemblyDrawPair(AssemblyDrawPair& pair) {
 // The internal compile and link are not GL commands of the application: an
 // error they record is taken back.
 AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
-                                              const AssemblyProgramObject* fp) {
+                                              const AssemblyProgramObject* fp,
+                                              const atifs::FragmentDraw* ati) {
     AssemblyProgramContextState& assembly = impl_->assembly;
     bool clip = false;
     for (GLenum plane = 0; plane < 8; ++plane) {
@@ -633,7 +634,21 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
             vertexKey += "p" + std::to_string(vertexPlainShadow);
         }
     } else {
-        vertexText = assemblyFixedFunctionVertexText(*fp, vertexKey);
+        // The fixed-function vertex stage writes the texture coordinates the
+        // fragment stage reads: a fragment program's attributes, or the sets
+        // an ATI_fragment_shader shader routes.
+        std::uint64_t attributesRead = 0;
+        if (fp != nullptr) {
+            attributesRead = fp->program.attributesRead;
+        } else if (ati != nullptr && ati->shader != nullptr) {
+            const std::uint8_t sets = atifs::coordinateSetsRead(*ati->shader);
+            for (int set = 0; set < atifs::kCoordinateSets; ++set) {
+                if ((sets & (1u << set)) != 0) {
+                    attributesRead |= std::uint64_t{1} << (assembly::kFragmentTexCoordBase + set);
+                }
+            }
+        }
+        vertexText = assemblyFixedFunctionVertexText(attributesRead, vertexKey);
     }
     std::string fragmentKey;
     std::string fragmentText;
@@ -642,6 +657,8 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
         if (fragmentPlainShadow != 0) {
             fragmentKey += "p" + std::to_string(fragmentPlainShadow);
         }
+    } else if (ati != nullptr && ati->shader != nullptr) {
+        fragmentKey = atifs::drawKey(*ati);
     } else {
         fragmentText = assemblyFixedFunctionFragmentText(fragmentKey);
     }
@@ -666,6 +683,8 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
     }
     if (fp != nullptr) {
         fragmentText = assemblyLoweredText(*fp, fragmentPlainShadow);
+    } else if (ati != nullptr && ati->shader != nullptr) {
+        fragmentText = atifs::fragmentShaderText(*ati);
     }
     AssemblyDrawPair& pair = assembly.drawPairs[key];
     pair.lastUse = ++assembly.drawUseCounter;
@@ -751,8 +770,25 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
                 }
             }
         }
-        // Both fragment stages, a program's and the fixed-function one,
-        // declare the colour clamp.
+        // An ATI_fragment_shader shader's constants and the samplers of the
+        // units its SampleMapATI instructions read (register n: unit n).
+        if (fp == nullptr && ati != nullptr && ati->shader != nullptr) {
+            arrayOf(atifs::kConstantUniform, pair.fragmentParameterLocation, pair.fragmentParameterCount);
+            const std::uint8_t sampled = atifs::sampledRegisters(*ati->shader);
+            for (int reg = 0; reg < atifs::kRegisters; ++reg) {
+                if ((sampled & (1u << reg)) == 0 || ati->inputs.targets[static_cast<std::size_t>(reg)] == 0) {
+                    continue;
+                }
+                const GLint location = getUniformLocation(pair.program, atifs::samplerUniform(reg).c_str());
+                if (location >= 0) {
+                    const GLint unit = reg;
+                    (void)setUniformScalarVectorForProgram(pair.program, location, UniformElementType::Int,
+                                                           1, 1, &unit);
+                }
+            }
+        }
+        // Every fragment stage, a program's, an ATI_fragment_shader shader's
+        // and the fixed-function one, declares the colour clamp.
         pair.colorClampLocation = getUniformLocation(pair.program, assembly::kColorClampUniform);
     }
     if (!errorBefore) {
@@ -902,12 +938,19 @@ bool GLContext::beginAssemblyDrawScope(const char* command, bool& swapped, bool&
     if (!checkAssemblyProgramModes(command, vp, fp, assemblyDraws)) {
         return false;
     }
+    // ATI_fragment_shader: with FRAGMENT_SHADER_ATI enabled and no fragment
+    // program, GLSL program or program pipeline taking the fragment stage,
+    // the bound valid shader draws in place of the texture environment
+    // (its section 3.8.11), after the vertex program of an enabled vertex
+    // program mode or the fixed-function vertex stage.
+    atifs::FragmentDraw atiDraw;
+    const bool atiDraws = atiFragmentShaderDraw(fp, atiDraw);
     // With a GLSL program in use the draw runs the GLSL program alone: a
     // GLSL stage beside an assembly stage is not drawn as a mix.
-    if (!assemblyDraws) {
+    if (!assemblyDraws && !atiDraws) {
         return true;
     }
-    AssemblyDrawPair* pair = assemblyDrawPair(vp, fp);
+    AssemblyDrawPair* pair = assemblyDrawPair(vp, fp, atiDraws ? &atiDraw : nullptr);
     if (pair == nullptr || !pair->built) {
         if (pair != nullptr && !pair->refusalReported) {
             pair->refusalReported = true;
@@ -922,6 +965,9 @@ bool GLContext::beginAssemblyDrawScope(const char* command, bool& swapped, bool&
     }
     if (fp != nullptr) {
         loadAssemblyParameters(pair->program, pair->fragmentParameterLocation, pair->fragmentParameterCount, *fp);
+    } else if (atiDraws) {
+        loadAtiFragmentShaderConstants(pair->program, pair->fragmentParameterLocation,
+                                       pair->fragmentParameterCount, *atiDraw.shader);
     }
     // The fragment colour clamp in effect for this draw: CLAMP_FRAGMENT_COLOR
     // TRUE, or FIXED_ONLY with every enabled colour buffer fixed-point (GL 4.6
@@ -938,7 +984,7 @@ bool GLContext::beginAssemblyDrawScope(const char* command, bool& swapped, bool&
         std::fprintf(stderr, "[APPGL assembly-draw] %s program=%u vertex=%s fragment=%s clamp=%d "
                      "plain-shadow-units=0x%llx/0x%llx\n", command,
                      pair->program, vp != nullptr ? "program" : "fixed-function",
-                     fp != nullptr ? "program" : "fixed-function", clampColor,
+                     fp != nullptr ? "program" : (atiDraws ? "ati-fragment-shader" : "fixed-function"), clampColor,
                      static_cast<unsigned long long>(pair->vertexPlainShadowUnits),
                      static_cast<unsigned long long>(pair->fragmentPlainShadowUnits));
     }

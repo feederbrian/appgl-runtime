@@ -168,4 +168,47 @@ private:
     const char* reason_ = "";
 };
 
+// What a draw reads besides the shader. For each register a SampleMapATI
+// writes, the target of the texture its unit applies: the unit's enabled
+// target of the highest priority (TEXTURE_CUBE_MAP, TEXTURE_3D,
+// TEXTURE_RECTANGLE, TEXTURE_2D, TEXTURE_1D: OpenGL 4.6 compatibility
+// section 16.2, the texture environment this shader replaces), or 0 while the
+// unit has none enabled; and the fog mode while FOG is enabled, else 0.
+struct DrawInputs {
+    std::array<GLenum, kRegisters> targets{};
+    GLenum fogMode = 0;
+};
+
+// The shader a draw runs, with the inputs its text depends on.
+struct FragmentDraw {
+    const Shader* shader = nullptr;
+    DrawInputs inputs;
+};
+
+// Bit n: the shader's SampleMapATI writes REG_n_ATI (texture unit n).
+std::uint8_t sampledRegisters(const Shader& shader);
+// Bit n: the shader reads coordinate set n (TEXTUREn_ARB).
+std::uint8_t coordinateSetsRead(const Shader& shader);
+
+// The names the shading-language text declares: the constants (vec4[8]) and
+// the sampler of register n.
+inline constexpr char kConstantUniform[] = "appgl_atifs_con";
+std::string samplerUniform(int reg);
+
+// A key that is equal for two draws exactly when fragmentShaderText returns
+// the same text for them.
+std::string drawKey(const FragmentDraw& draw);
+
+// The fragment shader a draw runs for the shader, in the OpenGL Shading
+// Language 1.30 of the compatibility profile: the registers as vec4 values,
+// zero before their first write; the first pass's routing, its instruction
+// pairs (the colour and alpha instructions of a pair read the registers as
+// they were before the pair and write after it); the second pass's routing
+// from the first pass's registers, which are otherwise not kept, and its
+// pairs; REG_0_ATI as the colour, then fog, then the fragment colour clamp
+// the draw sets in the assembly route's clamp uniform. The registers are
+// single-precision values: the text's range [-8, 8] is held, and a value
+// beyond it is not clamped.
+std::string fragmentShaderText(const FragmentDraw& draw);
+
 }  // namespace appgl::atifs

@@ -143,3 +143,59 @@ bool GLContext::queryAtiFragmentShaderState(GLenum pname, GLdouble* values, int&
             return false;
     }
 }
+
+bool GLContext::atiFragmentShaderDraw(const AssemblyProgramObject* fp, atifs::FragmentDraw& draw) {
+    draw = atifs::FragmentDraw{};
+    if (fp != nullptr || !extensions::atiFragmentShaderAvailable() ||
+        !impl_->state->isEnabled(GL_FRAGMENT_SHADER_ATI)) {
+        return false;
+    }
+    // A GLSL program in use or a bound program pipeline takes the fragment
+    // stage, as it takes it from the texture environment.
+    if (impl_->state->currentProgram() != 0 || impl_->state->currentProgramPipeline() != 0) {
+        return false;
+    }
+    // A shader being defined, never defined, or whose definition ended with
+    // an error is invalid: the results of a draw are then undefined (section
+    // 3.8.11), and the draw takes the texture environment, with no error.
+    const atifs::ContextState& shaders = impl_->atiFragmentShader;
+    if (shaders.specifying() || !shaders.boundShader().valid) {
+        return false;
+    }
+    draw.shader = &shaders.boundShader();
+    // The target each SampleMapATI reads: its unit's enabled target of the
+    // highest priority (GL 4.6 compatibility section 16.2), none when the
+    // unit has no target enabled.
+    const std::uint8_t sampled = atifs::sampledRegisters(*draw.shader);
+    for (int reg = 0; reg < atifs::kRegisters; ++reg) {
+        if ((sampled & (1u << reg)) == 0) {
+            continue;
+        }
+        for (GLenum target : {GL_TEXTURE_CUBE_MAP, GL_TEXTURE_3D, GL_TEXTURE_RECTANGLE, GL_TEXTURE_2D,
+                              GL_TEXTURE_1D}) {
+            if (impl_->state->isTextureEnableIndexed(target, static_cast<GLuint>(reg))) {
+                draw.inputs.targets[static_cast<std::size_t>(reg)] = target;
+                break;
+            }
+        }
+    }
+    // Fog follows the shader as it follows the texture environment
+    // (compatibility section 16.4).
+    draw.inputs.fogMode = impl_->state->isEnabled(GL_FOG) ? impl_->fog.mode : 0;
+    return true;
+}
+
+void GLContext::loadAtiFragmentShaderConstants(GLuint program, GLint location, GLint count,
+                                               const atifs::Shader& shader) {
+    if (location < 0 || count <= 0) {
+        return;
+    }
+    const GLint elements = std::min<GLint>(count, atifs::kConstants);
+    std::vector<float> values(static_cast<std::size_t>(elements) * 4u, 0.0f);
+    for (GLint i = 0; i < elements; ++i) {
+        const std::array<GLfloat, 4> value = impl_->atiFragmentShader.constant(shader, i);
+        std::memcpy(&values[static_cast<std::size_t>(i) * 4u], value.data(), sizeof(float) * 4u);
+    }
+    (void)setUniformScalarVectorForProgram(program, location, UniformElementType::Float, 4, elements,
+                                           values.data());
+}

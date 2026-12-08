@@ -17,6 +17,8 @@
 
 #include "FragmentShaderAti.h"
 
+#include "AssemblyProgram.h"
+
 #include <algorithm>
 #include <limits>
 
@@ -446,6 +448,314 @@ GLenum ContextState::setConstant(GLuint dst, const GLfloat* value) {
         std::copy(value, value + 4, globalConstants_[index].begin());
     }
     return GL_NO_ERROR;
+}
+
+// The text a draw runs (fragmentShaderText). Choices where the extension
+// leaves the outcome open:
+//   - every register reads zero before its first write, and the second
+//     pass's registers start at zero but for those its routing writes (a
+//     register keeps its first-pass value only through a PassTexCoordATI of
+//     itself, section 3.8.11);
+//   - the fourth component of a register a PassTexCoordATI writes is the
+//     coordinate's q (SWIZZLE_STR_ATI), r (SWIZZLE_STQ_ATI) or 1 (the two
+//     projecting swizzles); the text leaves it undefined;
+//   - a SampleMapATI of a unit with no texture target enabled reads
+//     (0, 0, 0, 1), the texel of an incomplete texture;
+//   - an alpha DOT2_ADD_ATI, DOT3_ATI or DOT4_ATI takes the result of the
+//     colour instruction it pairs with, before that instruction's
+//     destination modifier, and applies its own ("the parameters are
+//     ignored ... The result of the color instruction will simply be placed
+//     in the alpha <dst>", Table 3.21's note);
+//   - the secondary colour is not added to the result (the shader reads it
+//     as an interpolator), and fog follows the shader as it follows the
+//     texture environment it replaces.
+
+std::uint8_t sampledRegisters(const Shader& shader) {
+    std::uint8_t mask = 0;
+    for (int pass = 0; pass < shader.passCount && pass < kPasses; ++pass) {
+        for (int reg = 0; reg < kRegisters; ++reg) {
+            if (shader.passes[static_cast<std::size_t>(pass)].setup[static_cast<std::size_t>(reg)].kind ==
+                Setup::Kind::SampleMap) {
+                mask = static_cast<std::uint8_t>(mask | (1u << reg));
+            }
+        }
+    }
+    return mask;
+}
+
+std::uint8_t coordinateSetsRead(const Shader& shader) {
+    std::uint8_t mask = 0;
+    for (int pass = 0; pass < shader.passCount && pass < kPasses; ++pass) {
+        for (const Setup& setup : shader.passes[static_cast<std::size_t>(pass)].setup) {
+            if (setup.kind != Setup::Kind::None && setup.source >= GL_TEXTURE0 &&
+                setup.source < GL_TEXTURE0 + kCoordinateSets) {
+                mask = static_cast<std::uint8_t>(mask | (1u << (setup.source - GL_TEXTURE0)));
+            }
+        }
+    }
+    return mask;
+}
+
+std::string samplerUniform(int reg) {
+    return "appgl_atifs_tex" + std::to_string(reg);
+}
+
+std::string drawKey(const FragmentDraw& draw) {
+    std::string key = "ati" + std::to_string(draw.shader != nullptr ? draw.shader->generation : 0);
+    const std::uint8_t sampled = draw.shader != nullptr ? sampledRegisters(*draw.shader) : 0;
+    for (int reg = 0; reg < kRegisters; ++reg) {
+        if ((sampled & (1u << reg)) != 0) {
+            key += ":t" + std::to_string(reg) + "." +
+                   std::to_string(draw.inputs.targets[static_cast<std::size_t>(reg)]);
+        }
+    }
+    if (draw.inputs.fogMode != 0) {
+        key += ":fog" + std::to_string(draw.inputs.fogMode);
+    }
+    return key;
+}
+
+namespace {
+
+const char* samplerType(GLenum target) {
+    switch (target) {
+        case GL_TEXTURE_1D: return "sampler1D";
+        case GL_TEXTURE_2D: return "sampler2D";
+        case GL_TEXTURE_3D: return "sampler3D";
+        case GL_TEXTURE_CUBE_MAP: return "samplerCube";
+        case GL_TEXTURE_RECTANGLE: return "sampler2DRect";
+        default: return nullptr;
+    }
+}
+
+// The coordinate components a lookup of the target reads.
+const char* lookupComponents(GLenum target) {
+    switch (target) {
+        case GL_TEXTURE_1D: return ".x";
+        case GL_TEXTURE_3D:
+        case GL_TEXTURE_CUBE_MAP: return ".xyz";
+        default: return ".xy";
+    }
+}
+
+std::string reg(int n) {
+    return "r" + std::to_string(n);
+}
+
+// The value a routing instruction reads, through its swizzle (Table 3.20).
+std::string routedValue(const Setup& setup) {
+    std::string source;
+    if (setup.source >= GL_TEXTURE0 && setup.source < GL_TEXTURE0 + kCoordinateSets) {
+        source = "gl_TexCoord[" + std::to_string(setup.source - GL_TEXTURE0) + "]";
+    } else {
+        source = "p" + std::to_string(setup.source - GL_REG_0_ATI);
+    }
+    switch (setup.swizzle) {
+        case GL_SWIZZLE_STQ_ATI:
+            return source + ".xywz";
+        case GL_SWIZZLE_STR_DR_ATI:
+            return "vec4(" + source + ".xy / " + source + ".z, 1.0 / " + source + ".z, 1.0)";
+        case GL_SWIZZLE_STQ_DQ_ATI:
+            return "vec4(" + source + ".xy / " + source + ".w, 1.0 / " + source + ".w, 1.0)";
+        default:
+            return source;
+    }
+}
+
+// One argument: its source, replicated (Table 3.23), then modified in the
+// order COMP, BIAS, SCALE, NEGATE (Table 3.24).
+std::string argumentValue(const Argument& a) {
+    std::string v;
+    if (isRegister(a.source)) {
+        v = reg(static_cast<int>(a.source - GL_REG_0_ATI));
+    } else if (isConstant(a.source)) {
+        v = std::string(kConstantUniform) + "[" + std::to_string(a.source - GL_CON_0_ATI) + "]";
+    } else if (a.source == GL_ONE) {
+        v = "vec4(1.0)";
+    } else if (a.source == kPrimaryColor) {
+        v = "gl_Color";
+    } else if (a.source == GL_SECONDARY_INTERPOLATOR_ATI) {
+        v = "gl_SecondaryColor";
+    } else {
+        v = "vec4(0.0)";
+    }
+    switch (a.replicate) {
+        case GL_RED: v += ".xxxx"; break;
+        case GL_GREEN: v += ".yyyy"; break;
+        case GL_BLUE: v += ".zzzz"; break;
+        case GL_ALPHA: v += ".wwww"; break;
+        default: break;
+    }
+    if ((a.modifiers & GL_COMP_BIT_ATI) != 0) v = "(vec4(1.0) - " + v + ")";
+    if ((a.modifiers & GL_BIAS_BIT_ATI) != 0) v = "(" + v + " - vec4(0.5))";
+    if ((a.modifiers & GL_2X_BIT_ATI) != 0) v = "(2.0 * " + v + ")";
+    if ((a.modifiers & GL_NEGATE_BIT_ATI) != 0) v = "(-" + v + ")";
+    return v;
+}
+
+// The four components of an instruction's result (Table 3.21) from its
+// arguments s0 to s2; a colour instruction keeps x, y and z of it, an alpha
+// instruction w.
+std::string operationValue(GLenum op, const std::string& s) {
+    const std::string s0 = s + "0";
+    const std::string s1 = s + "1";
+    const std::string s2 = s + "2";
+    switch (op) {
+        case GL_ADD_ATI: return s0 + " + " + s1;
+        case GL_SUB_ATI: return s0 + " - " + s1;
+        case GL_MUL_ATI: return s0 + " * " + s1;
+        case GL_MAD_ATI: return s0 + " * " + s1 + " + " + s2;
+        case GL_LERP_ATI: return s0 + " * " + s1 + " + (vec4(1.0) - " + s0 + ") * " + s2;
+        case GL_CND_ATI: return "appgl_atifs_cnd(" + s0 + ", " + s1 + ", " + s2 + ")";
+        case GL_CND0_ATI: return "appgl_atifs_cnd0(" + s0 + ", " + s1 + ", " + s2 + ")";
+        case GL_DOT2_ADD_ATI: return "vec4(" + s0 + ".x * " + s1 + ".x + " + s0 + ".y * " + s1 + ".y + " + s2 + ".z)";
+        case GL_DOT3_ATI: return "vec4(dot(" + s0 + ".xyz, " + s1 + ".xyz))";
+        case GL_DOT4_ATI: return "vec4(dot(" + s0 + ", " + s1 + "))";
+        default: return s0;  // MOV_ATI
+    }
+}
+
+// The destination modifier (Table 3.22): the scale, then the clamp.
+std::string destinationModifier(GLuint dstMod, const std::string& v) {
+    std::string out;
+    switch (dstMod & ~static_cast<GLuint>(GL_SATURATE_BIT_ATI)) {
+        case GL_2X_BIT_ATI: out += "        " + v + " *= 2.0;\n"; break;
+        case GL_4X_BIT_ATI: out += "        " + v + " *= 4.0;\n"; break;
+        case GL_8X_BIT_ATI: out += "        " + v + " *= 8.0;\n"; break;
+        case GL_HALF_BIT_ATI: out += "        " + v + " *= 0.5;\n"; break;
+        case GL_QUARTER_BIT_ATI: out += "        " + v + " *= 0.25;\n"; break;
+        case GL_EIGHTH_BIT_ATI: out += "        " + v + " *= 0.125;\n"; break;
+        default: break;
+    }
+    if ((dstMod & GL_SATURATE_BIT_ATI) != 0) {
+        out += "        " + v + " = clamp(" + v + ", 0.0, 1.0);\n";
+    }
+    return out;
+}
+
+std::string operationArguments(const Operation& o, const std::string& s) {
+    std::string out;
+    for (int i = 0; i < o.argumentCount; ++i) {
+        out += "        vec4 " + s + std::to_string(i) + " = " +
+               argumentValue(o.arguments[static_cast<std::size_t>(i)]) + ";\n";
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string fragmentShaderText(const FragmentDraw& draw) {
+    const Shader& shader = *draw.shader;
+    const DrawInputs& inputs = draw.inputs;
+    const std::uint8_t sampled = sampledRegisters(shader);
+    std::string t = "#version 130\n";
+    bool rectangle = false;
+    for (int r = 0; r < kRegisters; ++r) {
+        rectangle = rectangle || ((sampled & (1u << r)) != 0 &&
+                                  inputs.targets[static_cast<std::size_t>(r)] == GL_TEXTURE_RECTANGLE);
+    }
+    if (rectangle) {
+        t += "#extension GL_ARB_texture_rectangle : enable\n";
+    }
+    t += "uniform vec4 " + std::string(kConstantUniform) + "[" + std::to_string(kConstants) + "];\n";
+    t += std::string("uniform int ") + assembly::kColorClampUniform + ";\n";
+    for (int r = 0; r < kRegisters; ++r) {
+        const char* type = samplerType(inputs.targets[static_cast<std::size_t>(r)]);
+        if ((sampled & (1u << r)) != 0 && type != nullptr) {
+            t += std::string("uniform ") + type + " " + samplerUniform(r) + ";\n";
+        }
+    }
+    // CND_ATI and CND0_ATI choose per component (Table 3.21).
+    t += "vec4 appgl_atifs_cnd(vec4 a, vec4 b, vec4 c)\n{\n"
+         "    return vec4(c.x > 0.5 ? a.x : b.x, c.y > 0.5 ? a.y : b.y, c.z > 0.5 ? a.z : b.z, "
+         "c.w > 0.5 ? a.w : b.w);\n}\n";
+    t += "vec4 appgl_atifs_cnd0(vec4 a, vec4 b, vec4 c)\n{\n"
+         "    return vec4(c.x >= 0.0 ? a.x : b.x, c.y >= 0.0 ? a.y : b.y, c.z >= 0.0 ? a.z : b.z, "
+         "c.w >= 0.0 ? a.w : b.w);\n}\n";
+    t += "void main()\n{\n";
+    for (int r = 0; r < kRegisters; ++r) {
+        t += "    vec4 " + reg(r) + " = vec4(0.0);\n";
+    }
+    for (int pass = 0; pass < shader.passCount && pass < kPasses; ++pass) {
+        const Pass& p = shader.passes[static_cast<std::size_t>(pass)];
+        if (pass == 1) {
+            // The second pass reads the first pass's registers through its
+            // routing only.
+            for (int r = 0; r < kRegisters; ++r) {
+                t += "    vec4 p" + std::to_string(r) + " = " + reg(r) + ";\n";
+            }
+            for (int r = 0; r < kRegisters; ++r) {
+                t += "    " + reg(r) + " = vec4(0.0);\n";
+            }
+        }
+        for (int r = 0; r < kRegisters; ++r) {
+            const Setup& setup = p.setup[static_cast<std::size_t>(r)];
+            if (setup.kind == Setup::Kind::PassTexCoord) {
+                t += "    " + reg(r) + " = " + routedValue(setup) + ";\n";
+            } else if (setup.kind == Setup::Kind::SampleMap) {
+                const GLenum target = inputs.targets[static_cast<std::size_t>(r)];
+                if (samplerType(target) == nullptr) {
+                    // A unit with no texture enabled: no texel.
+                    t += "    " + reg(r) + " = vec4(0.0, 0.0, 0.0, 1.0);\n";
+                } else {
+                    t += "    " + reg(r) + " = texture(" + samplerUniform(r) + ", (" + routedValue(setup) + ")" +
+                         lookupComponents(target) + ");\n";
+                }
+            }
+        }
+        for (const Pair& pair : p.pairs) {
+            t += "    {\n";
+            const Operation& c = pair.color;
+            const Operation& a = pair.alpha;
+            if (c.op != 0) {
+                t += operationArguments(c, "c");
+                t += "        vec4 color = " + operationValue(c.op, "c") + ";\n";
+            }
+            if (a.op != 0) {
+                if (isDotProduct(a.op) && c.op == a.op) {
+                    t += "        vec4 alpha = color;\n";
+                } else {
+                    t += operationArguments(a, "a");
+                    t += "        vec4 alpha = " + operationValue(a.op, "a") + ";\n";
+                }
+            }
+            if (c.op != 0) {
+                t += destinationModifier(c.dstMod, "color");
+                std::string mask;
+                if (c.dstMask == 0 || (c.dstMask & GL_RED_BIT_ATI) != 0) mask += "x";
+                if (c.dstMask == 0 || (c.dstMask & GL_GREEN_BIT_ATI) != 0) mask += "y";
+                if (c.dstMask == 0 || (c.dstMask & GL_BLUE_BIT_ATI) != 0) mask += "z";
+                const std::string d = reg(static_cast<int>(c.dst - GL_REG_0_ATI));
+                t += "        " + d + "." + mask + " = color." + mask + ";\n";
+            }
+            if (a.op != 0) {
+                t += destinationModifier(a.dstMod, "alpha");
+                t += "        " + reg(static_cast<int>(a.dst - GL_REG_0_ATI)) + ".w = alpha.w;\n";
+            }
+            t += "    }\n";
+        }
+    }
+    // REG_0_ATI is the fragment's colour; fog and the colour clamp follow as
+    // in the fixed-function fragment stage (OpenGL 4.6 compatibility sections
+    // 16.4 and 18.1.1).
+    const std::string clampOn = std::string("(") + assembly::kColorClampUniform + " != 0)";
+    t += "    vec4 result = r0;\n";
+    t += "    if " + clampOn + " {\n        result = clamp(result, 0.0, 1.0);\n    }\n";
+    if (inputs.fogMode != 0) {
+        t += "    {\n        float z = gl_FogFragCoord;\n";
+        if (inputs.fogMode == kFogExp) {
+            t += "        float f = exp(-gl_Fog.density * z);\n";
+        } else if (inputs.fogMode == kFogExp2) {
+            t += "        float f = exp(-(gl_Fog.density * z) * (gl_Fog.density * z));\n";
+        } else {
+            t += "        float f = (gl_Fog.end - z) * gl_Fog.scale;\n";
+        }
+        t += "        vec3 fogColor = " + clampOn + " ? clamp(gl_Fog.color.rgb, 0.0, 1.0) : gl_Fog.color.rgb;\n";
+        t += "        result.rgb = mix(fogColor, result.rgb, clamp(f, 0.0, 1.0));\n    }\n";
+        t += "    if " + clampOn + " {\n        result = clamp(result, 0.0, 1.0);\n    }\n";
+    }
+    t += "    gl_FragColor = result;\n}\n";
+    return t;
 }
 
 }  // namespace appgl::atifs
