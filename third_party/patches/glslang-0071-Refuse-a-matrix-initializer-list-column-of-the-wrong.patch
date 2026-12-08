@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 00:06:32 -0800
-Subject: [PATCH 071/106] Refuse a matrix initializer list column of the wrong
+Subject: [PATCH 071/107] Refuse a matrix initializer list column of the wrong
  type
 
 An initializer list for a matrix holds one vector initializer per

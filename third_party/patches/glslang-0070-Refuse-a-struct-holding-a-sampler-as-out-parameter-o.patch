@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 23:27:37 -0800
-Subject: [PATCH 070/106] Refuse a struct holding a sampler as out parameter or
+Subject: [PATCH 070/107] Refuse a struct holding a sampler as out parameter or
  return type
 
 The front end refused a sampler, image or atomic counter declared

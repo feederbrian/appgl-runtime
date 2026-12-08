@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 23 Nov 2026 22:53:00 -0800
+Subject: [PATCH 107/107] Declare the fragment gl_Layer and gl_ViewportIndex
+ from GLSL 1.30
+
+GL_ARB_fragment_layer_viewport gives the fragment stage the inputs
+gl_Layer and gl_ViewportIndex. The extension needs OpenGL 3.0 with
+ARB_geometry_shader4, or OpenGL 3.2, and states no shading-language
+version of its own, so a GLSL 1.30 or 1.40 fragment shader may enable
+it. The two inputs were declared from GLSL 1.50 only: such a shader
+that enabled the extension and read gl_ViewportIndex was refused with
+"'gl_ViewportIndex' : undeclared identifier".
+
+They are declared from 1.30 now, the first version with the flat
+qualifier their declarations carry. Below 4.30 the two names still
+require the extension, so a shader that does not enable it sees no
+change.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 97aea7d..fb74b67 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -7106,9 +7106,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 "flat in  int  gl_SampleMaskIn[];"
+             );
+ 
+-        // [appgl-local] Declared from 1.50 for GL_ARB_fragment_layer_viewport;
+-        // below 4.30 the symbols require the extension (identifyBuiltIns).
+-        if (version >= 150)
++        // [appgl-local] Declared from 1.30 for GL_ARB_fragment_layer_viewport,
++        // which needs OpenGL 3.0 with ARB_geometry_shader4 or OpenGL 3.2 and
++        // sets no shading-language version of its own; below 4.30 the symbols
++        // require the extension (identifyBuiltIns).
++        if (version >= 130)
+             stageBuiltins[EShLangFragment].append(
+                 "flat in int gl_Layer;"
+                 "flat in int gl_ViewportIndex;"
+@@ -9992,7 +9994,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         BuiltInVariable("gl_Layer",           EbvLayer,          symbolTable);
+         BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
+         // [appgl-local] GL_ARB_fragment_layer_viewport: core from 4.30, an
+-        // extension below it (the declarations start at 1.50).
++        // extension below it (the declarations start at 1.30).
+         if (profile != EEsProfile && version < 430) {
+             symbolTable.setVariableExtensions("gl_Layer",         1, &E_GL_ARB_fragment_layer_viewport);
+             symbolTable.setVariableExtensions("gl_ViewportIndex", 1, &E_GL_ARB_fragment_layer_viewport);
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1345,7 +1345,7 @@ index f402233..e7dc2c1 100644
                      newConstArray[comp].setDConst(childConstUnions[2][arg2comp].getBConst()
                          ? childConstUnions[1][arg1comp].getDConst()
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index bc02f87..97aea7d 100644
+index bc02f87..fb74b67 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
 @@ -489,6 +489,32 @@ bool ValidVersion(const BuiltInFunction& function, int version, EProfile profile
@@ -1775,18 +1775,20 @@ index bc02f87..97aea7d 100644
          }
  
          if (version >= 150)
-@@ -6961,7 +7106,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6961,7 +7106,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat in  int  gl_SampleMaskIn[];"
              );
  
 -        if (version >= 430)
-+        // [appgl-local] Declared from 1.50 for GL_ARB_fragment_layer_viewport;
-+        // below 4.30 the symbols require the extension (identifyBuiltIns).
-+        if (version >= 150)
++        // [appgl-local] Declared from 1.30 for GL_ARB_fragment_layer_viewport,
++        // which needs OpenGL 3.0 with ARB_geometry_shader4 or OpenGL 3.2 and
++        // sets no shading-language version of its own; below 4.30 the symbols
++        // require the extension (identifyBuiltIns).
++        if (version >= 130)
              stageBuiltins[EShLangFragment].append(
                  "flat in int gl_Layer;"
                  "flat in int gl_ViewportIndex;"
-@@ -7008,6 +7155,14 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -7008,6 +7157,14 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat in int gl_ShadingRateEXT;" // GL_EXT_fragment_shading_rate
              );
  
@@ -1801,7 +1803,7 @@ index bc02f87..97aea7d 100644
      } else {
          // ES profile
  
-@@ -7042,14 +7197,31 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -7042,14 +7199,31 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat  in highp    int gl_SampleMaskIn[];"
                  "     out highp    int gl_SampleMask[];"
                  );
@@ -1837,7 +1839,7 @@ index bc02f87..97aea7d 100644
  
          if (version >= 310)
              stageBuiltins[EShLangFragment].append( // GL_EXT_fragment_invocation_density
-@@ -7109,7 +7281,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -7109,7 +7283,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
      }
  
      // GL_ARB_shader_ballot
@@ -1847,7 +1849,7 @@ index bc02f87..97aea7d 100644
          const char* ballotDecls =
              "uniform uint gl_SubGroupSizeARB;"
              "in uint     gl_SubGroupInvocationARB;"
-@@ -7479,7 +7652,7 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -7479,7 +7654,7 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                      if (dim != Esd2D && ms)
                          continue;
  
@@ -1856,7 +1858,7 @@ index bc02f87..97aea7d 100644
                          continue;
  
                      // Loop over the bTypes
-@@ -7568,7 +7741,7 @@ void TBuiltIns::add2ndGenerationSamplingImaging(int version, EProfile profile, c
+@@ -7568,7 +7743,7 @@ void TBuiltIns::add2ndGenerationSamplingImaging(int version, EProfile profile, c
                              continue;
                          if ((dim == Esd3D || dim == EsdRect) && arrayed)
                              continue;
@@ -1865,7 +1867,7 @@ index bc02f87..97aea7d 100644
                              continue;
  
                          // Loop over the bTypes
-@@ -7656,7 +7829,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7656,7 +7831,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      int sizeDims = dimMap[sampler.dim] + (sampler.arrayed ? 1 : 0) - (sampler.dim == EsdCube ? 1 : 0);
  
@@ -1877,7 +1879,7 @@ index bc02f87..97aea7d 100644
          return;
  
      if (profile == EEsProfile)
-@@ -7683,7 +7859,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7683,7 +7861,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      // GL_ARB_shader_texture_image_samples
      // TODO: spec issue? there are no memory qualifiers; how to query a writeonly/readonly image, etc?
@@ -1901,7 +1903,7 @@ index bc02f87..97aea7d 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
-@@ -7876,6 +8067,19 @@ void TBuiltIns::addImageFunctions(TSampler sampler, const TString& typeName, int
+@@ -7876,6 +8069,19 @@ void TBuiltIns::addImageFunctions(TSampler sampler, const TString& typeName, int
              commonBuiltins.append(dataType);
              commonBuiltins.append(", int, int, int);\n");
  
@@ -1921,7 +1923,7 @@ index bc02f87..97aea7d 100644
          } else {
              // not int or uint
              // GL_ARB_ES3_1_compatibility
-@@ -7886,6 +8090,20 @@ void TBuiltIns::addImageFunctions(TSampler sampler, const TString& typeName, int
+@@ -7886,6 +8092,20 @@ void TBuiltIns::addImageFunctions(TSampler sampler, const TString& typeName, int
                  commonBuiltins.append(", float);\n");
              }
  
@@ -1942,7 +1944,7 @@ index bc02f87..97aea7d 100644
              // GL_NV_shader_atomic_fp16_vector
              if (profile != EEsProfile && version >= 430) {
                  const int numFp16Builtins = 4;
-@@ -8970,7 +9188,9 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8970,7 +9190,9 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
          }
  
          // enhanced layouts
@@ -1953,7 +1955,7 @@ index bc02f87..97aea7d 100644
              snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackBuffers = %d;", resources.maxTransformFeedbackBuffers);
              s.append(builtInConstant);
              snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackInterleavedComponents = %d;", resources.maxTransformFeedbackInterleavedComponents);
-@@ -9264,7 +9484,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9264,7 +9486,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.setFunctionExtensions("readInvocationARB",      1, &E_GL_ARB_shader_ballot);
              symbolTable.setFunctionExtensions("readFirstInvocationARB", 1, &E_GL_ARB_shader_ballot);
  
@@ -1962,7 +1964,7 @@ index bc02f87..97aea7d 100644
                  symbolTable.setFunctionExtensions("anyInvocationARB",       1, &E_GL_ARB_shader_group_vote);
                  symbolTable.setFunctionExtensions("allInvocationsARB",      1, &E_GL_ARB_shader_group_vote);
                  symbolTable.setFunctionExtensions("allInvocationsEqualARB", 1, &E_GL_ARB_shader_group_vote);
-@@ -9309,6 +9529,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9309,6 +9531,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.setFunctionExtensions("mid3", 1, &E_GL_AMD_shader_trinary_minmax);
          }
  
@@ -1972,7 +1974,7 @@ index bc02f87..97aea7d 100644
          if (profile != EEsProfile) {
              symbolTable.setVariableExtensions("gl_SIMDGroupSizeAMD", 1, &E_GL_AMD_gcn_shader);
              SpecialQualifier("gl_SIMDGroupSizeAMD", EvqVaryingIn, EbvSubGroupSize, symbolTable);
-@@ -9463,8 +9686,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9463,8 +9688,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
  
          if (language != EShLangGeometry) {
@@ -1990,7 +1992,7 @@ index bc02f87..97aea7d 100644
          }
          symbolTable.setVariableExtensions("gl_ViewportMask",            1, &E_GL_NV_viewport_array2);
          symbolTable.setVariableExtensions("gl_SecondaryPositionNV",     1, &E_GL_NV_stereo_view_rendering);
-@@ -9509,7 +9739,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9509,7 +9741,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          BuiltInVariable("gl_TessLevelInner",  EbvTessLevelInner, symbolTable);
          BuiltInVariable("gl_TessCoord",       EbvTessCoord,      symbolTable);
  
@@ -2000,7 +2002,7 @@ index bc02f87..97aea7d 100644
              symbolTable.setVariableExtensions("gl_ViewportIndex", 1, &E_GL_ARB_viewport_array);
  
          // Compatibility variables
-@@ -9656,6 +9887,13 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9656,6 +9889,13 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          SpecialQualifier("gl_FragDepthEXT",     EvqFragDepth,  EbvFragDepth,        symbolTable);
          SpecialQualifier("gl_FragStencilRefARB", EvqFragStencil, EbvFragStencilRef, symbolTable);
          SpecialQualifier("gl_HelperInvocation", EvqVaryingIn,  EbvHelperInvocation, symbolTable);
@@ -2014,7 +2016,7 @@ index bc02f87..97aea7d 100644
  
          BuiltInVariable("gl_ClipDistance",    EbvClipDistance,   symbolTable);
          BuiltInVariable("gl_CullDistance",    EbvCullDistance,   symbolTable);
-@@ -9724,7 +9962,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9724,7 +9964,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
                  BuiltInVariable("gl_SampleMaskIn",    EbvSampleMask,     symbolTable);
                  symbolTable.setVariableExtensions("gl_SampleMaskIn", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
  
@@ -2031,12 +2033,12 @@ index bc02f87..97aea7d 100644
  
                  symbolTable.setVariableExtensions("gl_SampleMask",     1, &E_GL_ARB_sample_shading);
                  symbolTable.setVariableExtensions("gl_SampleID",       1, &E_GL_ARB_sample_shading);
-@@ -9745,6 +9991,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9745,6 +9993,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          BuiltInVariable("gl_Layer",           EbvLayer,          symbolTable);
          BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
 +        // [appgl-local] GL_ARB_fragment_layer_viewport: core from 4.30, an
-+        // extension below it (the declarations start at 1.50).
++        // extension below it (the declarations start at 1.30).
 +        if (profile != EEsProfile && version < 430) {
 +            symbolTable.setVariableExtensions("gl_Layer",         1, &E_GL_ARB_fragment_layer_viewport);
 +            symbolTable.setVariableExtensions("gl_ViewportIndex", 1, &E_GL_ARB_fragment_layer_viewport);
@@ -2044,7 +2046,7 @@ index bc02f87..97aea7d 100644
  
          // Compatibility variables
  
-@@ -9818,8 +10070,17 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9818,8 +10072,17 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          }
  
          // E_GL_ARB_shader_image_load_store
@@ -2064,7 +2066,7 @@ index bc02f87..97aea7d 100644
          // All the image access functions are protected by checks on the type of the first argument.
  
          // E_GL_ARB_shader_atomic_counters
-@@ -9831,37 +10092,41 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9831,37 +10094,41 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          // E_GL_ARB_gpu_shader5/E_GL_NV_gpu_shader5
          if (profile != EEsProfile && version < 400) {
@@ -2125,7 +2127,7 @@ index bc02f87..97aea7d 100644
              symbolTable.setFunctionExtensions("atomicCounterAddARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterSubtractARB", 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterMinARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
-@@ -10322,6 +10587,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -10322,6 +10589,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.setVariableExtensions("gl_ViewIndex",    1, &E_GL_EXT_multiview);
          }
  
@@ -2138,7 +2140,7 @@ index bc02f87..97aea7d 100644
          if (profile != EEsProfile && version < 430) {
              symbolTable.setVariableExtensions("gl_NumWorkGroups",        1, &E_GL_ARB_compute_shader);
              symbolTable.setVariableExtensions("gl_WorkGroupSize",        1, &E_GL_ARB_compute_shader);
-@@ -11051,6 +11322,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11051,6 +11324,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              // GL_EXT_multiview
              BuiltInVariable("gl_ViewIndex", EbvViewIndex, symbolTable);
              symbolTable.setVariableExtensions("gl_ViewIndex", 1, &E_GL_EXT_multiview);
@@ -2148,7 +2150,7 @@ index bc02f87..97aea7d 100644
  
              // GL_ARB_shader_ballot
              symbolTable.setVariableExtensions("gl_SubGroupSizeARB",       1, &E_GL_ARB_shader_ballot);
-@@ -11388,7 +11662,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11388,7 +11664,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
      symbolTable.relateToOperator("clockRealtimeEXT",     EOpReadClockDeviceKHR);
      symbolTable.relateToOperator("clockRealtime2x32EXT", EOpReadClockDeviceKHR);
  
@@ -2157,7 +2159,7 @@ index bc02f87..97aea7d 100644
          symbolTable.relateToOperator("atomicCounterAddARB",      EOpAtomicCounterAdd);
          symbolTable.relateToOperator("atomicCounterSubtractARB", EOpAtomicCounterSubtract);
          symbolTable.relateToOperator("atomicCounterMinARB",      EOpAtomicCounterMin);
-@@ -11474,11 +11748,14 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11474,11 +11750,14 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          symbolTable.relateToOperator("imageAtomicCompSwap",     EOpImageAtomicCompSwap);
          symbolTable.relateToOperator("imageAtomicLoad",         EOpImageAtomicLoad);
          symbolTable.relateToOperator("imageAtomicStore",        EOpImageAtomicStore);
@@ -2172,7 +2174,7 @@ index bc02f87..97aea7d 100644
          symbolTable.relateToOperator("textureGatherOffset",     EOpTextureGatherOffset);
          symbolTable.relateToOperator("textureGatherOffsets",    EOpTextureGatherOffsets);
  
-@@ -11579,7 +11856,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11579,7 +11858,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.relateToOperator("readInvocationARB",               EOpReadInvocation);
              symbolTable.relateToOperator("readFirstInvocationARB",          EOpReadFirstInvocation);
  
@@ -2181,7 +2183,7 @@ index bc02f87..97aea7d 100644
                  symbolTable.relateToOperator("anyInvocationARB",            EOpAnyInvocation);
                  symbolTable.relateToOperator("allInvocationsARB",           EOpAllInvocations);
                  symbolTable.relateToOperator("allInvocationsEqualARB",      EOpAllInvocationsEqual);
-@@ -11869,7 +12146,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11869,7 +12148,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          break;
  
      case EShLangFragment:
@@ -2191,7 +2193,7 @@ index bc02f87..97aea7d 100644
              symbolTable.relateToOperator("dFdxFine",     EOpDPdxFine);
              symbolTable.relateToOperator("dFdyFine",     EOpDPdyFine);
              symbolTable.relateToOperator("fwidthFine",   EOpFwidthFine);
-@@ -12142,7 +12420,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -12142,7 +12422,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  //
  void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion& spvVersion, EShLanguage language, TSymbolTable& symbolTable, const TBuiltInResource &resources)
  {

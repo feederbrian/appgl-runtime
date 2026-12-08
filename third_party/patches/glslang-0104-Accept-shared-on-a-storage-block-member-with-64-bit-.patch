@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 21 Nov 2026 09:56:30 -0800
-Subject: [PATCH 104/106] Accept shared on a storage block member with 64-bit
+Subject: [PATCH 104/107] Accept shared on a storage block member with 64-bit
  atomics
 
 GLSL 4.60 sections 4.3.8 and 4.3.9 allow 'shared' only on the global

@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="5d525ee305af66b9e2434178358b9d7f789cfd6f"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="cfdf973050cd7418571946f35c4cf896f6ddeb9e"
+GLSLANG_FORK_PIN="ca1c35bee967c5027d462e394db6fe5808a7398c"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -193,6 +193,7 @@ GLSLANG_PATCHES=(
     "glslang-0104-Accept-shared-on-a-storage-block-member-with-64-bit-.patch"
     "glslang-0105-Accept-a-structure-defined-in-a-uniform-block-below-.patch"
     "glslang-0106-Accept-GL_EXT_shader_image_load_store-in-desktop-sou.patch"
+    "glslang-0107-Declare-the-fragment-gl_Layer-and-gl_ViewportIndex-f.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -204,7 +205,7 @@ GLSLANG_EXPECT=(
     "glslang/Include/Types.h                               efe35a96af4e6508b88fa83486988ee67e09fc6298eed7418c3536e4a1887bef"
     "glslang/Include/intermediate.h                        675e81d2dcfbf19de1f95346f9dd25132af36e1f8b106f897295b80492ca4c74"
     "glslang/MachineIndependent/Constant.cpp               a57f80831b869cb2d724ab62e589fdb212ec7f8ed9821397bb89174802841911"
-    "glslang/MachineIndependent/Initialize.cpp             e0d13f80acf66b5e6fe99ab85c924502bc7b1d349091bb0d25e514bb72214300"
+    "glslang/MachineIndependent/Initialize.cpp             3c675ccab6b644f67f8a5385ad64d66e0fd9679e80b8f6c9a0c82f0d9965fe0a"
     "glslang/MachineIndependent/Initialize.h               a139ad6e89a96a76e2b82dbe9cd85d1f862a2333fe0a3bc73d3a8a8ad889ddfa"
     "glslang/MachineIndependent/Intermediate.cpp           7f7467efd6a29082870f1cac4dee1c634a2cee8aac67c3d535f61d2c3b6bd5a9"
     "glslang/MachineIndependent/ParseContextBase.cpp       28f0e63b32456f1fdcc5a9dcfdf34870c0f0d54005e080b387f7e4f78eacadf0"
