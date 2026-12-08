@@ -8111,6 +8111,130 @@ void GLContext::immediateTexCoord(unsigned int unit, float s, float t, float r, 
     impl_->immediate.currentTexcoord[3] = q;
 }
 
+// GL_NV_fill_rectangle (the extension's changes to section 14.6.4 of the
+// OpenGL 4.3 compatibility profile): the two triangles of the window-aligned
+// bounding box of each triangle of a fixed-function triangle list, as the
+// rasterizer fills them in the FILL_RECTANGLE_NV mode. `vertices` are the
+// vertices as the fixed-function draw hands them on (lighting, texture
+// coordinate generation, the vertex colour clamp and fog applied) and
+// `clipMatrix` the matrix it takes their positions to clip coordinates
+// with. What the draw does with a vertex after that is linear in each of its
+// fields (the matrix on the position, the texture matrices on the
+// coordinates), so a corner of the box is the triangle's vertices combined
+// with the weights that put the corner on the triangle's plane: its
+// attributes are the triangle's, extrapolated with perspective correction
+// (a field equal at the three vertices, as a flat-shaded colour, is kept
+// as it is). The two triangles keep the triangle's orientation. A triangle
+// the clip volume would clip at its near or far plane or behind the eye, of
+// no area, or whose plane cannot be drawn at a corner is culled rather than
+// clipped. Returns the number of triangles culled.
+template <typename Vertex>
+static std::size_t appglFillRectangleFixedFunctionTriangles(
+    const Vertex* vertices,
+    std::size_t count,
+    const Matrix4& clipMatrix,
+    bool depthZeroToOne,
+    bool clampNear,
+    bool clampFar,
+    std::vector<Vertex>& out)
+{
+    static_assert(sizeof(Vertex) % sizeof(float) == 0,
+                  "a fixed-function vertex is a record of floats");
+    constexpr std::size_t kFloats = sizeof(Vertex) / sizeof(float);
+    out.clear();
+    out.reserve((count / 3) * 6);
+    std::size_t culled = 0;
+    for (std::size_t t = 0; t + 2 < count; t += 3) {
+        float fields[3][kFloats];
+        double clip[3][4] = {};
+        double nx[3], ny[3], nz[3];
+        bool cull = false;
+        for (std::size_t i = 0; i < 3; ++i) {
+            std::memcpy(fields[i], &vertices[t + i], sizeof(Vertex));
+            for (std::size_t row = 0; row < 4; ++row) {
+                for (std::size_t col = 0; col < 4; ++col) {
+                    clip[i][row] +=
+                        static_cast<double>(clipMatrix.m[col * 4 + row]) *
+                        static_cast<double>(vertices[t + i].position[col]);
+                }
+            }
+            const double w = clip[i][3];
+            if (!(w > 0.0) || !std::isfinite(clip[i][0]) ||
+                !std::isfinite(clip[i][1]) || !std::isfinite(clip[i][2]) ||
+                !std::isfinite(w)) {
+                cull = true;
+                break;
+            }
+            const double nearBound = depthZeroToOne ? 0.0 : -w;
+            if ((!clampNear && clip[i][2] < nearBound) ||
+                (!clampFar && clip[i][2] > w)) {
+                cull = true;
+                break;
+            }
+            nx[i] = clip[i][0] / w;
+            ny[i] = clip[i][1] / w;
+            nz[i] = clip[i][2] / w;
+        }
+        double area = 0.0;
+        if (!cull) {
+            area = (nx[1] - nx[0]) * (ny[2] - ny[0]) -
+                   (nx[2] - nx[0]) * (ny[1] - ny[0]);
+            cull = !(area != 0.0) || !std::isfinite(area);
+        }
+        Vertex corners[4];
+        if (!cull) {
+            const double minX = std::min({nx[0], nx[1], nx[2]});
+            const double maxX = std::max({nx[0], nx[1], nx[2]});
+            const double minY = std::min({ny[0], ny[1], ny[2]});
+            const double maxY = std::max({ny[0], ny[1], ny[2]});
+            const double cornerX[4] = {minX, maxX, maxX, minX};
+            const double cornerY[4] = {minY, minY, maxY, maxY};
+            for (std::size_t c = 0; c < 4 && !cull; ++c) {
+                const double l1 = ((cornerX[c] - nx[0]) * (ny[2] - ny[0]) -
+                                   (nx[2] - nx[0]) * (cornerY[c] - ny[0])) / area;
+                const double l2 = ((nx[1] - nx[0]) * (cornerY[c] - ny[0]) -
+                                   (cornerX[c] - nx[0]) * (ny[1] - ny[0])) / area;
+                const double l[3] = {1.0 - l1 - l2, l1, l2};
+                const double inverseW = l[0] / clip[0][3] + l[1] / clip[1][3] +
+                                        l[2] / clip[2][3];
+                if (!(inverseW > 0.0) || !std::isfinite(inverseW)) {
+                    cull = true;
+                    break;
+                }
+                // The weights of the vertices at the corner, in the space the
+                // matrix maps linearly to clip coordinates; they sum to one.
+                double beta[3];
+                for (std::size_t i = 0; i < 3; ++i) {
+                    beta[i] = (l[i] / clip[i][3]) / inverseW;
+                }
+                float corner[kFloats];
+                for (std::size_t f = 0; f < kFloats; ++f) {
+                    if (std::memcmp(&fields[0][f], &fields[1][f], sizeof(float)) == 0 &&
+                        std::memcmp(&fields[0][f], &fields[2][f], sizeof(float)) == 0) {
+                        corner[f] = fields[0][f];
+                        continue;
+                    }
+                    corner[f] = static_cast<float>(
+                        beta[0] * fields[0][f] + beta[1] * fields[1][f] +
+                        beta[2] * fields[2][f]);
+                }
+                std::memcpy(&corners[c], corner, sizeof(Vertex));
+            }
+        }
+        if (cull) {
+            ++culled;
+            continue;
+        }
+        static const std::size_t kCounterclockwise[6] = {0, 1, 2, 0, 2, 3};
+        static const std::size_t kClockwise[6] = {0, 2, 1, 0, 3, 2};
+        const std::size_t* order = area > 0.0 ? kCounterclockwise : kClockwise;
+        for (std::size_t k = 0; k < 6; ++k) {
+            out.push_back(corners[order[k]]);
+        }
+    }
+    return culled;
+}
+
 void GLContext::endImmediate() {
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
         if (impl_->immediate.suppressNextInvalidEnd) {
@@ -9656,6 +9780,34 @@ void GLContext::endImmediate() {
         drawCount = fixedFunctionVertices.size();
         drawGenericAttribs = nullptr;
         drawNormals = nullptr;
+    }
+    // GL_NV_fill_rectangle: with no vertex shader of the application, the
+    // triangles of a primitive in the FILL_RECTANGLE_NV mode are drawn as
+    // their bounding rectangles (a vertex shader's draw took the drawing
+    // command's route above). User clip planes culled whole triangles above.
+    std::vector<Impl::ImmediateModeVertex> fillRectangleVertices;
+    bool fillRectanglesFormed = false;
+    if (drawMode == GL_TRIANGLES && drawVerts != nullptr && drawCount >= 3 &&
+        !applicationVertexShaderActive &&
+        impl_->state->fillRectangleRasterization()) {
+        const std::size_t culled = appglFillRectangleFixedFunctionTriangles(
+            drawVerts, drawCount, drawClipMvp,
+            impl_->state->clipDepthMode() == GL_ZERO_TO_ONE,
+            impl_->state->isEnabled(GL_DEPTH_CLAMP) ||
+                impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
+            impl_->state->isEnabled(GL_DEPTH_CLAMP) ||
+                impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD),
+            fillRectangleVertices);
+        appglTraceFillRectangle("fixed-function-immediate", drawCount / 3,
+                                fillRectangleVertices.size() / 6, culled);
+        drawVerts = fillRectangleVertices.data();
+        drawCount = fillRectangleVertices.size();
+        drawGenericAttribs = nullptr;
+        drawNormals = nullptr;
+        if (drawCount == 0) {
+            return;
+        }
+        fillRectanglesFormed = true;
     }
     const GLenum polygonOffsetPrimitiveMode = drawMode;
     const bool polygonOffsetEnabledForBatch =
@@ -11598,6 +11750,9 @@ void GLContext::endImmediate() {
     // section 14.6.2).
     impl_->immediateTranslatedDrawHoldsNoPolygons =
         polygonOffsetPrimitiveMode != GL_TRIANGLES;
+    // GL_NV_fill_rectangle: the rectangles formed above are the triangles to
+    // fill.
+    impl_->immediateTranslatedDrawFillRectanglesFormed = fillRectanglesFormed;
     // GL_NV_viewport_swizzle: points and lines expanded into triangles above
     // hold clip coordinates that viewport 0's swizzle has taken already (the
     // expansion works in the window coordinates after it), so a program draw
@@ -11633,6 +11788,7 @@ void GLContext::endImmediate() {
             false,
             /*takeBoundPipeline=*/true);
     impl_->immediateTranslatedDrawHoldsNoPolygons = false;
+    impl_->immediateTranslatedDrawFillRectanglesFormed = false;
     if (drawnAsTranslatedProgram) {
         return;
     }
@@ -12144,11 +12300,12 @@ void GLContext::endImmediate() {
 
     // GL_NV_fill_rectangle (the extension's changes to section 14.6.4): in
     // the FILL_RECTANGLE_NV polygon mode each triangle is filled as its
-    // window-aligned bounding box, which this route does not draw: a draw of
-    // triangles is refused by name and draws nothing. Points and lines (those
-    // expanded into triangles above among them) are drawn as they are.
+    // window-aligned bounding box (fillRectanglesFormed above); a draw of
+    // triangles this route did not replace by their rectangles is refused by
+    // name and draws nothing. Points and lines (those expanded into
+    // triangles above among them) are drawn as they are.
     if (impl_->state->fillRectangleRasterization() &&
-        polygonOffsetPrimitiveMode == GL_TRIANGLES) {
+        polygonOffsetPrimitiveMode == GL_TRIANGLES && !fillRectanglesFormed) {
         appglReportFillRectangleRefusal("fixed-function", "triangles-not-filled");
         return;
     }
@@ -15008,7 +15165,27 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         std::vector<Impl::ImmediateModeVertex> polygon;
         std::vector<Impl::ImmediateModeVertex> polygonNext;
         clipped.reserve(fillVertices.size());
-        for (std::size_t i = 0; i + 2 < fillVertices.size(); i += 3) {
+        // GL_NV_fill_rectangle: in the FILL_RECTANGLE_NV mode a triangle a
+        // plane would clip is culled rather than clipped (the extension's
+        // changes to section 14.6.4); its rectangle is formed below.
+        const bool cullWholeTriangles =
+            impl_->state->fillRectangleRasterization();
+        for (std::size_t i = 0; cullWholeTriangles && i + 2 < fillVertices.size();
+             i += 3) {
+            bool inside = true;
+            for (std::size_t p = 0; p < userClipPlaneCount && inside; ++p) {
+                for (std::size_t k = 0; k < 3 && inside; ++k) {
+                    inside = planeDistance(userClipPlanes[p], fillVertices[i + k]) >= 0.0;
+                }
+            }
+            if (inside) {
+                clipped.insert(clipped.end(),
+                               fillVertices.begin() + static_cast<std::ptrdiff_t>(i),
+                               fillVertices.begin() + static_cast<std::ptrdiff_t>(i + 3));
+            }
+        }
+        for (std::size_t i = 0; !cullWholeTriangles && i + 2 < fillVertices.size();
+             i += 3) {
             polygon.assign(fillVertices.begin() + static_cast<std::ptrdiff_t>(i),
                            fillVertices.begin() + static_cast<std::ptrdiff_t>(i + 3));
             for (std::size_t p = 0; p < userClipPlaneCount && !polygon.empty(); ++p) {
@@ -15073,12 +15250,24 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     }
     // GL_NV_fill_rectangle (the extension's changes to section 14.6.4): in
     // the FILL_RECTANGLE_NV polygon mode each triangle is filled as its
-    // window-aligned bounding box, which this route does not draw: the draw's
-    // triangles are refused by name and not drawn.
+    // window-aligned bounding box: the triangles of the draw are replaced by
+    // their rectangles, with the matrix the draw takes the vertices to clip
+    // coordinates with below.
     if (!fillVertices.empty() && impl_->state->fillRectangleRasterization()) {
-        appglReportFillRectangleRefusal("fixed-function-arrays",
-                                        "triangles-not-filled");
-        fillVertices.clear();
+        std::vector<Impl::ImmediateModeVertex> rectangles;
+        const std::size_t culled = appglFillRectangleFixedFunctionTriangles(
+            fillVertices.data(), fillVertices.size(),
+            impl_->viewportSwizzledClipMatrix(
+                impl_->matrixState.modelViewProjection()),
+            impl_->state->clipDepthMode() == GL_ZERO_TO_ONE,
+            impl_->state->isEnabled(GL_DEPTH_CLAMP) ||
+                impl_->state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD),
+            impl_->state->isEnabled(GL_DEPTH_CLAMP) ||
+                impl_->state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD),
+            rectangles);
+        appglTraceFillRectangle("fixed-function-arrays", fillVertices.size() / 3,
+                                rectangles.size() / 6, culled);
+        fillVertices.swap(rectangles);
     }
     if (fillVertices.empty() && lineVertices.empty() && pointVertices.empty()) {
         return true;

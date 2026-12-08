@@ -44513,6 +44513,9 @@ fragment float4 appgl_scaled_resolve_array_fs(
     // A glEnd draw of a program whose points or lines the immediate route
     // expanded into triangles: polygon stipple does not apply to it.
     bool immediateTranslatedDrawHoldsNoPolygons = false;
+    // GL_NV_fill_rectangle: a glEnd draw of a program whose triangles the
+    // immediate route replaced by their bounding rectangles.
+    bool immediateTranslatedDrawFillRectanglesFormed = false;
     // GL_EXT_window_rectangles: the window rectangles (MetalFrameGraph.h).
     WindowRectangles windowRectangles;
     // GL_NV_viewport_swizzle: the swizzle of each viewport
@@ -66511,6 +66514,9 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     if (immediateTranslatedDrawHoldsNoPolygons) {
         tdi.polygonStippleEnabled = false;
         // GL_NV_fill_rectangle: nor are they filled as rectangles.
+        tdi.fillRectangleApplied = true;
+    }
+    if (immediateTranslatedDrawFillRectanglesFormed) {
         tdi.fillRectangleApplied = true;
     }
     assignTranslatedDrawProgramMsl(tdi, *program);
