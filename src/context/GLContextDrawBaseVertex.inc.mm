@@ -488,6 +488,10 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         return feedbackDrawCompat(mode, 0, count, indices, type, basevertex, 1,
                                   "glDrawElementsBaseVertex");
     }
+    // A vertex array that generic attribute array 0 supersedes and that
+    // cannot be read is not transferred (AppGLUnreadVertexArrayScope).
+    AppGLUnreadVertexArrayScope unreadVertexArray(*impl_,
+                                                  "glDrawElementsBaseVertex");
     impl_->noteDrawInQueryScope();
     if (isTransformFeedbackActive()) {
         return drawElementsInstancedBaseVertex(
@@ -1311,6 +1315,10 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
         return feedbackDrawCompat(mode, 0, count, indices, type, basevertex, instancecount,
                                   "glDrawElementsInstancedBaseVertex");
     }
+    // A vertex array that generic attribute array 0 supersedes and that
+    // cannot be read is not transferred (AppGLUnreadVertexArrayScope).
+    AppGLUnreadVertexArrayScope unreadVertexArray(
+        *impl_, "glDrawElementsInstancedBaseVertex");
     impl_->noteDrawInQueryScope();
     // GL 4.6 §11.3.1: draw-mode / GS-input-topology compat. See
     // drawArraysInstanced for the rationale — the drawElements

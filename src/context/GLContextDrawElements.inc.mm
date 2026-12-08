@@ -40,6 +40,9 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     if (impl_->selection.renderMode == GL_FEEDBACK) {
         return feedbackDrawCompat(mode, 0, count, indices, type, 0, 1, "glDrawElements");
     }
+    // A vertex array that generic attribute array 0 supersedes and that
+    // cannot be read is not transferred (AppGLUnreadVertexArrayScope).
+    AppGLUnreadVertexArrayScope unreadVertexArray(*impl_, "glDrawElements");
     impl_->noteDrawInQueryScope();
     const GLuint currentProgramNameForLegacyTf = impl_->state->currentProgram();
     const GLProgramObject* currentProgramForLegacyTf =

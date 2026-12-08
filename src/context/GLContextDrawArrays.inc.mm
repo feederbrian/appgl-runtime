@@ -51,6 +51,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     if (impl_->selection.renderMode == GL_FEEDBACK) {
         return feedbackDrawCompat(mode, first, count, nullptr, 0, 0, 1, "glDrawArrays");
     }
+    // A vertex array that generic attribute array 0 supersedes and that
+    // cannot be read is not transferred (AppGLUnreadVertexArrayScope).
+    AppGLUnreadVertexArrayScope unreadVertexArray(*impl_, "glDrawArrays");
     impl_->noteDrawInQueryScope();
     auto programUsesCompatVertexInput = [](const GLProgramObject* program) {
         if (program == nullptr || !program->hasExecutable() ||

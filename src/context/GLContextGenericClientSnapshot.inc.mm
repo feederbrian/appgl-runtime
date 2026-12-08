@@ -194,6 +194,73 @@ static bool appglProgramReadsEnabledClientArray(const GLProgramObject& program,
     return false;
 }
 
+// GL 4.6 compatibility profile, section 10.7.4: a drawing command transfers
+// each element as ArrayElement does, and ArrayElement takes the vertex from
+// generic attribute 0 while that array is enabled and from the vertex array
+// only otherwise ("if (generic vertex attribute array 0 enabled) ... else if
+// (vertex array enabled)"). The client-array routes cannot read a vertex
+// array from its buffer when the buffer has no storage or the array's offset
+// lies past the storage, which is what a client address given to
+// VertexPointer while a buffer is bound to ARRAY_BUFFER becomes (section
+// 10.3.9): they refuse such an array, with INVALID_OPERATION when the offset
+// lies past the storage, and DrawArrays then draws nothing. While generic
+// attribute array 0 is enabled the vertex array is not transferred at all:
+// a drawing command sets such an array aside for its own duration and draws
+// as it does with the vertex array disabled, from the generic arrays and
+// with no error. A vertex array the routes can read, one in client memory,
+// and every draw with generic attribute array 0 disabled are left as they
+// were. With APPGL_TRACE_LEGACY_CLIENT_ARRAYS set, a vertex array set aside
+// is printed with its drawing command.
+template <typename ImplT>
+class AppGLUnreadVertexArrayScope {
+public:
+    AppGLUnreadVertexArrayScope(ImplT& impl, const char* command)
+        : impl_(impl) {
+        auto& vertexArray = impl.legacyVertexArray;
+        if (!appglCompatProfileEnabled() || !vertexArray.enabled ||
+            vertexArray.bufferName == 0) {
+            return;
+        }
+        const GLBufferObject* buffer =
+            impl.objects->buffers().get(vertexArray.bufferName);
+        const std::uintptr_t offset =
+            reinterpret_cast<std::uintptr_t>(vertexArray.pointer);
+        if (buffer != nullptr && !buffer->shadowBytes.empty() &&
+            offset <= buffer->shadowBytes.size()) {
+            return;
+        }
+        const GLVertexArrayObject* vao = impl.currentVertexArrayOrDefault();
+        if (vao == nullptr || vao->attributes.empty() ||
+            !vao->attributes[0].enabled) {
+            return;
+        }
+        vertexArray.enabled = false;
+        setAside_ = true;
+        if (std::getenv("APPGL_TRACE_LEGACY_CLIENT_ARRAYS") != nullptr) {
+            std::fprintf(stderr,
+                         "[APPGL_LEGACY_CLIENT] command=%s vertex-array=set-aside "
+                         "generic-array-0=enabled buffer=%u offset=%zu "
+                         "storage=%zu\n",
+                         command, static_cast<unsigned>(vertexArray.bufferName),
+                         static_cast<std::size_t>(offset),
+                         buffer != nullptr ? buffer->shadowBytes.size()
+                                           : std::size_t{0});
+            std::fflush(stderr);
+        }
+    }
+    ~AppGLUnreadVertexArrayScope() {
+        if (setAside_) {
+            impl_.legacyVertexArray.enabled = true;
+        }
+    }
+    AppGLUnreadVertexArrayScope(const AppGLUnreadVertexArrayScope&) = delete;
+    AppGLUnreadVertexArrayScope& operator=(const AppGLUnreadVertexArrayScope&) = delete;
+
+private:
+    ImplT& impl_;
+    bool setAside_ = false;
+};
+
 // The inputs the compatibility rewrite gives the conventional attributes
 // (gl_Color, gl_MultiTexCoord0 and the others) are not generic attributes: the
 // current value of a generic attribute is not theirs (GL 4.6 compatibility
