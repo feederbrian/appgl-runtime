@@ -497,6 +497,11 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_R11F_G11F_B10F:
         case GL_RGB9_E5:
             return kAppGLImmediateTextureBaseRGB;
+        // 3DFX_texture_compression_FXT1, while the extension is offered.
+        case GL_COMPRESSED_RGBA_FXT1_3DFX:
+            return fxt1FormatsActive() ? kAppGLImmediateTextureBaseRGBA : 0u;
+        case GL_COMPRESSED_RGB_FXT1_3DFX:
+            return fxt1FormatsActive() ? kAppGLImmediateTextureBaseRGB : 0u;
         default:
             return 0u;
     }

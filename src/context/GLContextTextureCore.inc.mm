@@ -530,6 +530,14 @@ bool GLContext::texImage(
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // 3DFX_texture_compression_FXT1: an FXT1 image is two-dimensional, a
+    // face of a cube map or a layer of an array texture, without a border
+    // (section 8.7: a format-specific restriction, INVALID_OPERATION).
+    if (fxt1FormatAccepted(internalFormatEnum) &&
+        (legacyTextureBorder || !isFXT1ImageTarget(target))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     const GLenum storageInternalFormatEnum =
         appglGenericCompressedFallbackInternalFormat(
             internalFormatEnum == GL_DEPTH_STENCIL
@@ -1003,6 +1011,13 @@ bool GLContext::texImage(
         }
     }
 
+    // 3DFX_texture_compression_FXT1: the level keeps the image compressed to
+    // FXT1 blocks, or the blocks CompressedTexImage* gave, and holds their
+    // decode (GLContextTextureFxt1.inc.mm).
+    if (!proxyTextureTarget && fxt1FormatAccepted(internalFormatEnum)) {
+        fxt1PrepareImage(image, resolvedPixels != nullptr);
+    }
+
     // Also build native-format data for non-RGBA8 internal formats.
     const bool nativeUploadBuilt = impl_->buildNativeUpload(
         storageInternalFormatEnum,
@@ -1314,6 +1329,12 @@ bool GLContext::copyTexImage2DImpl(
     }
     if (isASTCCompressedInternalFormat(internalformat) ||
         astcVolumeFormatAccepted(internalformat)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // 3DFX_texture_compression_FXT1: a copy into an FXT1 image is not
+    // implemented (its blocks would be encoded from texels the GPU copies).
+    if (fxt1FormatAccepted(internalformat)) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
@@ -2721,6 +2742,12 @@ bool GLContext::texSubImage(
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // 3DFX_texture_compression_FXT1: the region's blocks are encoded from
+    // its texels, and the level takes their decode.
+    if (fxt1FormatAccepted(image.desc.internalFormat)) {
+        fxt1SubImageUpload(image, xoffset, yoffset, effectiveZoffset, width, height, depth,
+                           upload);
+    }
     if (impl_->frameGraph != nullptr) {
         impl_->frameGraph->flushParallelEncodeBoundary();
     }
@@ -3077,6 +3104,14 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         }
         pushError(GL_INVALID_OPERATION);
         return false;
+    }
+    // 3DFX_texture_compression_FXT1: an FXT1 image is decoded on the GPU
+    // and kept as TexImage* keeps it (fxt1CompressedImage). Handled there
+    // whether it is stored or refused, so the caller records nothing more.
+    if (fxt1FormatAccepted(internalformat)) {
+        fxt1CompressedImage(target, level, internalformat, width, height, depth, imageSize,
+                            data);
+        return true;
     }
     // OES_texture_compression_astc: an image of a three-dimensional ASTC
     // format is decoded on the GPU (astcVolumeImage). Handled there whether
@@ -4081,6 +4116,14 @@ bool GLContext::texStorage(
     // format (astcVolumeStorage).
     if (isASTCVolumeInternalFormat(internalformat) && astcVolumeFormatsActive()) {
         return astcVolumeStorage(target, levels, internalformat, width, height, depth);
+    }
+    // 3DFX_texture_compression_FXT1: storage of two-dimensional images, cube
+    // maps and the array targets only (section 8.7's format restriction).
+    if (fxt1FormatAccepted(internalformat) &&
+        target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP &&
+        target != GL_TEXTURE_2D_ARRAY && target != GL_TEXTURE_CUBE_MAP_ARRAY) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
     }
     if (!isTextureStorageSizedInternalFormat(internalformat) ||
         !isSupportedInternalTextureFormat(*impl_->capabilities, internalformat)) {
@@ -5694,3 +5737,5 @@ bool GLContext::generateMipmap(GLenum target) {
     });
     return true;
 }
+
+#include "GLContextTextureFxt1.inc.mm"

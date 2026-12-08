@@ -2160,6 +2160,17 @@ public:
     // ordered with the draws as encodeOrderedTextureUpload orders an upload.
     // False when the kernel or a buffer could not be made.
     bool encodeAstcVolumeDecode(void* mtlTexture, const AstcVolumeDecodeRegion& region);
+    // 3DFX_texture_compression_FXT1: decodes the FXT1 blocks of `layers`
+    // images of `width` x `height` texels (Fxt1Decode.h), `blockBytes` bytes
+    // laid out image by image and row by row, into RGBA8 texels on the GPU,
+    // and returns them in `texels` (x, then y, then the image, red in the
+    // first byte of each), waiting for the GPU. With `rgbOnly` every alpha
+    // is 1.0. False, with `texels` emptied, when the kernel or a buffer could
+    // not be made or the command buffer did not complete.
+    bool decodeFxt1Blocks(const std::uint8_t* blocks, std::size_t blockBytes,
+                          std::uint32_t width, std::uint32_t height,
+                          std::uint32_t layers, bool rgbOnly,
+                          std::vector<std::uint8_t>& texels);
     // Encodes a single draw call against the current default framebuffer using
     // the prebaked "solid color" pipeline state. Phase A Group 7 MVP. Returns
     // true on success. If the provided layout cannot be handled the caller is

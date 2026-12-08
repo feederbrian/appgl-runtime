@@ -482,6 +482,10 @@ static void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GL
 #ifndef GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI
 #define GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI 0x8837
 #endif
+// 3DFX_texture_compression_FXT1.
+#ifndef GL_COMPRESSED_RGB_FXT1_3DFX
+#define GL_COMPRESSED_RGB_FXT1_3DFX 0x86B0
+#endif
 namespace {
 // LATC1 has the LUMINANCE base format; LATC2 and the 3DC format the
 // LUMINANCE_ALPHA base format.
@@ -904,6 +908,10 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                 if (match({GL_RGB8, GL_RGB8_SNORM, GL_RGB_SNORM, GL_RGB8I, GL_RGB8UI, GL_SRGB, GL_SRGB8, GL_RGB,
                            GL_COMPRESSED_RGB, GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
                            GL_COMPRESSED_SRGB_S3TC_DXT1_EXT})) {
+                    return (channel < 3) ? 8 : 0;
+                }
+                // 3DFX_texture_compression_FXT1: the RGB format has no alpha.
+                if (fmt == GL_COMPRESSED_RGB_FXT1_3DFX && context->fxt1FormatAccepted(fmt)) {
                     return (channel < 3) ? 8 : 0;
                 }
                 if (match({GL_RGB16, GL_RGB16_SNORM, GL_RGB16I, GL_RGB16UI, GL_RGB16F})) {
@@ -1371,6 +1379,11 @@ static void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLenum i
         ctx->pushError(GL_INVALID_OPERATION);
         return;
     }
+    // 3DFX_texture_compression_FXT1: an FXT1 image has no border.
+    if (border != 0 && ctx->fxt1FormatAccepted(internalformat)) {
+        ctx->pushError(GL_INVALID_OPERATION);
+        return;
+    }
     // GL 4.6 core section 8.19.1: no image is specified again on a texture
     // with immutable storage.
     if (compressedImageTextureIsImmutable(ctx, target)) {
@@ -1421,6 +1434,11 @@ static void APIENTRY glCompressedTexImage2D(GLenum target, GLint level, GLenum i
             return;
         }
     }
+    // 3DFX_texture_compression_FXT1: an FXT1 image has no border.
+    if (border != 0 && ctx->fxt1FormatAccepted(internalformat)) {
+        ctx->pushError(GL_INVALID_OPERATION);
+        return;
+    }
     // GL 4.6 core section 8.19.1: no image is specified again on a texture
     // with immutable storage.
     if (compressedImageTextureIsImmutable(ctx, target)) {
@@ -1468,6 +1486,11 @@ static void APIENTRY glCompressedTexImage1D(GLenum target, GLint level, GLenum i
         if (auto* ctx = currentContextOrNull()) {
             ctx->pushError(GL_INVALID_ENUM);
         }
+        return;
+    }
+    // 3DFX_texture_compression_FXT1: INVALID_ENUM for an FXT1 format.
+    if (auto* ctx = currentContextOrNull(); ctx != nullptr && ctx->fxt1FormatAccepted(internalformat)) {
+        ctx->pushError(GL_INVALID_ENUM);
         return;
     }
     (void)target;
@@ -1573,9 +1596,15 @@ static void APIENTRY glGetCompressedTexImage(GLenum target, GLint level, void *i
     // sentinel maximum so the shared implementation's "buffer too small"
     // clause — which only the glGetnCompressedTexImage spelling can trip —
     // never fires here.
+    // A face target names its face; TEXTURE_CUBE_MAP names none (-2), which
+    // GetCompressedTexImage does not take.
+    const GLint cubeFace =
+        (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
+            ? static_cast<GLint>(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
+            : (target == GL_TEXTURE_CUBE_MAP ? -2 : -1);
     (void)ctx->getCompressedTextureImage(texture, level,
                                          std::numeric_limits<GLsizei>::max(),
-                                         img);
+                                         img, cubeFace);
 }
 
 static void APIENTRY glMultiDrawArrays(GLenum mode, const GLint *first, const GLsizei *count, GLsizei drawcount) {

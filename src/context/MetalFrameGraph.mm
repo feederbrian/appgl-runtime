@@ -1,5 +1,6 @@
 #include "MetalFrameGraph.h"
 #include "AstcVolumeDecode.h"
+#include "Fxt1Decode.h"
 #include "MetalCommandSubmission.h"
 #include "MetalShaderLanguage.h"
 
@@ -14377,8 +14378,10 @@ struct MetalFrameGraph::Impl {
         releaseOwnedObjCObject(tessDomainPortLibrary);
         releaseOwnedObjCObject(tessDomainPortTrianglesPSO);
         releaseOwnedObjCObject(tessDomainPortQuadsPSO);
-        releaseOwnedObjCObject(astcVolumeDecodeLibrary);
-        releaseOwnedObjCObject(astcVolumeDecodePipelineState);
+        releaseOwnedObjCObject(astcVolumeDecodeKernel.library);
+        releaseOwnedObjCObject(astcVolumeDecodeKernel.state);
+        releaseOwnedObjCObject(fxt1DecodeKernel.library);
+        releaseOwnedObjCObject(fxt1DecodeKernel.state);
         releasePixelRectangleResources();
         releaseOwnedObjCObject(immediateModeLibrary);
         releaseOwnedObjCObject(immediateModeVertexFn);
@@ -27969,45 +27972,57 @@ struct MetalFrameGraph::Impl {
         return true;
     }
 
-    // OES_texture_compression_astc: the decode kernel of AstcVolumeDecode.h,
-    // built at its first use.
-    id<MTLLibrary> astcVolumeDecodeLibrary = nil;
-    id<MTLComputePipelineState> astcVolumeDecodePipelineState = nil;
-    bool astcVolumeDecodePipelineFailed = false;
+    // The compute pipeline of a decode kernel written as Metal source in a
+    // header (AstcVolumeDecode.h, Fxt1Decode.h): built at its first use,
+    // released at teardown, and not tried again once its build failed.
+    struct DecodeKernelPipeline {
+        id<MTLLibrary> library = nil;
+        id<MTLComputePipelineState> state = nil;
+        bool failed = false;
+    };
 
-    id<MTLComputePipelineState> astcVolumeDecodePipeline() {
-        if (astcVolumeDecodePipelineState != nil || astcVolumeDecodePipelineFailed ||
-            device == nil) {
-            return astcVolumeDecodePipelineState;
+    id<MTLComputePipelineState> decodeKernelPipeline(DecodeKernelPipeline& kernel,
+                                                     const char* kernelSource,
+                                                     const char* kernelName,
+                                                     NSString* label) {
+        if (kernel.state != nil || kernel.failed || device == nil) {
+            return kernel.state;
         }
-        astcVolumeDecodePipelineFailed = true;
+        kernel.failed = true;
         @autoreleasepool {
             NSError* error = nil;
-            NSString* source =
-                [NSString stringWithUTF8String:astcVolumeDecodeKernelSource()];
-            astcVolumeDecodeLibrary = [device newLibraryWithSource:source
-                                                           options:appgl::metalCompileOptions()
-                                                             error:&error];
-            if (astcVolumeDecodeLibrary == nil) {
-                NSLog(@"[AppGL] ASTC volume decode library failed: %@", error);
+            NSString* source = [NSString stringWithUTF8String:kernelSource];
+            kernel.library = [device newLibraryWithSource:source
+                                                  options:appgl::metalCompileOptions()
+                                                    error:&error];
+            if (kernel.library == nil) {
+                NSLog(@"[AppGL] %@ library failed: %@", label, error);
                 return nil;
             }
-            id<MTLFunction> function = [astcVolumeDecodeLibrary
-                newFunctionWithName:[NSString stringWithUTF8String:astcVolumeDecodeKernelName()]];
+            id<MTLFunction> function = [kernel.library
+                newFunctionWithName:[NSString stringWithUTF8String:kernelName]];
             if (function == nil) {
                 return nil;
             }
             NSError* pipelineError = nil;
-            astcVolumeDecodePipelineState =
+            kernel.state =
                 [device newComputePipelineStateWithFunction:function error:&pipelineError];
             releaseOwnedObjCObject(function);
-            if (astcVolumeDecodePipelineState == nil) {
-                NSLog(@"[AppGL] ASTC volume decode pipeline failed: %@", pipelineError);
+            if (kernel.state == nil) {
+                NSLog(@"[AppGL] %@ pipeline failed: %@", label, pipelineError);
                 return nil;
             }
         }
-        astcVolumeDecodePipelineFailed = false;
-        return astcVolumeDecodePipelineState;
+        kernel.failed = false;
+        return kernel.state;
+    }
+
+    // OES_texture_compression_astc: the decode kernel of AstcVolumeDecode.h.
+    DecodeKernelPipeline astcVolumeDecodeKernel;
+
+    id<MTLComputePipelineState> astcVolumeDecodePipeline() {
+        return decodeKernelPipeline(astcVolumeDecodeKernel, astcVolumeDecodeKernelSource(),
+                                    astcVolumeDecodeKernelName(), @"ASTC volume decode");
     }
 
     // The kernel writes the region's texels to a buffer and a blit copies
@@ -28121,6 +28136,85 @@ struct MetalFrameGraph::Impl {
             separateLease.commit(AppGLCommandReason::TextureUpload);
         }
         return encoded;
+    }
+
+    // 3DFX_texture_compression_FXT1: the decode kernel of Fxt1Decode.h, built
+    // and kept as the ASTC kernel is (decodeKernelPipeline).
+    DecodeKernelPipeline fxt1DecodeKernel;
+
+    id<MTLComputePipelineState> fxt1DecodePipeline() {
+        return decodeKernelPipeline(fxt1DecodeKernel, fxt1DecodeKernelSource(),
+                                    fxt1DecodeKernelName(), @"FXT1 decode");
+    }
+
+    // The kernel reads the blocks from a buffer and writes the texels to
+    // another, in a command buffer of its own, committed and waited for:
+    // the decode reads no texture, so no work encoded before it orders it,
+    // and the texels come back to the caller, which puts them into the
+    // texture as it does any image it specifies.
+    bool decodeFxt1BlocksImpl(const std::uint8_t* blocks, std::size_t blockBytes,
+                              std::uint32_t width, std::uint32_t height,
+                              std::uint32_t layers, bool rgbOnly,
+                              std::vector<std::uint8_t>& texels) {
+        texels.clear();
+        if (device == nil || blocks == nullptr || width == 0 || height == 0 || layers == 0) {
+            return false;
+        }
+        const std::uint32_t blocksPerRow = (width + 7u) / 8u;
+        const std::uint32_t blocksPerLayer = blocksPerRow * ((height + 3u) / 4u);
+        const std::size_t neededBlockBytes =
+            static_cast<std::size_t>(blocksPerLayer) * layers * 16u;
+        const std::size_t texelBytes =
+            static_cast<std::size_t>(width) * height * layers * 4u;
+        if (blockBytes < neededBlockBytes || texelBytes > device.maxBufferLength ||
+            neededBlockBytes > device.maxBufferLength) {
+            return false;
+        }
+        id<MTLComputePipelineState> pipeline = fxt1DecodePipeline();
+        if (pipeline == nil) {
+            return false;
+        }
+        MetalCommandBufferLease lease = makeCommandBuffer(AppGLCommandReason::TextureUpload);
+        id<MTLCommandBuffer> commandBuffer = lease.get();
+        if (commandBuffer == nil) {
+            return false;
+        }
+        id<MTLBuffer> input = [device newBufferWithBytes:blocks
+                                                  length:neededBlockBytes
+                                                 options:MTLResourceStorageModeShared];
+        id<MTLBuffer> output = [device newBufferWithLength:texelBytes
+                                                   options:MTLResourceStorageModeShared];
+        if (input == nil || output == nil) {
+            releaseOwnedObjCObject(input);
+            releaseOwnedObjCObject(output);
+            return false;
+        }
+        Fxt1DecodeParams params;
+        params.width = width;
+        params.height = height;
+        params.layers = layers;
+        params.blocksPerRow = blocksPerRow;
+        params.blocksPerLayer = blocksPerLayer;
+        params.rgbOnly = rgbOnly ? 1u : 0u;
+        const NSUInteger threadsWide = 8u;
+        const NSUInteger threadsHigh = std::max<NSUInteger>(
+            std::min<NSUInteger>(pipeline.maxTotalThreadsPerThreadgroup / threadsWide, 8u), 1u);
+        id<MTLComputeCommandEncoder> compute = [commandBuffer computeCommandEncoder];
+        [compute setComputePipelineState:pipeline];
+        [compute setBuffer:input offset:0 atIndex:0];
+        [compute setBuffer:output offset:0 atIndex:1];
+        [compute setBytes:&params length:sizeof(params) atIndex:2];
+        [compute dispatchThreads:MTLSizeMake(width, height, layers)
+           threadsPerThreadgroup:MTLSizeMake(threadsWide, threadsHigh, 1)];
+        [compute endEncoding];
+        const bool completed = lease.commitAndWait(AppGLCommandReason::TextureUpload);
+        if (completed) {
+            const auto* decoded = static_cast<const std::uint8_t*>([output contents]);
+            texels.assign(decoded, decoded + texelBytes);
+        }
+        releaseOwnedObjCObject(input);
+        releaseOwnedObjCObject(output);
+        return completed;
     }
 
     bool encodeTranslatedDraw(TranslatedDrawInfo& info) {
@@ -51883,6 +51977,14 @@ std::uint64_t MetalFrameGraph::orderedTextureUploadCount() const {
 bool MetalFrameGraph::encodeAstcVolumeDecode(void* mtlTexture,
                                              const AstcVolumeDecodeRegion& region) {
     return impl_->encodeAstcVolumeDecodeImpl(mtlTexture, region);
+}
+
+bool MetalFrameGraph::decodeFxt1Blocks(const std::uint8_t* blocks, std::size_t blockBytes,
+                                       std::uint32_t width, std::uint32_t height,
+                                       std::uint32_t layers, bool rgbOnly,
+                                       std::vector<std::uint8_t>& texels) {
+    return impl_->decodeFxt1BlocksImpl(blocks, blockBytes, width, height, layers, rgbOnly,
+                                       texels);
 }
 
 void MetalFrameGraph::flushParallelEncodeBoundary() {

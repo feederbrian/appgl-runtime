@@ -98,6 +98,11 @@ static CompressedBlockInfo astcVolumeBlock(NSUInteger width, NSUInteger height,
     return {width, height, depth, 16};
 }
 
+bool fxt1FormatsActive() {
+    return extensions::ExtensionRegistry::isExtensionActive(
+        "GL_3DFX_texture_compression_FXT1");
+}
+
 CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat) {
     switch (internalFormat) {
         case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
@@ -209,6 +214,14 @@ CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat) 
         case GL_COMPRESSED_RGBA_ASTC_6x6x6_OES:
         case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6x6_OES:
             return astcVolumeBlock(6, 6, 6);
+        // 3DFX_texture_compression_FXT1: 8x4 texels in 16 bytes, while the
+        // formats are offered.
+        case GL_COMPRESSED_RGB_FXT1_3DFX:
+        case GL_COMPRESSED_RGBA_FXT1_3DFX:
+            if (!fxt1FormatsActive()) {
+                return {};
+            }
+            return {8, 4, 1, 16};
         default:
             return {};
     }

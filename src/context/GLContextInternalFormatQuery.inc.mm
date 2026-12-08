@@ -166,6 +166,9 @@ const IfqDescriptor kIfqDescriptors[] = {
     {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT,  8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, true},
     {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT,  8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, true},
     {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT,  8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, true},
+    // 3DFX_texture_compression_FXT1 (supported only while offered).
+    {GL_COMPRESSED_RGB_FXT1_3DFX,             8, 8, 8, 0, 0, 0, 0, kUN, GL_NONE, true, false},
+    {GL_COMPRESSED_RGBA_FXT1_3DFX,            8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, false},
 };
 
 // Table 8.26 — the image (load/store) formats: texel size, pixel format/type, class.
@@ -302,6 +305,12 @@ bool ifqSupported(const GLCapabilities* caps, GLenum target, GLenum format, cons
     // conformance tests read that refusal as "resource unsupported" and expect zeroed answers.
     if (target == GL_RENDERBUFFER) return isSupportedRenderbufferFormat(format) && !compressed;
     if (!isSupportedInternalTextureFormat(*caps, format)) return false;
+    // 3DFX_texture_compression_FXT1: two-dimensional images only, the targets
+    // the texture commands take the formats for (GLContextTextureFxt1.inc.mm).
+    if (isFXT1InternalFormat(format)) {
+        return target == GL_TEXTURE_2D || target == GL_TEXTURE_CUBE_MAP ||
+               target == GL_TEXTURE_2D_ARRAY || target == GL_TEXTURE_CUBE_MAP_ARRAY;
+    }
     switch (target) {
         case GL_TEXTURE_BUFFER: return isBufferTextureInternalFormat(format);
         case GL_TEXTURE_3D: return !(isDepthFormat(format) || isStencilFormat(format) || isTexture3DRGTCFormat(format));
@@ -341,6 +350,9 @@ void ifqBlock(GLenum format, GLint& w, GLint& h, GLint& bytes) {
         case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT: case GL_COMPRESSED_RGBA8_ETC2_EAC: case GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC:
         case GL_COMPRESSED_RG11_EAC: case GL_COMPRESSED_SIGNED_RG11_EAC:
             w = h = 4; bytes = 16; return;
+        // 3DFX_texture_compression_FXT1: 8x4 texels in 16 bytes.
+        case GL_COMPRESSED_RGB_FXT1_3DFX: case GL_COMPRESSED_RGBA_FXT1_3DFX:
+            w = 8; h = 4; bytes = 16; return;
         default: return;
     }
 }

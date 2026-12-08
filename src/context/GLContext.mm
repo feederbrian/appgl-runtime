@@ -40,6 +40,7 @@
 #include "TextureMipLevels.h"
 #include "S3TCEncode.h"
 #include "BCEncode.h"
+#include "Fxt1Codec.h"
 
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
@@ -7839,6 +7840,12 @@ bool isLegacyCompatTextureFormatCombo(GLenum internalFormat, GLenum format) {
 }
 
 std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
+    // 3DFX_texture_compression_FXT1's RGB format has the RGB base format
+    // while the extension is offered; otherwise it is a format the runtime
+    // does not know, as before.
+    if (internalFormat == GL_COMPRESSED_RGB_FXT1_3DFX) {
+        return fxt1FormatsActive() ? 3u : 4u;
+    }
     switch (internalFormat) {
         // LATC1: LUMINANCE. LATC2 and 3DC: LUMINANCE_ALPHA.
         case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
@@ -8022,6 +8029,10 @@ bool isRGBFamilyWithoutAlpha(GLenum internalFormat) {
         case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
         case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
             return true;
+        // 3DFX_texture_compression_FXT1's RGB format has the RGB base format
+        // while the extension is offered.
+        case GL_COMPRESSED_RGB_FXT1_3DFX:
+            return fxt1FormatsActive();
         default:
             return false;
     }
@@ -14582,6 +14593,9 @@ struct GLContext::Impl {
             case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
             case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
                 return CompatUploadBase::Rgb;
+            // 3DFX_texture_compression_FXT1's RGB format, while it is offered.
+            case GL_COMPRESSED_RGB_FXT1_3DFX:
+                return fxt1FormatsActive() ? CompatUploadBase::Rgb : CompatUploadBase::Rgba;
             case GL_ALPHA:
             case GL_ALPHA4:
             case GL_ALPHA8:
@@ -19105,6 +19119,81 @@ struct GLContext::Impl {
         return true;
     }
 
+    // 3DFX_texture_compression_FXT1: the texels of FXT1 blocks, `layers`
+    // images of width x height, decoded on the GPU
+    // (MetalFrameGraph::decodeFxt1Blocks). False, reported once, when the
+    // GPU did not decode them.
+    bool fxt1Decode(const std::uint8_t* blocks, std::size_t blockBytes, GLsizei width,
+                    GLsizei height, GLsizei layers, bool rgbOnly,
+                    std::vector<std::uint8_t>& texels) {
+        if (frameGraph != nullptr && blocks != nullptr && width > 0 && height > 0 &&
+            layers > 0 &&
+            frameGraph->decodeFxt1Blocks(blocks, blockBytes, static_cast<std::uint32_t>(width),
+                                         static_cast<std::uint32_t>(height),
+                                         static_cast<std::uint32_t>(layers), rgbOnly, texels)) {
+            return true;
+        }
+        static bool reported = false;
+        if (!reported) {
+            reported = true;
+            std::fprintf(stderr, "[AppGL] FXT1 blocks could not be decoded on the GPU\n");
+        }
+        return false;
+    }
+
+    // Section 8.14.4 for a texture of an FXT1 format: each derived level is
+    // an image of that format, so its filtered texels are compressed to the
+    // level's blocks and the level holds their decode, as an image
+    // TexImage* specified would.
+    void fxt1EncodeGeneratedLevels(GLTextureObject& object, GLint firstLevel, GLint lastLevel) {
+        const auto encodeLevel = [&](GLTextureImageLevel& image) {
+            if (!image.defined || !isFXT1InternalFormat(image.desc.internalFormat)) {
+                return;
+            }
+            const std::size_t width =
+                static_cast<std::size_t>(std::max<GLsizei>(image.desc.width, 1));
+            const std::size_t height =
+                static_cast<std::size_t>(std::max<GLsizei>(image.desc.height, 1));
+            const std::size_t layers =
+                static_cast<std::size_t>(std::max<GLsizei>(image.desc.depth, 1));
+            if (image.rgba8.size() != width * height * layers * 4u) {
+                return;
+            }
+            const bool rgbOnly = image.desc.internalFormat == GL_COMPRESSED_RGB_FXT1_3DFX;
+            std::vector<std::uint8_t> blocks;
+            if (!fxt1::encodeImage(image.rgba8.data(), width, height, layers, rgbOnly, blocks)) {
+                return;
+            }
+            std::vector<std::uint8_t> decoded;
+            if (fxt1Decode(blocks.data(), blocks.size(), static_cast<GLsizei>(width),
+                           static_cast<GLsizei>(height), static_cast<GLsizei>(layers), rgbOnly,
+                           decoded) &&
+                decoded.size() == image.rgba8.size()) {
+                image.rgba8 = std::move(decoded);
+            }
+            image.compressedData = std::move(blocks);
+        };
+        for (GLint level = firstLevel; level <= lastLevel; ++level) {
+            if (object.target == GL_TEXTURE_CUBE_MAP) {
+                for (auto& faceLevels : object.cubeFaceLevels) {
+                    const auto faceIt = faceLevels.find(level);
+                    if (faceIt != faceLevels.end()) {
+                        encodeLevel(faceIt->second);
+                    }
+                }
+                const auto faceZero = object.cubeFaceLevels[0].find(level);
+                if (faceZero != object.cubeFaceLevels[0].end()) {
+                    object.levels[level] = faceZero->second;
+                }
+            } else {
+                const auto levelIt = object.levels.find(level);
+                if (levelIt != object.levels.end()) {
+                    encodeLevel(levelIt->second);
+                }
+            }
+        }
+    }
+
     bool generateMipmaps(GLTextureObject& object,
                          GLenum generationInternalFormat = 0) {
         const GLint baseLevelIndex = object.params.baseLevel;
@@ -19464,6 +19553,9 @@ struct GLContext::Impl {
                     image.desc.levels = object.desc.levels;
                 }
             }
+        }
+        if (isFXT1InternalFormat(baseLevel.desc.internalFormat) && fxt1FormatsActive()) {
+            fxt1EncodeGeneratedLevels(object, baseLevelIndex + 1, finalLevel);
         }
         return replaceMetalTexture(object);
     }

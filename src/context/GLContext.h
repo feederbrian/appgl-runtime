@@ -29,6 +29,7 @@ struct GLProgramObject;
 struct GLProgramBinaryLinkInputs;
 struct GLProgramPipelineObject;
 struct GLTextureObject;
+struct GLTextureImageLevel;
 struct GLTextureParameters;
 
 struct GLQueryObject;
@@ -346,6 +347,10 @@ public:
     // three-dimensional ASTC blocks while the extension is offered. Exposed
     // to the same plain-C++ callers as compressedLevelImageSize.
     bool astcVolumeFormatAccepted(GLenum internalFormat) const;
+    // 3DFX_texture_compression_FXT1: whether internalFormat is one of its
+    // two formats while the extension is offered. Exposed to the same
+    // plain-C++ callers as compressedLevelImageSize.
+    bool fxt1FormatAccepted(GLenum internalFormat) const;
     // GL_TEXTURE_INTERNAL_FORMAT of a level from its stored and requested
     // internal formats: a generic compressed request stored uncompressed
     // reports the generic's base internal format (GL 4.6 section 8.5).
@@ -712,7 +717,11 @@ public:
     bool getTextureSubImageRows(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
                                 GLsizei width, GLsizei height, GLsizei depth,
                                 GLenum format, GLenum type, GLsizei bufSize, void* pixels);
-    bool getCompressedTextureImage(GLuint texture, GLint level, GLsizei bufSize, void* pixels);
+    // cubeFace: the face a cube-map face target names (GetCompressedTexImage),
+    // -1 for every face of a cube map (GetCompressedTextureImage), or -2 for
+    // GetCompressedTexImage's TEXTURE_CUBE_MAP target, which names no face.
+    bool getCompressedTextureImage(GLuint texture, GLint level, GLsizei bufSize, void* pixels,
+                                   GLint cubeFace = -1);
     bool getCompressedTextureSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
                                       GLsizei width, GLsizei height, GLsizei depth,
                                       GLsizei bufSize, void* pixels);
@@ -1802,6 +1811,25 @@ private:
     void astcVolumeDecode(GLTextureObject& object, GLint level, GLint x, GLint y, GLint z,
                           GLsizei width, GLsizei height, GLsizei depth,
                           const std::uint8_t* blocks, std::size_t blockBytes);
+    // 3DFX_texture_compression_FXT1 (GLContextTextureFxt1.inc.mm): images
+    // compressed to FXT1 blocks or given as blocks, the blocks kept with
+    // each level and decoded on the GPU into the texels the level holds.
+    void fxt1PrepareImage(GLTextureImageLevel& image, bool hasPixels);
+    void fxt1SubImageUpload(GLTextureImageLevel& image, GLint xoffset, GLint yoffset,
+                            GLint zoffset, GLsizei width, GLsizei height, GLsizei depth,
+                            std::vector<std::uint8_t>& upload);
+    void fxt1CompressedImage(GLenum target, GLint level, GLenum internalformat,
+                             GLsizei width, GLsizei height, GLsizei depth,
+                             GLsizei imageSize, const void* data);
+    bool fxt1CompressedSubImage(GLTextureObject& object, GLuint texture, GLint level,
+                                GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width,
+                                GLsizei height, GLsizei depth, GLenum format,
+                                GLsizei imageSize, const void* data, int dimensions);
+    bool fxt1CompressedBlocks(const GLTextureObject& object, GLint level, GLint cubeFace,
+                              GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width,
+                              GLsizei height, GLsizei depth, std::vector<std::uint8_t>& blocks,
+                              GLsizei& regionWidth, GLsizei& regionHeight,
+                              std::size_t& rowBytes, std::size_t& rows, std::size_t& images);
     // Feedback mode: the block of a bitmap or a pixel rectangle, `token` and
     // the current raster position (GLContextFeedback.inc.mm).
     void feedbackRasterPositionCompat(GLenum token);

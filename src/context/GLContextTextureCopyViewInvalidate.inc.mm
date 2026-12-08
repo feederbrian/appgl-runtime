@@ -364,6 +364,13 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // 3DFX_texture_compression_FXT1: an FXT1 image keeps its blocks beside
+    // their decode; no row of table 18.4 names the formats, and a copy to or
+    // from one, of either form, is not implemented (INVALID_OPERATION).
+    if (fxt1FormatAccepted(srcInternal) || fxt1FormatAccepted(dstInternal)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     const int srcBits = bitsPerTexel(srcInternal);
     const int dstBits = bitsPerTexel(dstInternal);
 

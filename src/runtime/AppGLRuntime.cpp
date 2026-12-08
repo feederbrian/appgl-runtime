@@ -1582,7 +1582,10 @@ bool isValidLegacyUploadInternalFormat(GLenum internalFormat) {
 // refuses the two-dimensional ASTC formats.
 static bool isTexImageEntryInternalFormat(GLContext* context, GLenum internalFormat) {
     return isValidLegacyUploadInternalFormat(internalFormat) ||
-           (context != nullptr && context->astcVolumeFormatAccepted(internalFormat));
+           (context != nullptr && context->astcVolumeFormatAccepted(internalFormat)) ||
+           // 3DFX_texture_compression_FXT1: TexImage2D and TexImage3D take its
+           // two formats while it is offered; the context compresses the image.
+           (context != nullptr && context->fxt1FormatAccepted(internalFormat));
 }
 
 bool isSizedStorageInternalFormat(GLenum internalFormat) {

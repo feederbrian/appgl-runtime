@@ -1029,6 +1029,11 @@ bool GLContext::textureBufferRange(GLuint texture, GLenum internalformat, GLuint
 bool GLContext::compressedTextureSubImage1D(GLuint texture, GLint level, GLint xoffset, GLsizei width, GLenum format, GLsizei imageSize, const void* data) {
     auto* obj = impl_->objects->textures().get(texture);
     if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // 3DFX_texture_compression_FXT1: INVALID_ENUM for an FXT1 format.
+    if (fxt1FormatAccepted(format)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     (void)level; (void)xoffset; (void)width; (void)format; (void)imageSize; (void)data;
     warnBypassOnce("compressedTextureSubImage1D", texture);
     // Accepted — compressed sub-image upload deferred to Metal texture instantiation.
@@ -1038,6 +1043,12 @@ bool GLContext::compressedTextureSubImage1D(GLuint texture, GLint level, GLint x
 bool GLContext::compressedTextureSubImage2D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void* data) {
     auto* obj = impl_->objects->textures().get(texture);
     if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // 3DFX_texture_compression_FXT1: the region's blocks are decoded on the
+    // GPU (GLContextTextureFxt1.inc.mm).
+    if (fxt1FormatAccepted(obj->desc.internalFormat)) {
+        return fxt1CompressedSubImage(*obj, texture, level, xoffset, yoffset, 0, width, height,
+                                      1, format, imageSize, data, 2);
+    }
     if (level < 0 || xoffset < 0 || yoffset < 0 ||
         width < 0 || height < 0 || imageSize < 0) {
         pushError(GL_INVALID_VALUE);
@@ -1248,6 +1259,12 @@ bool GLContext::compressedTextureSubImage2D(GLuint texture, GLint level, GLint x
 bool GLContext::compressedTextureSubImage3D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void* data) {
     auto* obj = impl_->objects->textures().get(texture);
     if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // 3DFX_texture_compression_FXT1: the layers or cube faces of the region
+    // (GLContextTextureFxt1.inc.mm).
+    if (fxt1FormatAccepted(obj->desc.internalFormat)) {
+        return fxt1CompressedSubImage(*obj, texture, level, xoffset, yoffset, zoffset, width,
+                                      height, depth, format, imageSize, data, 3);
+    }
     if (level < 0 || xoffset < 0 || yoffset < 0 || zoffset < 0 ||
         width < 0 || height < 0 || depth < 0 || imageSize < 0) {
         pushError(GL_INVALID_VALUE);
@@ -1604,6 +1621,12 @@ bool GLContext::validateCopyTextureSubImage(
             pushError(GL_INVALID_OPERATION);
             return false;
         }
+    }
+    // 3DFX_texture_compression_FXT1: a copy into an FXT1 image is not
+    // implemented (its blocks would be encoded from texels the GPU copies).
+    if (fxt1FormatAccepted(obj->desc.internalFormat)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
     }
     // Target-max width/height/depth bounds per §8.6.
     const auto levelIt = obj->levels.find(level);
@@ -2448,6 +2471,10 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                 if (match({GL_RGB8, GL_RGB8_SNORM, GL_RGB_SNORM, GL_RGB8I, GL_RGB8UI, GL_SRGB, GL_SRGB8, GL_RGB,
                            GL_COMPRESSED_RGB, GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
                            GL_COMPRESSED_SRGB_S3TC_DXT1_EXT})) {
+                    return (channel < 3) ? 8 : 0;
+                }
+                // 3DFX_texture_compression_FXT1: the RGB format has no alpha.
+                if (fmt == GL_COMPRESSED_RGB_FXT1_3DFX && fxt1FormatsActive()) {
                     return (channel < 3) ? 8 : 0;
                 }
                 if (match({GL_RGB16, GL_RGB16_SNORM, GL_RGB16I, GL_RGB16UI, GL_RGB16F})) {
@@ -5932,6 +5959,12 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
             rgba[3] = 255u;
             break;
+        // 3DFX_texture_compression_FXT1's RGB format, while it is offered.
+        case GL_COMPRESSED_RGB_FXT1_3DFX:
+            if (fxt1FormatsActive()) {
+                rgba[3] = 255u;
+            }
+            break;
         case GL_ALPHA:
         case GL_ALPHA4:
         case GL_ALPHA8:
@@ -6719,7 +6752,8 @@ static void placeCompressedRows(void* pixels, const CompressedPackLayout& layout
     }
 }
 
-bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei bufSize, void* pixels) {
+bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei bufSize, void* pixels,
+                                          GLint cubeFace) {
     auto* obj = impl_->objects->textures().get(texture);
     if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
     // GL 4.6 §8.11.4: negative level is INVALID_VALUE.
@@ -6783,6 +6817,45 @@ bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei b
         if (pixels != nullptr && image.compressedData.size() == rowBytes * blocksY * blocksZ) {
             placeCompressedRows(pixels, packLayout, image.compressedData.data(), rowBytes,
                                 blocksY, blocksZ);
+        }
+        return true;
+    }
+    // 3DFX_texture_compression_FXT1: the blocks the level keeps, every layer
+    // or face (the one face a face target names), placed by the pack state.
+    if (fxt1FormatAccepted(obj->desc.internalFormat)) {
+        // Section 8.11.4: GetCompressedTexImage takes the targets of
+        // GetTexImage, among which TEXTURE_CUBE_MAP is not (INVALID_ENUM).
+        if (cubeFace == -2) {
+            pushError(GL_INVALID_ENUM);
+            return false;
+        }
+        std::vector<std::uint8_t> fxt1Blocks;
+        GLsizei regionWidth = 0;
+        GLsizei regionHeight = 0;
+        std::size_t rowBytes = 0;
+        std::size_t rows = 0;
+        std::size_t images = 0;
+        if (!fxt1CompressedBlocks(*obj, level, cubeFace, 0, 0, 0, -1, -1, -1, fxt1Blocks,
+                                  regionWidth, regionHeight, rowBytes, rows, images)) {
+            return false;
+        }
+        const CompressedPackLayout packLayout = compressedPackLayout(
+            impl_->state->pixelStore(), static_cast<std::size_t>(regionWidth),
+            static_cast<std::size_t>(regionHeight), rowBytes, rows, images);
+        if (impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER) != 0) {
+            auto [packDest, packOk] = impl_->resolvePackPBO(pixels, packLayout.extentBytes, 1);
+            if (!packOk) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            pixels = packDest;
+        }
+        if (bufSize >= 0 && static_cast<std::size_t>(bufSize) < packLayout.extentBytes) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        if (pixels != nullptr && !fxt1Blocks.empty()) {
+            placeCompressedRows(pixels, packLayout, fxt1Blocks.data(), rowBytes, rows, images);
         }
         return true;
     }
@@ -7020,6 +7093,40 @@ bool GLContext::getCompressedTextureSubImage(GLuint texture, GLint level, GLint 
         }
         placeCompressedRows(pixels, volumeLayout, gathered.data(), outRowBytes, outBlocksY,
                             outBlocksZ);
+        return true;
+    }
+    // 3DFX_texture_compression_FXT1: a region of whole blocks of the level's
+    // layers or cube faces (section 8.11.4).
+    if (fxt1FormatAccepted(obj->desc.internalFormat)) {
+        std::vector<std::uint8_t> fxt1Blocks;
+        GLsizei regionWidth = 0;
+        GLsizei regionHeight = 0;
+        std::size_t rowBytes = 0;
+        std::size_t rows = 0;
+        std::size_t images = 0;
+        if (!fxt1CompressedBlocks(*obj, level, -1, xoffset, yoffset, zoffset, width, height,
+                                  depth, fxt1Blocks, regionWidth, regionHeight, rowBytes, rows,
+                                  images)) {
+            return false;
+        }
+        const CompressedPackLayout packLayout = compressedPackLayout(
+            impl_->state->pixelStore(), static_cast<std::size_t>(regionWidth),
+            static_cast<std::size_t>(regionHeight), rowBytes, rows, images);
+        if (bufSize < 0 || static_cast<std::size_t>(bufSize) < packLayout.extentBytes) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        if (impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER) != 0) {
+            auto [packDest, packOk] = impl_->resolvePackPBO(pixels, packLayout.extentBytes, 1);
+            if (!packOk) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            pixels = packDest;
+        }
+        if (pixels != nullptr && !fxt1Blocks.empty()) {
+            placeCompressedRows(pixels, packLayout, fxt1Blocks.data(), rowBytes, rows, images);
+        }
         return true;
     }
     const CompressedBlockInfo block = compressedBlockInfoForInternalFormat(obj->desc.internalFormat);

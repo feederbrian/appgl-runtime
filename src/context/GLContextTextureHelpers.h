@@ -48,6 +48,14 @@
 #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6x6_OES 0x93E9
 #endif
 
+// 3DFX_texture_compression_FXT1: blocks of 8x4 texels in 128 bits.
+#ifndef GL_COMPRESSED_RGB_FXT1_3DFX
+#define GL_COMPRESSED_RGB_FXT1_3DFX 0x86B0
+#endif
+#ifndef GL_COMPRESSED_RGBA_FXT1_3DFX
+#define GL_COMPRESSED_RGBA_FXT1_3DFX 0x86B1
+#endif
+
 // Compat-profile upload-format enums removed from the core glcorearb.h
 // surface in GL 3.2. AppGL still accepts them as upload aliases via
 // componentCountForFormat + buildRGBA8Upload; defining them here with
@@ -234,6 +242,26 @@ bool isASTCVolumeSRGBInternalFormat(GLenum internalFormat);
 // them no block and every entry point treats them as any format it does not
 // know.
 bool astcVolumeFormatsActive();
+// The two formats of 3DFX_texture_compression_FXT1, whether or not they are
+// offered; and whether they are (the extension is in the extension string).
+// While they are not, compressedBlockInfoForInternalFormat gives them no
+// block and every entry point treats them as any format it does not know.
+inline bool isFXT1InternalFormat(GLenum internalFormat) {
+    return internalFormat == GL_COMPRESSED_RGB_FXT1_3DFX ||
+           internalFormat == GL_COMPRESSED_RGBA_FXT1_3DFX;
+}
+// The targets an image of an FXT1 format is specified for: the extension's
+// two-dimensional images, which are TEXTURE_2D, the faces of a cube map and
+// the layers of the two array targets, and their proxies.
+inline bool isFXT1ImageTarget(GLenum target) {
+    return target == GL_TEXTURE_2D || target == GL_PROXY_TEXTURE_2D ||
+           (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X &&
+            target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z) ||
+           target == GL_PROXY_TEXTURE_CUBE_MAP ||
+           target == GL_TEXTURE_2D_ARRAY || target == GL_PROXY_TEXTURE_2D_ARRAY ||
+           target == GL_TEXTURE_CUBE_MAP_ARRAY || target == GL_PROXY_TEXTURE_CUBE_MAP_ARRAY;
+}
+bool fxt1FormatsActive();
 CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat);
 bool isSRGBTextureFormat(GLenum internalFormat);
 TextureViewClass textureViewClassForInternalFormat(GLenum internalFormat);
