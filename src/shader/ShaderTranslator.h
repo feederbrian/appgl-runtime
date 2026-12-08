@@ -1164,6 +1164,45 @@ inline bool meshFunctionWritesViewportIndex(const std::string& msl) {
     return msl.find("spvP.gl_ViewportIndex = ") != std::string::npos;
 }
 
+// GL_NV_viewport_array2 (OpenGL 4.3 compatibility section 13.6.1 as the
+// extension edits it): a primitive whose last vertex processing stage writes
+// gl_ViewportMask[] is emitted to every viewport whose bit is set. Metal has no
+// output for the mask: the translator keeps it in the local
+// kViewportMaskLocalName of the stage's entry function. The vertex function of
+// a program whose vertex shader writes it and is that stage takes the form
+// vertexMslWithViewportBroadcast writes; such a draw is drawn once for each
+// viewport, the copy's viewport in the parameter
+// kViewportBroadcastCopyParameter, and the statements that form writes before
+// a return carry kViewportBroadcastMarker.
+inline constexpr char kViewportMaskLocalName[] = "_appgl_ViewportMask";
+inline constexpr char kViewportBroadcastCopyParameter[] = "_appgl_ViewportCopy";
+inline constexpr char kViewportBroadcastMarker[] =
+    "// Send the vertex to the viewport of its copy";
+bool vertexMslWithViewportBroadcast(std::string& msl,
+                                    bool relativeLayer,
+                                    const char** declined);
+
+// The buffer slot of kViewportBroadcastCopyParameter in a vertex function, or
+// -1 when it declares none (a draw that is not drawn once for each viewport).
+inline int viewportBroadcastCopyBufferSlot(const std::string* msl) {
+    if (msl == nullptr) {
+        return -1;
+    }
+    static constexpr char kNeedle[] = "_appgl_ViewportCopy [[buffer(";
+    const std::size_t at = msl->find(kNeedle);
+    if (at == std::string::npos) {
+        return -1;
+    }
+    int slot = 0;
+    bool digit = false;
+    for (std::size_t i = at + sizeof(kNeedle) - 1;
+         i < msl->size() && (*msl)[i] >= '0' && (*msl)[i] <= '9'; ++i) {
+        slot = slot * 10 + ((*msl)[i] - '0');
+        digit = true;
+    }
+    return digit ? slot : -1;
+}
+
 // GL_NV_shader_atomic_int64: the buffer slot at which a translated stage
 // declares the lock table of its 64-bit atomics (spvAtomic64Locks), or 31 when
 // it declares none; and whether a SPIR-V module declares the Int64Atomics

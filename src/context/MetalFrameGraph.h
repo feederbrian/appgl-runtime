@@ -965,6 +965,12 @@ struct TranslatedDrawInfo {
         bool enabled = false;   // per-slot SCISSOR_TEST (glEnablei)
     };
     ScissorEntry scissorArray[kMaxDrawViewports] = {};
+    // GL_NV_viewport_array2: a draw whose vertex text declares
+    // kViewportBroadcastCopyParameter (vertexMslWithViewportBroadcast) is
+    // drawn once for each entry of the viewport array; each copy carries its
+    // viewport here, and the encoder gives every other entry of the copy a
+    // scissor rectangle with no area. -1: not such a copy.
+    std::int32_t viewportBroadcastCopy = -1;
 
     // Phase 8X Group 4d follow-up¹⁴ — blend state plumbing.
     //

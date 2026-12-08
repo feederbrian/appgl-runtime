@@ -3488,6 +3488,29 @@ static void assignTranslatedDrawProgramMsl(TranslatedDrawInfo& tdi,
         program.fragmentMslUsesFragCoordParams;
     tdi.vertexClipDistancesFollowEnables =
         program.vertexClipDistanceSynthesized;
+    // GL_NV_viewport_array2: a program whose vertex text is drawn once for
+    // each viewport (vertexMslWithViewportBroadcast) is drawn through the
+    // whole viewport array, as a vertex text that writes gl_ViewportIndex is.
+    // Where no indexed viewport or scissor box differs from the first, the
+    // draw's builder left the array empty and every entry is the first's.
+    if (program.vertexMslWritesViewportArrayIndex &&
+        tdi.viewportArrayCount <= 1 &&
+        viewportBroadcastCopyBufferSlot(&program.vertexMSL) >= 0) {
+        for (std::size_t i = 0; i < TranslatedDrawInfo::kMaxDrawViewports; ++i) {
+            tdi.viewportArray[i].originX = static_cast<GLfloat>(tdi.viewportX);
+            tdi.viewportArray[i].originY = static_cast<GLfloat>(tdi.viewportY);
+            tdi.viewportArray[i].width = static_cast<GLfloat>(tdi.viewportWidth);
+            tdi.viewportArray[i].height = static_cast<GLfloat>(tdi.viewportHeight);
+            tdi.viewportArray[i].depthNear = tdi.depthRangeNear;
+            tdi.viewportArray[i].depthFar = tdi.depthRangeFar;
+            tdi.scissorArray[i].x = tdi.scissorX;
+            tdi.scissorArray[i].y = tdi.scissorY;
+            tdi.scissorArray[i].width = tdi.scissorWidth;
+            tdi.scissorArray[i].height = tdi.scissorHeight;
+            tdi.scissorArray[i].enabled = true;
+        }
+        tdi.viewportArrayCount = TranslatedDrawInfo::kMaxDrawViewports;
+    }
 }
 
 // GL 4.6 compat §13.4: glShadeModel(GL_FLAT) with a vertex shader active
@@ -66886,6 +66909,15 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                                            AppGLSubmissionGroupKind fallbackSubgroupKind)
 {
     if (APPGL_DCR_SENTINEL_HOOK("APPGL_DCR4E_FORCE_GS_RASTER_ENCODE_FAIL")) {
+        return false;
+    }
+    // GL_NV_viewport_array2: the vertices of a program whose vertex text is
+    // drawn once for each viewport its gl_ViewportMask[] selects
+    // (vertexMslWithViewportBroadcast) are not replayed through the
+    // pass-through function, which draws a primitive into one viewport; the
+    // caller draws such a draw by the program's own vertex text.
+    if (program.vertexMslWritesViewportArrayIndex &&
+        viewportBroadcastCopyBufferSlot(&program.vertexMSL) >= 0) {
         return false;
     }
     // Resolve the FBO's layered-attachment state before we decide

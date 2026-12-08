@@ -502,9 +502,10 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "APPGL_ADVERTISE_ARB_SHADER_VIEWPORT_LAYER_ARRAY",
             true),
         // Default TRUE: the front end binds the extension's built-ins under this
-        // name; a program that uses gl_ViewportMask[] or a viewport_relative
-        // gl_Layer is refused at link (viewportArray2FormNotDrawn), as neither
-        // is drawn.
+        // name; a program whose vertex shader writes gl_ViewportMask[] as its
+        // last vertex processing stage is drawn into each viewport the mask
+        // selects (vertexMslWithViewportBroadcast), and the forms no route
+        // draws are refused at link by name (viewportArray2Use).
         resolveAdvertisingFlag(
             "GL_NV_viewport_array2",
             "advertise-nv-viewport-array2",

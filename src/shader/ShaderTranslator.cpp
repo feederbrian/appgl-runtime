@@ -49,6 +49,7 @@ constexpr std::uint32_t kFragCoordParamsBufferSlot = 15u;
 constexpr std::uint32_t kFragmentShadingRateParamsBufferSlot = 30u;
 constexpr std::uint32_t kMultisampleStorageImageSampleCountsBufferSlot = 30u;
 constexpr std::uint32_t kClipControlYSignPreferredBufferSlot = 29u;
+constexpr std::uint32_t kViewportBroadcastCopyPreferredBufferSlot = 28u;
 constexpr std::uint32_t kMeshProvokingVertexPreferredBufferSlot = 15u;
 constexpr std::uint32_t kTextureReductionModesPreferredBufferSlot = 14u;
 constexpr std::uint32_t kTextureLodBiasesPreferredBufferSlot = 13u;
@@ -15516,6 +15517,255 @@ static std::size_t explicitLayoutExtent(const spirv_cross::Compiler& compiler,
     return component * type.vecsize * type.columns;
 }
 
+// Whether a module decorates a variable BuiltIn ViewportMaskNV, the form of
+// GL_NV_viewport_array2's gl_ViewportMask[] in the vertex, tessellation
+// evaluation and geometry stages.
+static bool spirvDecoratesViewportMaskVariable(const std::uint32_t* spirv,
+                                               std::size_t wordCount)
+{
+    if (spirv == nullptr || wordCount < 5) {
+        return false;
+    }
+    for (std::size_t pc = 5; pc < wordCount;) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint32_t opcode = inst & 0xFFFFu;
+        const std::uint32_t count = inst >> 16;
+        if (count == 0 || pc + count > wordCount) {
+            break;
+        }
+        if (opcode == spv::OpDecorate && count >= 4 &&
+            spirv[pc + 2] == spv::DecorationBuiltIn &&
+            spirv[pc + 3] == spv::BuiltInViewportMaskNV) {
+            return true;
+        }
+        pc += count;
+    }
+    return false;
+}
+
+// GL_NV_viewport_array2 gives the vertex, tessellation evaluation and geometry
+// stages the output gl_ViewportMask[] (BuiltIn ViewportMaskNV). Metal has no
+// output for it, and the backend writes the variable under a name it never
+// declares, so the function did not compile. The variable becomes the local
+// kViewportMaskLocalName of the entry function instead: it loses its BuiltIn
+// decoration and takes a location past every location of the stage's
+// interface, and that location is masked. True when the module writes such a
+// variable.
+static bool keepViewportMaskInLocal(spirv_cross::CompilerMSL& compiler)
+{
+    std::uint32_t maskVariable = 0;
+    std::uint32_t lastLocation = 0;
+    for (const auto id : compiler.get_active_interface_variables()) {
+        if (compiler.get_storage_class(id) == spv::StorageClassOutput &&
+            compiler.has_decoration(id, spv::DecorationBuiltIn) &&
+            compiler.get_decoration(id, spv::DecorationBuiltIn) ==
+                spv::BuiltInViewportMaskNV) {
+            maskVariable = id;
+        }
+        if (compiler.has_decoration(id, spv::DecorationLocation)) {
+            lastLocation = std::max(
+                lastLocation, compiler.get_decoration(id, spv::DecorationLocation));
+        }
+        const auto& type = compiler.get_type_from_variable(id);
+        for (std::uint32_t member = 0; member < type.member_types.size(); ++member) {
+            if (compiler.has_member_decoration(type.self, member,
+                                               spv::DecorationLocation)) {
+                lastLocation = std::max(
+                    lastLocation, compiler.get_member_decoration(
+                                      type.self, member, spv::DecorationLocation));
+            }
+        }
+    }
+    if (maskVariable == 0) {
+        return false;
+    }
+    const std::uint32_t location = lastLocation + 64u;
+    compiler.unset_decoration(maskVariable, spv::DecorationBuiltIn);
+    compiler.set_decoration(maskVariable, spv::DecorationLocation, location);
+    compiler.set_name(maskVariable, kViewportMaskLocalName);
+    compiler.mask_stage_output_by_location(location, 0);
+    return true;
+}
+
+// GL_NV_viewport_array2 (OpenGL 4.3 compatibility section 13.6.1 as the
+// extension edits it): a primitive whose last vertex processing stage writes
+// gl_ViewportMask[] is emitted to every viewport whose bit is set, transformed
+// by that viewport's state; the fragment shader reads that viewport's index as
+// gl_ViewportIndex, and a gl_Layer redeclared viewport_relative is increased
+// by it. A Metal vertex function sends a primitive to the one viewport its
+// [[viewport_array_index]] output names, taken from one vertex of the
+// primitive, so a draw of a program whose vertex shader is that stage is drawn
+// once for each viewport, with the viewport of the copy in
+// kViewportBroadcastCopyParameter, and every other viewport of the copy given
+// a scissor rectangle with no area. This writes that program's vertex
+// function: as it begins, the vertex names the copy's viewport, so what runs
+// before its clip-space epilogue sees the viewport the vertex is drawn
+// through; before each return it names another viewport when the mask (the
+// local kViewportMaskLocalName) does not have the copy's bit, so that a
+// primitive whose viewport comes from that vertex draws nothing in the copy,
+// and a viewport_relative gl_Layer is increased by the copy's viewport. Bits
+// at or past the sixteenth leave a primitive's copies undefined; no copy
+// reads them. False, with *declined naming what was not found and `msl`
+// unchanged, when the text is not in the form this reads.
+bool vertexMslWithViewportBroadcast(std::string& msl,
+                                    bool relativeLayer,
+                                    const char** declined)
+{
+    *declined = nullptr;
+    static constexpr char kEntry[] = "vertex main0_out main0(";
+    const std::size_t entry = msl.find(kEntry);
+    if (entry == std::string::npos ||
+        msl.find(kEntry, entry + 1) != std::string::npos) {
+        *declined = "entry-function";
+        return false;
+    }
+    std::size_t parametersEnd = std::string::npos;
+    int depth = 0;
+    for (std::size_t i = entry + sizeof(kEntry) - 2; i < msl.size(); ++i) {
+        if (msl[i] == '(') {
+            ++depth;
+        } else if (msl[i] == ')' && --depth == 0) {
+            parametersEnd = i;
+            break;
+        }
+    }
+    const std::size_t bodyBegin = parametersEnd == std::string::npos
+        ? std::string::npos
+        : msl.find('{', parametersEnd);
+    std::size_t bodyEnd = std::string::npos;
+    if (bodyBegin != std::string::npos) {
+        depth = 0;
+        for (std::size_t i = bodyBegin; i < msl.size(); ++i) {
+            if (msl[i] == '{') {
+                ++depth;
+            } else if (msl[i] == '}' && --depth == 0) {
+                bodyEnd = i;
+                break;
+            }
+        }
+    }
+    if (bodyEnd == std::string::npos) {
+        *declined = "entry-function";
+        return false;
+    }
+    static constexpr char kStruct[] = "struct main0_out\n{\n";
+    const std::size_t structAt = msl.find(kStruct);
+    const std::size_t structClose = structAt == std::string::npos
+        ? std::string::npos
+        : msl.find("\n};", structAt);
+    if (structClose == std::string::npos || structClose > entry ||
+        msl.find(kStruct, structAt + 1) != std::string::npos) {
+        *declined = "output-structure";
+        return false;
+    }
+    const std::string members = msl.substr(structAt, structClose - structAt);
+    if (members.find("[[viewport_array_index]]") != std::string::npos) {
+        *declined = "viewport-index-written";
+        return false;
+    }
+    std::string layerMember;
+    const std::size_t layerAttribute = members.find(" [[render_target_array_index]]");
+    if (layerAttribute != std::string::npos) {
+        std::size_t begin = layerAttribute;
+        while (begin > 0 && isIdentifierChar(members[begin - 1])) {
+            --begin;
+        }
+        layerMember = members.substr(begin, layerAttribute - begin);
+    }
+    bool maskLocal = false;
+    for (std::size_t at = msl.find(kViewportMaskLocalName, bodyBegin);
+         at != std::string::npos && at < bodyEnd;
+         at = msl.find(kViewportMaskLocalName, at + 1)) {
+        const std::size_t after = at + sizeof(kViewportMaskLocalName) - 1;
+        if (!isIdentifierChar(msl[at - 1]) &&
+            (after >= msl.size() || !isIdentifierChar(msl[after]))) {
+            maskLocal = true;
+            break;
+        }
+    }
+    if (!maskLocal) {
+        *declined = "mask-local";
+        return false;
+    }
+    static constexpr char kOut[] = "main0_out out = {};";
+    const std::size_t outAt = msl.find(kOut, bodyBegin);
+    if (outAt == std::string::npos || outAt > bodyEnd ||
+        msl.find(kOut, outAt + 1) < bodyEnd) {
+        *declined = "output-variable";
+        return false;
+    }
+    struct Insertion {
+        std::size_t at;
+        std::string text;
+    };
+    std::vector<Insertion> insertions;
+    std::string addedMembers = "\n    uint gl_ViewportIndex [[viewport_array_index]];";
+    if (relativeLayer && layerMember.empty()) {
+        layerMember = "gl_Layer";
+        addedMembers += "\n    uint gl_Layer [[render_target_array_index]];";
+    }
+    insertions.push_back({structClose, addedMembers});
+    bool hasParameters = false;
+    for (std::size_t i = entry + sizeof(kEntry) - 1; i < parametersEnd; ++i) {
+        if (!std::isspace(static_cast<unsigned char>(msl[i]))) {
+            hasParameters = true;
+            break;
+        }
+    }
+    const std::uint32_t slot =
+        chooseFreeBufferSlot(msl, kViewportBroadcastCopyPreferredBufferSlot);
+    if (slot > kMaxMetalBufferSlot) {
+        *declined = "buffer-slot";
+        return false;
+    }
+    insertions.push_back({parametersEnd,
+        std::string(hasParameters ? ", " : "") + "constant uint& " +
+            kViewportBroadcastCopyParameter + " [[buffer(" +
+            std::to_string(slot) + ")]]"});
+    insertions.push_back({outAt + sizeof(kOut) - 1,
+        std::string("\n    out.gl_ViewportIndex = ") +
+            kViewportBroadcastCopyParameter + ";"});
+    const std::string copy = kViewportBroadcastCopyParameter;
+    bool returned = false;
+    for (std::size_t at = msl.find("return out;", outAt);
+         at != std::string::npos && at < bodyEnd;
+         at = msl.find("return out;", at + 1)) {
+        const std::size_t newline = msl.rfind('\n', at);
+        const std::size_t lineBegin = newline == std::string::npos ? 0 : newline + 1;
+        const std::string indent = msl.substr(lineBegin, at - lineBegin);
+        if (indent.find_first_not_of(" \t") != std::string::npos) {
+            *declined = "return-form";
+            return false;
+        }
+        std::string text = "if (((uint(" + std::string(kViewportMaskLocalName) +
+            "[0]) >> " + copy + ") & 1u) == 0u) out.gl_ViewportIndex = (" + copy +
+            " + 1u) & 15u;       " + kViewportBroadcastMarker + "\n" + indent;
+        if (relativeLayer) {
+            text += "out." + layerMember + " += " + copy + ";       " +
+                kViewportBroadcastMarker + "\n" + indent;
+        }
+        insertions.push_back({at, text});
+        returned = true;
+    }
+    if (!returned) {
+        *declined = "no-return";
+        return false;
+    }
+    std::sort(insertions.begin(), insertions.end(),
+              [](const Insertion& a, const Insertion& b) { return a.at < b.at; });
+    std::string rewritten;
+    rewritten.reserve(msl.size() + 1024);
+    std::size_t copied = 0;
+    for (const Insertion& insertion : insertions) {
+        rewritten.append(msl, copied, insertion.at - copied);
+        rewritten += insertion.text;
+        copied = insertion.at;
+    }
+    rewritten.append(msl, copied, std::string::npos);
+    msl = std::move(rewritten);
+    return true;
+}
+
 std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log) const {
     return spirvToMSL(spirv, wordCount, bindings, log, TranslatorOptions{});
 }
@@ -15548,6 +15798,10 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
     try {
         spirv_cross::CompilerMSL compiler(spirv, wordCount);
         applySpirvModuleOptions(compiler, options);
+        // GL_NV_viewport_array2: gl_ViewportMask[] stays in a local.
+        if (spirvDecoratesViewportMaskVariable(spirv, wordCount)) {
+            (void)keepViewportMaskInLocal(compiler);
+        }
         const auto execModel = compiler.get_execution_model();
         const bool isTessControl = (execModel == spv::ExecutionModelTessellationControl);
         const bool isTessEval = (execModel == spv::ExecutionModelTessellationEvaluation);

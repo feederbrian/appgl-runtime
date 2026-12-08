@@ -463,24 +463,32 @@ std::uint64_t countActiveSamplerSlots(const std::uint32_t* spirv,
 }
 
 // GL_NV_viewport_array2 (section 13.6.1 of the OpenGL 4.3 compatibility
-// profile as the extension edits it): a primitive whose last vertex
-// processing stage writes gl_ViewportMask[] is emitted to every viewport
-// whose bit is set, and a gl_Layer redeclared viewport_relative is offset by
-// the index of the viewport each copy is emitted to. A stage's Metal function
-// emits a primitive once, to one viewport, so neither form is drawn as the
-// extension says. The form a stage's module holds, for the link to refuse by
-// name; nullptr when it holds neither. gl_ViewportMask[] counts when a
-// function of the module names the variable decorated ViewportMaskNV, or
-// reaches the member so decorated through an access chain (the tessellation
-// control stage's gl_out[]): the front end leaves the block member in the
-// module of every shader that enables the extension, written or not. A
-// gl_Layer decorated ViewportRelativeNV counts as declared: the front end
-// decorates it only where a shader redeclares it so.
-const char* viewportArray2FormNotDrawn(const std::uint32_t* spirv,
-                                       std::size_t wordCount) {
+// profile, and section 7.1 of the shading language, as the extension edits
+// them): a primitive whose last vertex processing stage writes
+// gl_ViewportMask[] is emitted to every viewport whose bit is set; a shader
+// assigns gl_ViewportIndex or gl_ViewportMask[], never both; a gl_Layer
+// redeclared viewport_relative is offset by the index of the viewport each
+// copy is emitted to, and is a link error in a shader that writes neither.
+// What a stage's module uses of these, for the link to decide. A built-in
+// counts as used when a function of the module names the variable decorated
+// BuiltIn ViewportMaskNV or ViewportIndex, or reaches the member so decorated
+// through an access chain (the tessellation control stage's gl_out[]): the
+// front end leaves the extension's block members in the module of every
+// shader that enables it, written or not. A gl_Layer decorated
+// ViewportRelativeNV counts as declared: the front end decorates it only
+// where a shader redeclares it so.
+struct ViewportArray2Use {
+    bool viewportMask = false;
+    bool viewportIndex = false;
+    bool relativeLayer = false;
+};
+
+ViewportArray2Use viewportArray2Use(const std::uint32_t* spirv,
+                                    std::size_t wordCount) {
+    ViewportArray2Use use;
     constexpr std::uint32_t kMagic = 0x07230203u;
     if (spirv == nullptr || wordCount < 5 || spirv[0] != kMagic) {
-        return nullptr;
+        return use;
     }
     constexpr std::uint16_t kOpTypeArray = 28;
     constexpr std::uint16_t kOpTypeRuntimeArray = 29;
@@ -500,16 +508,27 @@ const char* viewportArray2FormNotDrawn(const std::uint32_t* spirv,
     constexpr std::uint16_t kOpMemberDecorate = 72;
     constexpr std::uint32_t kDecorationBuiltIn = 11;
     constexpr std::uint32_t kDecorationViewportRelativeNV = 5252;
+    constexpr std::uint32_t kBuiltInViewportIndex = 10;
     constexpr std::uint32_t kBuiltInViewportMaskNV = 5253;
 
-    std::unordered_set<std::uint32_t> maskVariables;
-    // struct type -> its members decorated ViewportMaskNV
-    std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>> maskMembers;
+    // One entry a built-in: [0] gl_ViewportMask[], [1] gl_ViewportIndex.
+    struct BuiltInUse {
+        std::uint32_t builtIn = 0;
+        std::unordered_set<std::uint32_t> variables;
+        // struct type -> its members decorated with the built-in
+        std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>> members;
+        // Pointers to a structure with such a member, and to an array of it.
+        std::unordered_map<std::uint32_t, std::uint32_t> structPointers;
+        std::unordered_map<std::uint32_t, std::uint32_t> structArrayPointers;
+        bool used = false;
+    };
+    BuiltInUse builtIns[2];
+    builtIns[0].builtIn = kBuiltInViewportMaskNV;
+    builtIns[1].builtIn = kBuiltInViewportIndex;
     std::unordered_map<std::uint32_t, std::uint32_t> arrayElements;
     std::unordered_map<std::uint32_t, std::uint32_t> pointerPointees;
     std::unordered_map<std::uint32_t, std::uint32_t> intConstants;
     std::unordered_map<std::uint32_t, std::uint32_t> variableTypes;
-    bool viewportRelative = false;
     for (std::size_t pc = 5; pc < wordCount;) {
         const std::uint32_t inst = spirv[pc];
         const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
@@ -519,19 +538,23 @@ const char* viewportArray2FormNotDrawn(const std::uint32_t* spirv,
             case kOpDecorate:
                 // <target> <decoration> <literal...>
                 if (wc >= 3 && spirv[pc + 2] == kDecorationViewportRelativeNV) {
-                    viewportRelative = true;
-                } else if (wc >= 4 && spirv[pc + 2] == kDecorationBuiltIn &&
-                           spirv[pc + 3] == kBuiltInViewportMaskNV) {
-                    maskVariables.insert(spirv[pc + 1]);
+                    use.relativeLayer = true;
+                } else if (wc >= 4 && spirv[pc + 2] == kDecorationBuiltIn) {
+                    for (BuiltInUse& b : builtIns) {
+                        if (spirv[pc + 3] == b.builtIn) b.variables.insert(spirv[pc + 1]);
+                    }
                 }
                 break;
             case kOpMemberDecorate:
                 // <struct type> <member> <decoration> <literal...>
                 if (wc >= 4 && spirv[pc + 3] == kDecorationViewportRelativeNV) {
-                    viewportRelative = true;
-                } else if (wc >= 5 && spirv[pc + 3] == kDecorationBuiltIn &&
-                           spirv[pc + 4] == kBuiltInViewportMaskNV) {
-                    maskMembers[spirv[pc + 1]].insert(spirv[pc + 2]);
+                    use.relativeLayer = true;
+                } else if (wc >= 5 && spirv[pc + 3] == kDecorationBuiltIn) {
+                    for (BuiltInUse& b : builtIns) {
+                        if (spirv[pc + 4] == b.builtIn) {
+                            b.members[spirv[pc + 1]].insert(spirv[pc + 2]);
+                        }
+                    }
                 }
                 break;
             case kOpTypeArray:
@@ -557,36 +580,34 @@ const char* viewportArray2FormNotDrawn(const std::uint32_t* spirv,
         }
         pc += wc;
     }
-    if (viewportRelative) {
-        return "a gl_Layer redeclared viewport_relative";
-    }
-    if (maskVariables.empty() && maskMembers.empty()) {
-        return nullptr;
-    }
-
-    // Pointers to a structure that has a ViewportMaskNV member: the variables
-    // of that type or of an array of it, and the access chains that stop at
-    // one element of such an array.
-    std::unordered_map<std::uint32_t, std::uint32_t> structPointers;   // id -> struct type
-    std::unordered_map<std::uint32_t, std::uint32_t> structArrayPointers;
-    for (const auto& [variable, type] : variableTypes) {
-        if (maskMembers.count(type) != 0) {
-            structPointers[variable] = type;
-            continue;
-        }
-        auto element = arrayElements.find(type);
-        if (element != arrayElements.end() && maskMembers.count(element->second) != 0) {
-            structArrayPointers[variable] = element->second;
+    bool anyDeclared = false;
+    for (BuiltInUse& b : builtIns) {
+        if (b.variables.empty() && b.members.empty()) continue;
+        anyDeclared = true;
+        for (const auto& [variable, type] : variableTypes) {
+            if (b.members.count(type) != 0) {
+                b.structPointers[variable] = type;
+                continue;
+            }
+            auto element = arrayElements.find(type);
+            if (element != arrayElements.end() && b.members.count(element->second) != 0) {
+                b.structArrayPointers[variable] = element->second;
+            }
         }
     }
-    auto namesMask = [&](std::uint32_t id) {
-        return maskVariables.count(id) != 0 || structPointers.count(id) != 0 ||
-               structArrayPointers.count(id) != 0;
+    if (!anyDeclared) {
+        return use;
+    }
+    auto names = [](const BuiltInUse& b, std::uint32_t id) {
+        return b.variables.count(id) != 0 || b.structPointers.count(id) != 0 ||
+               b.structArrayPointers.count(id) != 0;
     };
-    auto memberIsMask = [&](std::uint32_t structType, std::uint32_t indexId) {
+    auto memberIs = [&intConstants](const BuiltInUse& b, std::uint32_t structType,
+                                    std::uint32_t indexId) {
         auto index = intConstants.find(indexId);
         if (index == intConstants.end()) return true;
-        return maskMembers[structType].count(index->second) != 0;
+        auto members = b.members.find(structType);
+        return members != b.members.end() && members->second.count(index->second) != 0;
     };
 
     bool inFunction = false;
@@ -600,56 +621,62 @@ const char* viewportArray2FormNotDrawn(const std::uint32_t* spirv,
         } else if (opcode == kOpFunctionEnd) {
             inFunction = false;
         } else if (inFunction) {
-            switch (opcode) {
-                case kOpAccessChain:
-                case kOpInBoundsAccessChain: {
-                    // <result type> <result> <base> <index...>
-                    if (wc < 4) break;
-                    const std::uint32_t base = spirv[pc + 3];
-                    if (maskVariables.count(base) != 0) {
-                        return "gl_ViewportMask[]";
-                    }
-                    auto structBase = structPointers.find(base);
-                    if (structBase != structPointers.end()) {
-                        if (wc < 5 || memberIsMask(structBase->second, spirv[pc + 4])) {
-                            return "gl_ViewportMask[]";
+            for (BuiltInUse& b : builtIns) {
+                if (b.used) continue;
+                switch (opcode) {
+                    case kOpAccessChain:
+                    case kOpInBoundsAccessChain: {
+                        // <result type> <result> <base> <index...>
+                        if (wc < 4) break;
+                        const std::uint32_t base = spirv[pc + 3];
+                        if (b.variables.count(base) != 0) {
+                            b.used = true;
+                            break;
+                        }
+                        auto structBase = b.structPointers.find(base);
+                        if (structBase != b.structPointers.end()) {
+                            if (wc < 5 || memberIs(b, structBase->second, spirv[pc + 4])) {
+                                b.used = true;
+                            }
+                            break;
+                        }
+                        auto arrayBase = b.structArrayPointers.find(base);
+                        if (arrayBase != b.structArrayPointers.end()) {
+                            if (wc == 5) {
+                                b.structPointers[spirv[pc + 2]] = arrayBase->second;
+                            } else if (wc < 5 || memberIs(b, arrayBase->second, spirv[pc + 5])) {
+                                b.used = true;
+                            }
                         }
                         break;
                     }
-                    auto arrayBase = structArrayPointers.find(base);
-                    if (arrayBase != structArrayPointers.end()) {
-                        if (wc == 5) {
-                            structPointers[spirv[pc + 2]] = arrayBase->second;
-                        } else if (wc < 5 || memberIsMask(arrayBase->second, spirv[pc + 5])) {
-                            return "gl_ViewportMask[]";
+                    case kOpPtrAccessChain:
+                    case kOpLoad:
+                        if (wc >= 4 && names(b, spirv[pc + 3])) b.used = true;
+                        break;
+                    case kOpStore:
+                        if (wc >= 3 && names(b, spirv[pc + 1])) b.used = true;
+                        break;
+                    case kOpCopyMemory:
+                        if (wc >= 3 && (names(b, spirv[pc + 1]) || names(b, spirv[pc + 2]))) {
+                            b.used = true;
                         }
-                    }
-                    break;
+                        break;
+                    case kOpFunctionCall:
+                        for (std::uint16_t i = 4; i < wc; ++i) {
+                            if (names(b, spirv[pc + i])) b.used = true;
+                        }
+                        break;
+                    default:
+                        break;
                 }
-                case kOpPtrAccessChain:
-                case kOpLoad:
-                    if (wc >= 4 && namesMask(spirv[pc + 3])) return "gl_ViewportMask[]";
-                    break;
-                case kOpStore:
-                    if (wc >= 3 && namesMask(spirv[pc + 1])) return "gl_ViewportMask[]";
-                    break;
-                case kOpCopyMemory:
-                    if (wc >= 3 && (namesMask(spirv[pc + 1]) || namesMask(spirv[pc + 2]))) {
-                        return "gl_ViewportMask[]";
-                    }
-                    break;
-                case kOpFunctionCall:
-                    for (std::uint16_t i = 4; i < wc; ++i) {
-                        if (namesMask(spirv[pc + i])) return "gl_ViewportMask[]";
-                    }
-                    break;
-                default:
-                    break;
             }
         }
         pc += wc;
     }
-    return nullptr;
+    use.viewportMask = builtIns[0].used;
+    use.viewportIndex = builtIns[1].used;
+    return use;
 }
 
 // ─── Uniforms the implementation declares in a program's source ───
@@ -11097,13 +11124,24 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         }
     }
 
-    // GL_NV_viewport_array2's viewport mask and viewport-relative layer are
-    // not drawn (viewportArray2FormNotDrawn above). The front end compiles a
-    // shader that uses either, as the extension's shading language allows; a
-    // program whose vertex, tessellation, geometry or mesh stage uses one is
-    // refused here, with the reason in its log, rather than linked to draw
-    // each primitive once into a single viewport.
+    // GL_NV_viewport_array2 (viewportArray2Use above). A shader that assigns
+    // both gl_ViewportIndex and gl_ViewportMask[], or that redeclares gl_Layer
+    // viewport_relative and writes neither, is an error the extension makes a
+    // compile or link error. A program whose vertex shader writes the mask and
+    // is its last vertex processing stage, with a fragment shader and not
+    // separable, is drawn once for each viewport (vertexViewportBroadcast:
+    // its vertex text takes the form vertexMslWithViewportBroadcast writes,
+    // below). Every other use of the mask or of a viewport_relative gl_Layer
+    // is not drawn and the program is refused here, with the reason in its
+    // log, rather than linked to draw each primitive into a single viewport.
+    bool vertexViewportBroadcast = false;
+    bool vertexViewportBroadcastRelativeLayer = false;
     {
+        const bool vertexIsLastStageOfDraw =
+            vertexShader != nullptr && fragmentShader != nullptr &&
+            tessControlShader == nullptr && tessEvalShader == nullptr &&
+            geometryShader == nullptr && meshStageShader == nullptr &&
+            taskStageShader == nullptr && !programObject->separable;
         const std::pair<const GLShaderObject*, const char*> broadcastStages[] = {
             { vertexShader, "vertex" },
             { tessControlShader, "tessellation control" },
@@ -11113,15 +11151,46 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         };
         for (const auto& [shader, stageName] : broadcastStages) {
             if (shader == nullptr) continue;
-            const char* form =
-                viewportArray2FormNotDrawn(shader->spirv.data(), shader->spirv.size());
-            if (form == nullptr) continue;
-            programObject->linkLog = std::string("GL_NV_viewport_array2: the ") + stageName +
-                " shader uses " + form + ", which this implementation does not draw "
-                "(a primitive is drawn once, into one viewport), so the program is not linked";
+            const ViewportArray2Use use =
+                viewportArray2Use(shader->spirv.data(), shader->spirv.size());
+            if (!use.viewportMask && !use.relativeLayer) continue;
+            const char* reason = nullptr;
+            std::string log;
+            if (use.viewportMask && use.viewportIndex) {
+                reason = "viewport-array2-index-and-mask";
+                log = std::string("GL_NV_viewport_array2: the ") + stageName +
+                    " shader assigns both gl_ViewportIndex and gl_ViewportMask[], "
+                    "which a shader may not do, so the program is not linked";
+            } else if (use.relativeLayer && !use.viewportMask && !use.viewportIndex) {
+                reason = "viewport-array2-relative-layer-unselected";
+                log = std::string("GL_NV_viewport_array2: the ") + stageName +
+                    " shader redeclares gl_Layer viewport_relative and writes neither "
+                    "gl_ViewportIndex nor gl_ViewportMask[], so the program is not linked";
+            } else if (shader == vertexShader && vertexIsLastStageOfDraw &&
+                       use.viewportMask) {
+                vertexViewportBroadcast = true;
+                vertexViewportBroadcastRelativeLayer = use.relativeLayer;
+                continue;
+            } else {
+                reason = "viewport-array2-not-drawn";
+                const bool lastVertexStage =
+                    shader == vertexShader && vertexIsLastStageOfDraw;
+                log = std::string("GL_NV_viewport_array2: the ") + stageName +
+                    " shader uses " +
+                    (use.viewportMask ? "gl_ViewportMask[]"
+                                      : "a gl_Layer redeclared viewport_relative") +
+                    (lastVertexStage
+                         ? ", which this implementation draws only with "
+                           "gl_ViewportMask[]"
+                         : ", which this implementation draws only from the vertex "
+                           "shader of a program whose other stage is a fragment "
+                           "shader") +
+                    ", so the program is not linked";
+            }
+            programObject->linkLog = log;
             programObject->linked = false;
-            APPGL_LOG(SHADER, @"[GL] linkProgram-fail program=%u reason=viewport-array2-not-drawn stage=%s",
-                  program, stageName);
+            APPGL_LOG(SHADER, @"[GL] linkProgram-fail program=%u reason=%s stage=%s",
+                  program, reason, stageName);
             Runtime::shared().recordShaderTranslation({
                 programTag, "link", "", linkVertexHash, linkFragmentHash,
                 programObject->linkLog, "", false
@@ -12543,6 +12612,34 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                         programObject->vertexMSL, programObject->fragmentMSL,
                         programObject->placedVertexOutputLocations,
                         programObject->placedFragmentInputLocations);
+                }
+                // GL_NV_viewport_array2: a vertex shader that writes
+                // gl_ViewportMask[] as the program's last vertex processing
+                // stage (decided above) is drawn once for each viewport, by
+                // the form of its vertex text that sends each copy's vertices
+                // to the copy's viewport when the mask selects it.
+                if (vertexViewportBroadcast) {
+                    const char* declined = nullptr;
+                    if (!vertexMslWithViewportBroadcast(
+                            programObject->vertexMSL,
+                            vertexViewportBroadcastRelativeLayer, &declined)) {
+                        programObject->linkLog =
+                            std::string("GL_NV_viewport_array2: the vertex function "
+                                        "of the program is not in the form whose "
+                                        "copies are drawn into each viewport its "
+                                        "gl_ViewportMask[] selects (") +
+                            (declined != nullptr ? declined : "unknown") +
+                            "), so the program is not linked";
+                        programObject->linked = false;
+                        APPGL_LOG(SHADER, @"[GL] linkProgram-fail program=%u reason=viewport-array2-vertex-text declined=%s",
+                              program, declined != nullptr ? declined : "unknown");
+                        Runtime::shared().recordShaderTranslation({
+                            programTag, "link", "", "", "",
+                            programObject->linkLog, "", false
+                        });
+                        restorePriorExecutableForFailedRelink();
+                        return false;
+                    }
                 }
                 programObject->vertexReflection = std::move(vsRefl);
                 programObject->fragmentReflection = std::move(fsRefl);

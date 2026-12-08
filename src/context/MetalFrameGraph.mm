@@ -4866,9 +4866,13 @@ static bool vertexMslLineIsClipSpaceEpilogue(const std::string& msl,
                                              std::size_t lineEnd)
 {
     const std::string line = msl.substr(lineBegin, lineEnd - lineBegin);
+    // The statements a vertex text drawn once for each viewport writes before
+    // its returns (vertexMslWithViewportBroadcast) count with the epilogue,
+    // so that what is written ahead of it sees the copy's viewport.
     return line.find(kClipSpaceDepthMarker) != std::string::npos ||
            line.find(kClipSpaceUpperLeftMarker) != std::string::npos ||
-           line.find("*= _appgl_ClipControlYSign;") != std::string::npos;
+           line.find("*= _appgl_ClipControlYSign;") != std::string::npos ||
+           line.find(kViewportBroadcastMarker) != std::string::npos;
 }
 
 // The block written before the line at `indent` that swizzles `position` (the
@@ -5715,6 +5719,13 @@ static bool translatedDrawParallelCaptureEligible(
     // the batched encoders do not take.
     if (translatedDrawTakesClipControlEpilogue(info) ||
         translatedDrawMapsUpperLeftInClipSpace(info)) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return false;
+    }
+    // The same for a draw drawn once for each viewport its vertex text's
+    // gl_ViewportMask[] selects (encodeViewportBroadcastCopies).
+    if (info.vertexMslWritesViewportArrayIndex &&
+        viewportBroadcastCopyBufferSlot(info.vertexMSL) >= 0) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return false;
     }
@@ -17090,6 +17101,70 @@ struct MetalFrameGraph::Impl {
         return encodePixelRateReplicate(replicate, targets, values, written, info);
     }
 
+    // GL_NV_viewport_array2 (OpenGL 4.3 compatibility section 13.6.1 as the
+    // extension edits it): each primitive of a draw whose last vertex
+    // processing stage writes gl_ViewportMask[] is emitted to every viewport
+    // whose bit is set, transformed by that viewport's state and scissored by
+    // its rectangle. Such a draw's vertex text (vertexMslWithViewportBroadcast)
+    // sends a vertex to the viewport of its copy, the parameter
+    // kViewportBroadcastCopyParameter, when the mask selects it and to another
+    // viewport otherwise; here the draw is encoded once for each entry of its
+    // viewport array, the copy's entry as the GL state gives it and every other
+    // entry with a scissor rectangle of no area, so that a primitive is drawn
+    // into the copies whose viewport the mask of the vertex Metal takes the
+    // primitive's viewport from selects. A draw under rasterizer discard
+    // rasterizes nothing and is encoded once. Transform feedback and the
+    // primitive queries count the draw where it is made, once (section 13.2 as
+    // the extension edits it: before the viewport mask is applied). The copies
+    // are encoded in viewport order, each over every primitive of the draw.
+    bool encodeViewportBroadcastCopies(TranslatedDrawInfo& info) {
+        if (info.viewportArrayCount <= 1) {
+            // The draw's builder gives such a draw the whole array
+            // (assignTranslatedDrawProgramMsl); a draw without it is not
+            // drawn into the viewports its mask selects, and is refused.
+            static std::atomic<std::uint64_t> refusals{0};
+            const std::uint64_t count = refusals.fetch_add(1) + 1;
+            if (count <= 8 || count % 256 == 0) {
+                std::fprintf(stderr,
+                             "[APPGL viewport-broadcast-refused] route=translated "
+                             "reason=no-viewport-array count=%llu\n",
+                             static_cast<unsigned long long>(count));
+                std::fflush(stderr);
+            }
+            info.encodedNothing = true;
+            return true;
+        }
+        const std::size_t copies = info.rasterizerDiscard
+            ? 1u
+            : std::min<std::size_t>(info.viewportArrayCount,
+                                    TranslatedDrawInfo::kMaxDrawViewports);
+        static const bool traceBroadcast =
+            std::getenv("APPGL_TRACE_VIEWPORT_BROADCAST") != nullptr;
+        const TranslatedDrawInfo pristine = info;
+        bool ok = true;
+        bool encodedAny = false;
+        for (std::size_t c = 0; c < copies; ++c) {
+            TranslatedDrawInfo copy = pristine;
+            copy.viewportBroadcastCopy = static_cast<std::int32_t>(c);
+            copy.encodedNothing = false;
+            const bool copyOk = encodeTranslatedDrawSerial(copy);
+            ok = ok && copyOk;
+            encodedAny = encodedAny || (copyOk && !copy.encodedNothing);
+        }
+        info.encodedNothing = !encodedAny;
+        if (traceBroadcast) {
+            std::fprintf(stderr,
+                         "[APPGL_VIEWPORT_BROADCAST] program=%u mode=0x%X vertices=%d "
+                         "instances=%d copies=%zu ok=%d encoded=%d\n",
+                         static_cast<unsigned>(info.program),
+                         static_cast<unsigned>(info.mode),
+                         static_cast<int>(info.vertexCount),
+                         static_cast<int>(info.instanceCount), copies, ok ? 1 : 0,
+                         encodedAny ? 1 : 0);
+        }
+        return ok;
+    }
+
     bool encodeTranslatedDrawSerial(TranslatedDrawInfo& info) {
         FG_TRACE(@"encodeTranslatedDraw: enter  mode=0x%X verts=%d instances=%d encoder=%p cmdBuf=%p",
                  info.mode, info.vertexCount, info.instanceCount, currentRenderEncoder, currentCommandBuffer);
@@ -17101,6 +17176,14 @@ struct MetalFrameGraph::Impl {
         }
         if (device == nil || commandQueue == nil) {
             return false;
+        }
+        // GL_NV_viewport_array2: a draw whose vertex text sends each primitive
+        // to the viewports its gl_ViewportMask[] selects is drawn once for each
+        // viewport (encodeViewportBroadcastCopies); each copy comes back here.
+        if (info.viewportBroadcastCopy < 0 &&
+            info.vertexMslWritesViewportArrayIndex &&
+            viewportBroadcastCopyBufferSlot(info.vertexMSL) >= 0) {
+            return encodeViewportBroadcastCopies(info);
         }
         // GL 4.6 core section 14.3.1: a draw without multisample rasterization
         // into a multisample target, whose fragment function writes buffers or
@@ -18630,6 +18713,10 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("point_pixel_centre");
             } else if (widenedViewportVertexRewritten) {
                 rejectTranslatedPlan("widened_viewport");
+            } else if (info.viewportBroadcastCopy >= 0) {
+                // GL_NV_viewport_array2: a copy of a draw drawn once for
+                // each viewport (encodeViewportBroadcastCopies).
+                rejectTranslatedPlan("viewport_broadcast");
             } else if (depthStencilReadRewritten) {
                 rejectTranslatedPlan("depth_stencil_read");
             } else if (postDepthStencilRewritten) {
@@ -18756,6 +18843,7 @@ struct MetalFrameGraph::Impl {
             : pointPixelCentreVertexRewritten ? "point_pixel_centre"
             : fragmentInvocationCountRewritten ? "fragment_invocation_count"
             : widenedViewportVertexRewritten ? "widened_viewport"
+            : info.viewportBroadcastCopy >= 0 ? "viewport_broadcast"
             : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
@@ -21182,6 +21270,14 @@ struct MetalFrameGraph::Impl {
                     const bool enabled = info.scissorTestEnabled && sce.enabled;
                     srs[i] = makeMetalScissor(enabled, sce.x, sce.y,
                                                sce.width, sce.height);
+                    // GL_NV_viewport_array2: a copy of a draw drawn once for
+                    // each viewport draws through its own entry only; a
+                    // primitive its vertex sends to another entry passes no
+                    // fragment (encodeViewportBroadcastCopies).
+                    if (info.viewportBroadcastCopy >= 0 &&
+                        static_cast<std::size_t>(info.viewportBroadcastCopy) != i) {
+                        srs[i] = MTLScissorRect{0, 0, 0, 0};
+                    }
                 }
                 cachedScissorValid = false;  // array set overwrites slot 0
                 [currentRenderEncoder setScissorRects:srs
@@ -21649,6 +21745,22 @@ struct MetalFrameGraph::Impl {
                     sizeof(clipControlYSign),
                     static_cast<NSUInteger>(vertexClipControlYSignSlot),
                     EncodeMarshalClass::SetBytes);
+            }
+            // GL_NV_viewport_array2: the viewport of this copy of a draw
+            // drawn once for each viewport (encodeViewportBroadcastCopies).
+            if (info.viewportBroadcastCopy >= 0) {
+                const int viewportCopySlot =
+                    viewportBroadcastCopyBufferSlot(info.vertexMSL);
+                if (viewportCopySlot >= 0) {
+                    const std::uint32_t viewportCopy =
+                        static_cast<std::uint32_t>(info.viewportBroadcastCopy);
+                    bindVertexBytesIfNeeded(
+                        encodeSubtimeSamplePtr,
+                        &viewportCopy,
+                        sizeof(viewportCopy),
+                        static_cast<NSUInteger>(viewportCopySlot),
+                        EncodeMarshalClass::SetBytes);
+                }
             }
             const bool logLodBias = logLodBiasEnabled();
             setFloorUniformBytesClass(
@@ -49112,6 +49224,11 @@ private:
             translatedDrawTakesViewportSwizzle(source)) {
             return false;
         }
+        // Nor is one kept for a draw drawn once for each viewport.
+        if (source.vertexMslWritesViewportArrayIndex &&
+            viewportBroadcastCopyBufferSlot(source.vertexMSL) >= 0) {
+            return false;
+        }
         const std::uint64_t pipelineCacheKey =
             computePipelineCacheKeyMemoized(
                 prefix, source.vertexMSL, source.fragmentMSL,
@@ -49548,6 +49665,11 @@ private:
         if (translatedDrawTakesClipControlEpilogue(info) ||
             translatedDrawMapsUpperLeftInClipSpace(info) ||
             translatedDrawTakesViewportSwizzle(info)) {
+            return;
+        }
+        // So is a draw drawn once for each viewport.
+        if (info.vertexMslWritesViewportArrayIndex &&
+            viewportBroadcastCopyBufferSlot(info.vertexMSL) >= 0) {
             return;
         }
         const TranslatedDrawTargetState target =
