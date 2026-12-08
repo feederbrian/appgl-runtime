@@ -165,6 +165,17 @@ bool khrTextureCompressionAstcSliced3dRequested();
 // shading-language part.
 bool oesTextureCompressionAstcRequested();
 
+// GL_3DFX_texture_compression_FXT1: COMPRESSED_RGB_FXT1_3DFX and
+// COMPRESSED_RGBA_FXT1_3DFX, blocks of 8x4 texels, decoded on the GPU when
+// an image is specified and compressed from the image TexImage* and
+// TexSubImage* give, for TEXTURE_2D, the faces of a cube map and the layers
+// of the array targets, in both profiles. While it is false the name is not
+// advertised, its shading-language macro is undefined and its directive
+// unknown, and the two formats are unknown to every entry point and missing
+// from COMPRESSED_TEXTURE_FORMATS; the extension has no commands.
+// False unless APPGL_ADVERTISE_3DFX_TEXTURE_COMPRESSION_FXT1=1.
+bool tdfxTextureCompressionFxt1Requested();
+
 // GL_EXT_texture_sRGB_R8 and GL_EXT_texture_sRGB_RG8: the internal formats
 // SR8_EXT and SRG8_EXT, 8-bit red and red-green components encoded in the
 // sRGB color space and decoded when sampled (GL 4.6 section 8.24), for

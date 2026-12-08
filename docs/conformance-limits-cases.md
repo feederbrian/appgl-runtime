@@ -29,7 +29,7 @@ Measured 2026-09-01. Test names are Piglit labels; the suite is given per row gr
 - [W04 — Sixty-four-bit values across a Metal stage boundary](#w04-sixty-four-bit-values-across-a-metal-stage-boundary) · 280 tests
 - [W19 — Bindless images over Tier 1 argument buffers](#w19-bindless-images-over-tier-1-argument-buffers) · 50 tests
 - [W16 — Rasteriser coverage control Metal does not expose](#w16-rasteriser-coverage-control-metal-does-not-expose) · 10 tests
-- [W12 — Compressed formats with no Metal pixel format](#w12-compressed-formats-with-no-metal-pixel-format) · 4 tests
+- [W12 — Compressed formats with no Metal pixel format](#w12-compressed-formats-with-no-metal-pixel-format) · resolved
 - [W18 — Derivatives inside a Metal kernel function](#w18-derivatives-inside-a-metal-kernel-function) · 6 tests
 - [W11 — Host-OS object interop with no macOS import path](#w11-host-os-object-interop-with-no-macos-import-path) · 2 tests
 - [W06 — The numeric envelope of the double-float transport](#w06-the-numeric-envelope-of-the-double-float-transport) · 1 tests
@@ -2655,9 +2655,9 @@ spec@intel_conservative_rasterization@compiler@post_depth_coverage.gl.vert
 
 ## W12 — Compressed formats with no Metal pixel format
 
-**Class:** combination  
-**Gate:** The 3dfx format does not exist in Metal's pixel-format enumeration: zero of the enumerated cases match the 3dfx family. Software half: unlike the other compressed families, it cannot fall back onto an existing Metal block format, so it would need a complete codec written from scratch.  
-**Tests affected:** 4
+**Class:** resolved (2026-12-08)  
+**Gate:** none any more. The 3dfx format is still absent from Metal's pixel-format enumeration; a level of either FXT1 format keeps its blocks beside the texels they decode to, which a compute kernel written from the extension's appendix computes on the GPU whenever blocks reach the level, and an image given uncompressed is compressed to blocks first by an encoder of the project's own.  
+**Tests affected:** 0 (the four listed below, and spec@arb_direct_state_access@getcompressedtextureimage, whose compressed format is the 3dfx one and which was never listed)
 
 Compressed-format coverage is otherwise a success story in this catalog — the BC families, ETC2 and EAC, ASTC's two-dimensional footprints and the luminance-alpha variants either work today or are tractable format-table entries. These four rows are the residue where the borrowing trick does not apply.
 
@@ -2666,6 +2666,8 @@ The 3dfx format has no Metal pixel format and no block layout close enough to re
 The reopen condition on Metal is verifiable by re-enumerating Metal's pixel formats rather than by re-reading release notes, which is the right discipline for a claim of this shape.
 
 **Correction to the earlier entry.** It also counted the three volumetric ASTC tests, which are no longer behind this wall. The ASTC formats of three-dimensional blocks (OES_texture_compression_astc, 3x3x3 through 6x6x6) are now decoded on the GPU when an image is specified, by a compute kernel written from the format's own specification (appendix C.2 of the extension). That route is neither of the two the entry named: no Metal pixel format holds the blocks, and no codec is vendored. Nor is it the CPU decompression the entry set aside: the decode runs on the GPU, once for each image specified, and the round trip is kept, because each level keeps the blocks it was given, which GetCompressedTexImage returns, beside the decoded texels the sampler reads (RGBA16Float, or RGBA8Unorm_sRGB for the sRGB formats). The decode follows the LDR profile, as the two-dimensional formats do here: HDR content decodes to the error colour. The extension's name is not offered by default, because a desktop context does not list OES names; an application asks for it with the advertise-oes-texture-compression-astc option or APPGL_ADVERTISE_OES_TEXTURE_COMPRESSION_ASTC=1, and the three tests run with it.
+
+**The 3dfx format, resolved.** The route the re-open condition named was taken. The codec was written from the extension's own appendix: its decode is a compute kernel the GPU runs whenever blocks reach a level (a compressed image or sub-image, an image compressed from texels, a derived mipmap level), built and kept as the volumetric ASTC kernel is, and its encoder is the project's own: it compresses each block to whichever of the four block formats decodes nearest to the texels given, so a block of up to four colours is kept exactly to the formats' 5- and 6-bit components. Each level keeps its blocks, which GetCompressedTexImage returns, beside the decoded RGBA8 texels the sampler reads, so the round trip the tests make is kept. The formats take two-dimensional images: TEXTURE_2D, cube-map faces and the layers of the two array targets. Copies into the format (CopyTexImage2D, CopyTexSubImage*, CopyImageSubData) are refused: no test makes one. GL_3DFX_texture_compression_FXT1 is offered while the advertise-3dfx-texture-compression-fxt1 option or APPGL_ADVERTISE_3DFX_TEXTURE_COMPRESSION_FXT1=1 asks for it.
 
 **Evidence**
 

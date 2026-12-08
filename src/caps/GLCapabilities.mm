@@ -118,6 +118,13 @@
 #ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT
 #define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4F
 #endif
+// 3DFX_texture_compression_FXT1.
+#ifndef GL_COMPRESSED_RGB_FXT1_3DFX
+#define GL_COMPRESSED_RGB_FXT1_3DFX 0x86B0
+#endif
+#ifndef GL_COMPRESSED_RGBA_FXT1_3DFX
+#define GL_COMPRESSED_RGBA_FXT1_3DFX 0x86B1
+#endif
 #ifndef GL_ALPHA32F_ARB
 #define GL_ALPHA32F_ARB 0x8816
 #endif
@@ -886,6 +893,15 @@ void GLCapabilities::initializeFormatTable(void* rawMetalDevice) {
         add(GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR, MTLPixelFormatASTC_12x12_sRGB, false, true, false, true, true);
     }
 
+    // 3DFX_texture_compression_FXT1, while its flag is on: no Metal pixel
+    // format holds the blocks; a level keeps them and holds their decode in
+    // RGBA8Unorm (GLContextTextureFxt1.inc.mm), so that is the format given
+    // here. Not color-renderable.
+    if (device != nil && extensions::tdfxTextureCompressionFxt1Requested()) {
+        add(GL_COMPRESSED_RGB_FXT1_3DFX, MTLPixelFormatRGBA8Unorm, false, true, false, false, true);
+        add(GL_COMPRESSED_RGBA_FXT1_3DFX, MTLPixelFormatRGBA8Unorm, false, true, false, false, true);
+    }
+
     // ------------------------------------------------------------------
     // GL_COMPRESSED_TEXTURE_FORMATS — the advertised general-purpose menu.
     //
@@ -916,9 +932,14 @@ void GLCapabilities::initializeFormatTable(void* rawMetalDevice) {
     // Membership is keyed off formats_ rather than the supportsBC flag so
     // the advertised list can never name an enum the format table would
     // then refuse to allocate.
+    // The two FXT1 formats hold general-purpose RGB and RGBA images with no
+    // restriction a caller must understand first, so they are listed while
+    // their extension is offered.
     for (const GLenum candidate : {GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
                                    GL_COMPRESSED_RGBA_S3TC_DXT3_EXT,
-                                   GL_COMPRESSED_RGBA_S3TC_DXT5_EXT}) {
+                                   GL_COMPRESSED_RGBA_S3TC_DXT5_EXT,
+                                   GL_COMPRESSED_RGB_FXT1_3DFX,
+                                   GL_COMPRESSED_RGBA_FXT1_3DFX}) {
         if (formats_.find(candidate) != formats_.end()) {
             compressedTextureFormats_.push_back(candidate);
         }

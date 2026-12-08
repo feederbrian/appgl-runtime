@@ -148,6 +148,17 @@ bool isASTCVolumeAvailable(ExtensionContext& ctx) {
     return oesTextureCompressionAstcRequested() && isASTCLDRAvailable(ctx);
 }
 
+// GL_3DFX_texture_compression_FXT1: Metal has no pixel format for its
+// blocks, which are decoded on the GPU when an image is specified
+// (Fxt1Decode.h). Offered in both profiles while its flag is on.
+const char* fxt1ExtensionString() {
+    return "GL_3DFX_texture_compression_FXT1";
+}
+
+bool isFXT1Available(ExtensionContext& ctx) {
+    return tdfxTextureCompressionFxt1Requested() && ctx.metalDevice() != nullptr;
+}
+
 struct CompressionExtensionRegistrar {
     CompressionExtensionRegistrar() {
         ExtensionRegistry::registerModule({
@@ -181,6 +192,15 @@ struct CompressionExtensionRegistrar {
             "texture_compression_astc_volume",
             astcVolumeExtensionString,
             isASTCVolumeAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+        ExtensionRegistry::registerModule({
+            "texture_compression_fxt1",
+            fxt1ExtensionString,
+            isFXT1Available,
             nullptr,
             nullptr,
             {},

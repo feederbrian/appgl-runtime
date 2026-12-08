@@ -1114,6 +1114,13 @@ bool oesTextureCompressionAstcRequested() {
     return enabled;
 }
 
+bool tdfxTextureCompressionFxt1Requested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-3dfx-texture-compression-fxt1", {},
+        {"APPGL_ADVERTISE_3DFX_TEXTURE_COMPRESSION_FXT1"}, false);
+    return enabled;
+}
+
 bool extTextureSrgbR8Requested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-texture-srgb-r8", {},
