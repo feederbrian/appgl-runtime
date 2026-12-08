@@ -946,7 +946,7 @@ bool nvViewportSwizzleRequested() {
 bool nvFillRectangleRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-fill-rectangle", {},
-        {"APPGL_ADVERTISE_NV_FILL_RECTANGLE"}, false);
+        {"APPGL_ADVERTISE_NV_FILL_RECTANGLE"}, true);
     return enabled;
 }
 

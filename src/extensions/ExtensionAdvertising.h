@@ -693,7 +693,7 @@ bool extWindowRectanglesRequested();
 // false the name is not advertised and PolygonMode refuses the mode as an
 // unknown name (INVALID_ENUM). The extension adds no command and nothing to
 // the shading language.
-// False unless APPGL_ADVERTISE_NV_FILL_RECTANGLE=1.
+// True unless APPGL_ADVERTISE_NV_FILL_RECTANGLE=0.
 bool nvFillRectangleRequested();
 
 // GL_NV_viewport_swizzle: ViewportSwizzleNV and the swizzle of each viewport
