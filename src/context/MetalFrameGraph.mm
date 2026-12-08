@@ -24121,14 +24121,21 @@ struct MetalFrameGraph::Impl {
         // primitive as encoded, GL the provoking vertex (last by default).
         // With flat fragment inputs, rotate so Metal's first is GL's provoking
         // vertex: cyclic for triangles (winding preserved), reversed for lines.
-        const bool flatLast = info.fragmentHasFlatInputs &&
+        // A copy of a draw drawn once for each viewport takes the primitive's
+        // viewport, and with it whether the copy draws the primitive, from the
+        // same first vertex; VIEWPORT_INDEX_PROVOKING_VERTEX is
+        // PROVOKING_VERTEX, so its primitives are rotated the same way
+        // (encodeViewportBroadcastCopies).
+        const bool provokingRotation =
+            info.fragmentHasFlatInputs || info.viewportBroadcastCopy >= 0;
+        const bool flatLast = provokingRotation &&
             info.provokingVertexMode != GL_FIRST_VERTEX_CONVENTION;
-        const bool flatFirst = info.fragmentHasFlatInputs &&
+        const bool flatFirst = provokingRotation &&
             info.provokingVertexMode == GL_FIRST_VERTEX_CONVENTION;
         // Quads and quad strips: split through the last vertex when it is the
         // provoking vertex — under LAST, or under FIRST when the context does
         // not let quads follow the convention.
-        const bool quadLast = info.fragmentHasFlatInputs &&
+        const bool quadLast = provokingRotation &&
             (info.provokingVertexMode != GL_FIRST_VERTEX_CONVENTION ||
              !info.quadsFollowProvokingConvention);
         const GLsizei primCount = (info.indices != nullptr && info.indexCount > 0)
