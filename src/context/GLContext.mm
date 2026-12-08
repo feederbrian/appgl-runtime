@@ -42087,6 +42087,33 @@ fragment float4 appgl_scaled_resolve_array_fs(
                               AppGLSubmissionGroupKind fallbackSubgroupKind =
                                   AppGLSubmissionGroupKind::None);
 
+    // GL_NV_fill_rectangle: a draw of triangles in the FILL_RECTANGLE_NV
+    // polygon mode whose last vertex processing stage is the vertex shader of
+    // the current program or of the bound pipeline. The vertex stage runs on
+    // the CPU interpreter for the draw's triangles (strips, fans,
+    // quadrilaterals and polygons taken apart in the provoking-vertex order),
+    // transform feedback records them, and encodeEmulatedGsDraw fills each
+    // one's bounding rectangle. True when the draw was taken here (drawn,
+    // discarded, or refused by name); false when it is not such a draw and
+    // the caller's routes draw it. indexType 0 draws the vertices first ..
+    // first + count - 1; otherwise `indices` holds `count` indices of that
+    // type in memory the CPU reads, primitive restarts among them when
+    // indicesHoldRestarts (the restart index of originalIndexType's width),
+    // and baseVertex is added to each. countPrimitives: the caller has not
+    // credited the draw's primitives to the active queries.
+    bool tryFillRectangleVertexReplay(GLenum mode,
+                                      GLint first,
+                                      GLsizei count,
+                                      GLenum indexType,
+                                      GLenum originalIndexType,
+                                      const void* indices,
+                                      bool indicesHoldRestarts,
+                                      GLint baseVertex,
+                                      GLsizei instanceCount,
+                                      GLuint baseInstance,
+                                      GLuint drawID,
+                                      bool countPrimitives);
+
     // Sprint 17 Day 7+ Bank-Group-H Path B Component D-γ — render the
     // VS+FS program against a CPU-cull-prepass-filtered original-vertex
     // index list. Mirrors the drawElements translated-pipeline path
@@ -67535,7 +67562,52 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     if (viewportSwizzle.active()) {
         appgl::applyViewportSwizzleToReplay(replayDraw, viewportSwizzle.codes);
     }
+    // GL_NV_fill_rectangle (the extension's changes to section 14.6.4): in the
+    // FILL_RECTANGLE_NV polygon mode each triangle the stages hand on is
+    // rasterized as its window-aligned bounding box. The replay's triangles
+    // become the two triangles of their rectangles here, in the clip
+    // coordinates after the swizzle above and after transform feedback
+    // recorded the triangles (the extension's issue 1); points and lines are
+    // drawn as they are. A payload this cannot read is refused by name.
+    bool fillRectanglesFormed = false;
+    if (replayDraw.topology == GL_TRIANGLES &&
+        state->fillRectangleRasterization() &&
+        !state->isEnabled(GL_RASTERIZER_DISCARD)) {
+        appgl::FillRectangleReplayOptions fill;
+        fill.provokeFirst =
+            state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
+        fill.depthZeroToOne = state->clipDepthMode() == GL_ZERO_TO_ONE;
+        fill.clampNear = state->isEnabled(GL_DEPTH_CLAMP) ||
+                         state->isEnabled(GL_DEPTH_CLAMP_NEAR_AMD);
+        fill.clampFar = state->isEnabled(GL_DEPTH_CLAMP) ||
+                        state->isEnabled(GL_DEPTH_CLAMP_FAR_AMD);
+        for (std::uint32_t i = 0; i < replayDraw.clipDistanceLen && i < 8; ++i) {
+            if (state->isEnabled(GL_CLIP_DISTANCE0 + i)) {
+                fill.clipDistanceEnabledMask |= 1u << i;
+            }
+        }
+        fill.varyingFloatInterpolation =
+            appgl::replayVaryingFloatInterpolation(replayDraw, program.fragmentMSL);
+        const char* fillRoute = program.gsPresent
+            ? "cpu-geometry"
+            : ((program.hasTessellation || replayDraw.tessOutputVerticesPerPatch != 0)
+                   ? "cpu-tessellation"
+                   : "cpu-vertex");
+        appgl::FillRectangleReplayStats fillStats;
+        if (!appgl::fillReplayTrianglesWithRectangles(replayDraw, fill, &fillStats)) {
+            appglReportFillRectangleRefusal(fillRoute, "replay-layout");
+            return true;
+        }
+        appglTraceFillRectangle(fillRoute, fillStats.triangles,
+                                fillStats.rectangles, fillStats.culled);
+        if (replayDraw.vertexCount == 0) {
+            return true;
+        }
+        fillRectanglesFormed = true;
+    }
     TranslatedDrawInfo& tdi = reusableTranslatedDrawInfo();
+    // The rectangles above are what the rasterizer is to fill.
+    tdi.fillRectangleApplied = fillRectanglesFormed;
     tdi.fallbackSubgroupKind =
         fallbackSubgroupKind != AppGLSubmissionGroupKind::None
             ? fallbackSubgroupKind
@@ -70031,6 +70103,272 @@ static bool buildGsPrimitiveRestartExpandedElements(GLenum mode,
 #define APPGL_GLCONTEXT_DRAW_ARRAYS
 #include "GLContextDraw.inc.mm"
 #undef APPGL_GLCONTEXT_DRAW_ARRAYS
+
+// GL_NV_fill_rectangle: the CPU vertex route of a draw in the
+// FILL_RECTANGLE_NV mode (see the declaration).
+bool GLContext::Impl::tryFillRectangleVertexReplay(GLenum mode,
+                                                   GLint first,
+                                                   GLsizei count,
+                                                   GLenum indexType,
+                                                   GLenum originalIndexType,
+                                                   const void* indices,
+                                                   bool indicesHoldRestarts,
+                                                   GLint baseVertex,
+                                                   GLsizei instanceCount,
+                                                   GLuint baseInstance,
+                                                   GLuint drawID,
+                                                   bool countPrimitives)
+{
+    if (!state->fillRectangleRasterization() ||
+        !primitiveModeAssemblesTriangles(mode) || count <= 0 ||
+        instanceCount <= 0) {
+        return false;
+    }
+    // A geometry or tessellation stage, of the current program or of the
+    // bound pipeline, hands on the primitives the rasterizer takes: their
+    // routes fill the rectangles (encodeEmulatedGsDraw). With no program the
+    // fixed-function routes draw.
+    if (state->currentProgram() == 0) {
+        const GLuint pipelineName = state->currentProgramPipeline();
+        const GLProgramPipelineObject* pipeline = pipelineName != 0
+            ? objects->programPipelines().get(pipelineName)
+            : nullptr;
+        if (pipeline == nullptr || pipeline->vertexProgram == 0 ||
+            pipeline->geometryProgram != 0 ||
+            pipeline->tessControlProgram != 0 ||
+            pipeline->tessEvalProgram != 0) {
+            return false;
+        }
+    }
+    GLuint programName = state->currentProgram();
+    GLProgramObject* program = resolveDrawProgram(programName);
+    if (program == nullptr || !program->hasExecutable() ||
+        (program->linkedStageBits & GL_VERTEX_SHADER_BIT) == 0 ||
+        program->gsPresent || program->hasTessellation ||
+        program->geometryEmulated || program->tessellationEmulated ||
+        program->tessellationInterpreted) {
+        return false;
+    }
+    // With rasterization discarded no rectangle is drawn: the routes that
+    // run the vertex stage's side effects take the draw as before.
+    if (state->isEnabled(GL_RASTERIZER_DISCARD)) {
+        return false;
+    }
+    // A draw this route cannot replay as the program would draw it is
+    // refused by name: it draws nothing.
+    auto refuse = [](const char* reason) {
+        appglReportFillRectangleRefusal("cpu-vertex", reason);
+        return true;
+    };
+    if (program->vertexSpirv.empty()) {
+        return refuse("vertex-stage-not-interpreted");
+    }
+    if (program->ovrMultiviewNumViews > 1) {
+        return refuse("multiview");
+    }
+    // The vertex replay carries no clip or cull distance, layer or viewport
+    // index, and the draw it makes numbers its primitives two a rectangle.
+    if (program->needsCullDistancePrepass) {
+        return refuse("cull-distance");
+    }
+    if (program->vertexMSL.find("[[clip_distance]]") != std::string::npos) {
+        for (GLenum plane = 0; plane < 8; ++plane) {
+            if (state->isEnabled(GL_CLIP_DISTANCE0 + plane)) {
+                return refuse("clip-distance");
+            }
+        }
+    }
+    if (program->vertexMSL.find("[[render_target_array_index]]") != std::string::npos ||
+        program->vertexMSL.find("[[viewport_array_index]]") != std::string::npos) {
+        return refuse("layer-or-viewport-index");
+    }
+    if (program->fragmentMSL.find("[[primitive_id]]") != std::string::npos) {
+        return refuse("primitive-id");
+    }
+    if (mode == GL_TRIANGLE_STRIP_ADJACENCY) {
+        return refuse("triangle-strip-adjacency");
+    }
+
+    // The draw's vertices as triangles, each in the order that puts the
+    // provoking vertex (GL 4.6 table 13.2) first or last as the replay reads
+    // it (FillRectangleReplayOptions::provokeFirst); primitive restart splits
+    // the stream (section 10.3.6).
+    const bool provokeFirst =
+        state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
+    std::uint32_t restartValue = 0;
+    const bool restartOn =
+        indexType != 0 && indicesHoldRestarts &&
+        primitiveRestartValueForIndexedDraw(*state, originalIndexType,
+                                            restartValue);
+    std::vector<std::uint32_t> triangles;
+    std::vector<std::uint32_t> segment;
+    std::vector<std::uint32_t> positions;
+    auto appendSegment = [&]() {
+        const std::size_t n = segment.size();
+        if (mode == GL_TRIANGLES) {
+            for (std::size_t i = 0; i + 2 < n; i += 3) {
+                triangles.insert(triangles.end(),
+                                 {segment[i], segment[i + 1], segment[i + 2]});
+            }
+        } else if (mode == GL_TRIANGLES_ADJACENCY) {
+            // Section 10.1.12: the adjacent vertices are not drawn.
+            for (std::size_t i = 0; i + 5 < n; i += 6) {
+                triangles.insert(triangles.end(),
+                                 {segment[i], segment[i + 2], segment[i + 4]});
+            }
+        } else {
+            GLenum topology = GL_TRIANGLES;
+            if (buildSequentialTfCaptureIndices(mode, 0, static_cast<GLsizei>(n),
+                                                positions, topology,
+                                                provokeFirst, !provokeFirst) &&
+                topology == GL_TRIANGLES) {
+                for (std::uint32_t position : positions) {
+                    triangles.push_back(segment[position]);
+                }
+            }
+        }
+        segment.clear();
+    };
+    for (GLsizei i = 0; i < count; ++i) {
+        std::uint32_t value = 0;
+        if (indexType == 0) {
+            value = static_cast<std::uint32_t>(
+                static_cast<std::int64_t>(first) + static_cast<std::int64_t>(i));
+        } else {
+            value = readElementIndexU32(indices, indexType, i);
+            if (restartOn && value == restartValue) {
+                appendSegment();
+                continue;
+            }
+            value = static_cast<std::uint32_t>(
+                static_cast<std::int64_t>(value) + baseVertex);
+        }
+        segment.push_back(value);
+    }
+    appendSegment();
+    if (triangles.empty()) {
+        if (countPrimitives) {
+            updatePrimitiveCountersForNonGsDraw(mode, count, instanceCount);
+        }
+        return true;
+    }
+
+    // The vertex array the program reads: the bound one, else the default
+    // one of a compatibility context, whose conventional vertex array in use
+    // is read as the other CPU routes read it (attribute 0, the colours and
+    // texture coordinate set 0 beside it).
+    const GLuint vaoName = state->boundVertexArray();
+    GLVertexArrayObject* vao = vaoName != 0
+        ? objects->vertexArrays().get(vaoName)
+        : (appglCompatProfileEnabled() ? currentVertexArrayOrDefault() : nullptr);
+    GLVertexArrayObject legacyClientVao;
+    if (vaoName == 0 && appglCompatProfileEnabled() &&
+        legacyVertexArray.enabled &&
+        (legacyVertexArray.pointer != nullptr || legacyVertexArray.bufferName != 0) &&
+        legacyVertexArray.type == GL_FLOAT &&
+        legacyVertexArray.size >= 2 && legacyVertexArray.size <= 4) {
+        objects->initializeVertexArray(legacyClientVao);
+        if (!legacyClientVao.attributes.empty()) {
+            const std::size_t stride = legacyVertexArray.stride > 0
+                ? static_cast<std::size_t>(legacyVertexArray.stride)
+                : static_cast<std::size_t>(legacyVertexArray.size) * sizeof(GLfloat);
+            GLVertexAttributeState& attr = legacyClientVao.attributes[0];
+            attr.enabled = true;
+            attr.size = legacyVertexArray.size;
+            attr.type = legacyVertexArray.type;
+            attr.normalized = GL_FALSE;
+            attr.stride = static_cast<GLsizei>(stride);
+            attr.pointer =
+                reinterpret_cast<std::uintptr_t>(legacyVertexArray.pointer);
+            attr.buffer = legacyVertexArray.bufferName;
+            attr.divisor = 0;
+            attr.integer = false;
+            attr.longData = false;
+            attr.bindingIndex = 0;
+            attr.relativeOffset = 0;
+            attr.useSeparatedFormat = false;
+            if (!legacyClientVao.bindingPoints.empty()) {
+                legacyClientVao.bindingPoints[0].buffer = legacyVertexArray.bufferName;
+                legacyClientVao.bindingPoints[0].offset =
+                    static_cast<GLintptr>(attr.pointer);
+                legacyClientVao.bindingPoints[0].stride = static_cast<GLsizei>(stride);
+                legacyClientVao.bindingPoints[0].divisor = 0;
+            }
+            appglDescribeLegacyAttributesForReplay(
+                legacyClientVao, *program,
+                legacyColorArray, immediate.currentColor,
+                legacySecondaryColorArray, fixedFunctionCurrentSecondaryColor,
+                legacyTexCoordArrays[0], immediate.currentTexcoord);
+            vao = &legacyClientVao;
+        }
+    }
+    if (vao == nullptr) {
+        return refuse("no-vertex-array");
+    }
+
+    // The CPU stage reads program.uniformValues: the synthesized
+    // fixed-function uniforms are pushed before it runs.
+    {
+        std::uint8_t clipMask = 0;
+        for (unsigned int i = 0; i < clipPlanes.size() && i < 8; ++i) {
+            if (state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                clipMask |= static_cast<std::uint8_t>(1u << i);
+            }
+        }
+        if (pushSynthesizedMatrixUniforms(
+                *program, matrixState,
+                state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                vertexColorClampActive(),
+                drawID, baseVertex, baseInstance,
+                nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                &clipPlanes, clipMask)) {
+            program->markUniformsDirty();
+        }
+    }
+    const auto vsTexMap = buildSampledTextureMap(
+        program->vertexSpirv, &program->vertexReflection, *program);
+    const auto vsImgMap = buildStorageImageMap(
+        program->vertexSpirv, &program->vertexReflection, *program);
+    appgl::EmulatedDraw ed = appgl::emulateVsOnlyDrawForTf(
+        *program, *vao, *objects, *state, GL_TRIANGLES,
+        static_cast<GLsizei>(triangles.size()), /*first=*/0,
+        instanceCount, baseInstance, triangles.data(),
+        vsTexMap.empty() ? nullptr : &vsTexMap,
+        vsImgMap.empty() ? nullptr : &vsImgMap,
+        /*includeRasterVaryings=*/true);
+    if (!ed.ok) {
+        return refuse("vertex-stage-not-interpreted");
+    }
+    // The vertex replay records each float output smooth: each takes the
+    // interpolation the fragment function gives its input, which the
+    // pass-through function's outputs and the rectangles' corners follow.
+    {
+        const std::vector<std::uint8_t> kinds =
+            appgl::replayVaryingFloatInterpolation(ed, program->fragmentMSL);
+        std::size_t offset = 0;
+        for (std::size_t i = 0;
+             i < ed.varyingInterp.size() && i < ed.varyingWidths.size(); ++i) {
+            if (offset < kinds.size()) {
+                ed.varyingInterp[i] = kinds[offset];
+            }
+            offset += ed.varyingWidths[i];
+        }
+    }
+    if (countPrimitives) {
+        updatePrimitiveCountersForNonGsDraw(mode, count, instanceCount);
+    }
+    // Transform feedback records the triangles (the extension's issue 1).
+    if (writeGsXfbAndCheckDiscard(*program, ed)) {
+        return true;
+    }
+    if (ed.vertexCount == 0) {
+        return true;
+    }
+    if (!encodeEmulatedGsDraw(*program, programName, ed)) {
+        return refuse("encode");
+    }
+    return true;
+}
 
 #define APPGL_GLCONTEXT_DRAW_ELEMENTS
 #include "GLContextDraw.inc.mm"

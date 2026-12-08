@@ -18686,6 +18686,345 @@ void applyViewportSwizzleToReplay(
     }
 }
 
+bool fillReplayTrianglesWithRectangles(EmulatedDraw& draw,
+                                       const FillRectangleReplayOptions& options,
+                                       FillRectangleReplayStats* stats)
+{
+    if (draw.topology != GL_TRIANGLES) {
+        return false;
+    }
+    // The payload as synthesisePassThroughVertexMSL reads it: the clip
+    // coordinates, the varyings, the clip and the cull distances, then the
+    // layer, point size, primitive id and viewport index each present.
+    std::size_t varyingFloats = 0;
+    for (auto w : draw.varyingWidths) varyingFloats += w;
+    const std::size_t clipBegin = 4 + varyingFloats;
+    const std::size_t cullBegin = clipBegin + draw.clipDistanceLen;
+    const std::size_t tailBegin = cullBegin + draw.cullDistanceLen;
+    const std::size_t stride = tailBegin
+        + (draw.hasLayer ? 1u : 0u)
+        + (draw.hasPointSize ? 1u : 0u)
+        + (draw.hasPrimitiveID ? 1u : 0u)
+        + (draw.hasViewportIndex ? 1u : 0u);
+    if (draw.floatsPerVertex != stride ||
+        draw.expandedVertexData.size() < draw.vertexCount * stride ||
+        (!options.varyingFloatInterpolation.empty() &&
+         options.varyingFloatInterpolation.size() != varyingFloats)) {
+        return false;
+    }
+    const bool haveDoubles =
+        !draw.expandedVertexDoubleData.empty() &&
+        draw.expandedVertexDoubleData.size() >= draw.vertexCount * stride;
+    auto interpolationOf = [&](std::size_t slot) -> std::uint8_t {
+        if (slot >= 4 && slot < clipBegin &&
+            !options.varyingFloatInterpolation.empty()) {
+            return options.varyingFloatInterpolation[slot - 4];
+        }
+        if (slot >= tailBegin) {
+            return 1;  // per-primitive values: the provoking vertex's
+        }
+        return 0;
+    };
+    const std::size_t triangleCount = draw.vertexCount / 3;
+    std::vector<float> outFloats;
+    std::vector<double> outDoubles;
+    outFloats.reserve(triangleCount * 6 * stride);
+    if (haveDoubles) {
+        outDoubles.reserve(triangleCount * 6 * stride);
+    }
+    FillRectangleReplayStats local;
+    local.triangles = triangleCount;
+    std::vector<double> cornerValues(4 * stride, 0.0);
+    std::vector<double> cornerDoubles(haveDoubles ? 4 * stride : 0, 0.0);
+    for (std::size_t t = 0; t < triangleCount; ++t) {
+        const float* v[3];
+        const double* dv[3] = {nullptr, nullptr, nullptr};
+        for (std::size_t i = 0; i < 3; ++i) {
+            v[i] = draw.expandedVertexData.data() + (3 * t + i) * stride;
+            if (haveDoubles) {
+                dv[i] = draw.expandedVertexDoubleData.data() + (3 * t + i) * stride;
+            }
+        }
+        const std::size_t provoking = options.provokeFirst ? 0u : 2u;
+        double w[3], nx[3], ny[3], nz[3];
+        bool culled = false;
+        for (std::size_t i = 0; i < 3 && !culled; ++i) {
+            const double x = v[i][0], y = v[i][1], z = v[i][2];
+            w[i] = v[i][3];
+            if (!(w[i] > 0.0) || !std::isfinite(x) || !std::isfinite(y) ||
+                !std::isfinite(z) || !std::isfinite(w[i])) {
+                culled = true;  // the clip volume would clip the triangle
+                break;
+            }
+            const double nearBound = options.depthZeroToOne ? 0.0 : -w[i];
+            if ((!options.clampNear && z < nearBound) ||
+                (!options.clampFar && z > w[i])) {
+                culled = true;
+                break;
+            }
+            nx[i] = x / w[i];
+            ny[i] = y / w[i];
+            nz[i] = z / w[i];
+        }
+        // An enabled clip distance below zero at any vertex would clip the
+        // triangle; a cull distance below zero at every vertex culls it
+        // (section 13.7).
+        for (std::size_t k = 0; k < draw.clipDistanceLen && !culled; ++k) {
+            if (k >= 32 || ((options.clipDistanceEnabledMask >> k) & 1u) == 0) {
+                continue;
+            }
+            for (std::size_t i = 0; i < 3; ++i) {
+                if (v[i][clipBegin + k] < 0.0f) {
+                    culled = true;
+                    break;
+                }
+            }
+        }
+        for (std::size_t k = 0; k < draw.cullDistanceLen && !culled; ++k) {
+            culled = v[0][cullBegin + k] < 0.0f && v[1][cullBegin + k] < 0.0f &&
+                     v[2][cullBegin + k] < 0.0f;
+        }
+        double area = 0.0;
+        if (!culled) {
+            area = (nx[1] - nx[0]) * (ny[2] - ny[0]) -
+                   (nx[2] - nx[0]) * (ny[1] - ny[0]);
+            culled = !(area != 0.0) || !std::isfinite(area);
+        }
+        // The corners of the window-aligned bounding box, in normalized
+        // device coordinates (the viewport maps them to window coordinates
+        // axis by axis), counterclockwise there.
+        const double minX = culled ? 0.0 : std::min({nx[0], nx[1], nx[2]});
+        const double maxX = culled ? 0.0 : std::max({nx[0], nx[1], nx[2]});
+        const double minY = culled ? 0.0 : std::min({ny[0], ny[1], ny[2]});
+        const double maxY = culled ? 0.0 : std::max({ny[0], ny[1], ny[2]});
+        const double cornerX[4] = {minX, maxX, maxX, minX};
+        const double cornerY[4] = {minY, minY, maxY, maxY};
+        for (std::size_t c = 0; c < 4 && !culled; ++c) {
+            // The triangle's barycentric weights of the corner in window
+            // coordinates, outside [0, 1] off the triangle.
+            const double l1 = ((cornerX[c] - nx[0]) * (ny[2] - ny[0]) -
+                               (nx[2] - nx[0]) * (cornerY[c] - ny[0])) / area;
+            const double l2 = ((nx[1] - nx[0]) * (cornerY[c] - ny[0]) -
+                               (cornerX[c] - nx[0]) * (ny[1] - ny[0])) / area;
+            const double l[3] = {1.0 - l1 - l2, l1, l2};
+            // 1/w is linear in window coordinates; the corner's clip w is the
+            // inverse of its value there, which must be a positive number.
+            const double inverseW = l[0] / w[0] + l[1] / w[1] + l[2] / w[2];
+            if (!(inverseW > 0.0) || !std::isfinite(inverseW)) {
+                culled = true;
+                break;
+            }
+            const double cornerW = 1.0 / inverseW;
+            if (!std::isfinite(cornerW)) {
+                culled = true;
+                break;
+            }
+            const double cornerZ = l[0] * nz[0] + l[1] * nz[1] + l[2] * nz[2];
+            double* out = cornerValues.data() + c * stride;
+            out[0] = cornerX[c] * cornerW;
+            out[1] = cornerY[c] * cornerW;
+            out[2] = cornerZ * cornerW;
+            out[3] = cornerW;
+            double* outD = haveDoubles ? cornerDoubles.data() + c * stride : nullptr;
+            if (outD != nullptr) {
+                for (std::size_t k = 0; k < 4; ++k) outD[k] = out[k];
+            }
+            for (std::size_t s = 4; s < tailBegin; ++s) {
+                const std::uint8_t kind = interpolationOf(s);
+                double value = 0.0;
+                double valueD = 0.0;
+                if (kind == 1) {
+                    // Flat: the provoking vertex's bits are copied below.
+                    value = v[provoking][s];
+                    valueD = haveDoubles ? dv[provoking][s] : value;
+                } else if (kind == 2) {
+                    value = l[0] * v[0][s] + l[1] * v[1][s] + l[2] * v[2][s];
+                    if (haveDoubles) {
+                        valueD = l[0] * dv[0][s] + l[1] * dv[1][s] + l[2] * dv[2][s];
+                    }
+                } else {
+                    value = cornerW * (l[0] * v[0][s] / w[0] +
+                                       l[1] * v[1][s] / w[1] +
+                                       l[2] * v[2][s] / w[2]);
+                    if (haveDoubles) {
+                        valueD = cornerW * (l[0] * dv[0][s] / w[0] +
+                                            l[1] * dv[1][s] / w[1] +
+                                            l[2] * dv[2][s] / w[2]);
+                    }
+                }
+                if (s >= clipBegin) {
+                    // The rectangle is drawn whole: no clip distance clips it.
+                    value = std::max(value, 0.0);
+                    valueD = std::max(valueD, 0.0);
+                }
+                out[s] = value;
+                if (outD != nullptr) outD[s] = valueD;
+            }
+            for (std::size_t s = tailBegin; s < stride; ++s) {
+                if (outD != nullptr) outD[s] = dv[provoking][s];
+            }
+        }
+        if (culled) {
+            ++local.culled;
+            continue;
+        }
+        // Two triangles of the triangle's orientation: (0, 1, 2) and
+        // (0, 2, 3) are counterclockwise in normalized device coordinates.
+        static const std::size_t kCounterclockwise[6] = {0, 1, 2, 0, 2, 3};
+        static const std::size_t kClockwise[6] = {0, 2, 1, 0, 3, 2};
+        const std::size_t* order = area > 0.0 ? kCounterclockwise : kClockwise;
+        for (std::size_t k = 0; k < 6; ++k) {
+            const std::size_t c = order[k];
+            const std::size_t base = outFloats.size();
+            outFloats.resize(base + stride);
+            for (std::size_t s = 0; s < tailBegin; ++s) {
+                const bool flat = s >= 4 && interpolationOf(s) == 1;
+                if (flat) {
+                    // The provoking vertex's bits (an integer's bits too).
+                    std::memcpy(&outFloats[base + s], &v[provoking][s], sizeof(float));
+                } else {
+                    outFloats[base + s] =
+                        static_cast<float>(cornerValues[c * stride + s]);
+                }
+            }
+            if (stride > tailBegin) {
+                std::memcpy(&outFloats[base + tailBegin], &v[provoking][tailBegin],
+                            (stride - tailBegin) * sizeof(float));
+            }
+            if (haveDoubles) {
+                outDoubles.insert(outDoubles.end(),
+                                  cornerDoubles.begin() + c * stride,
+                                  cornerDoubles.begin() + (c + 1) * stride);
+            }
+        }
+        ++local.rectangles;
+    }
+    draw.expandedVertexData = std::move(outFloats);
+    draw.expandedVertexDoubleData = haveDoubles ? std::move(outDoubles)
+                                                : std::vector<double>();
+    draw.vertexCount = draw.expandedVertexData.size() / stride;
+    if (!draw.vertexStreams.empty()) {
+        draw.vertexStreams.assign(draw.vertexCount, 0u);
+    }
+    draw.streamVertexCounts = {};
+    draw.streamVertexCounts[0] = draw.vertexCount;
+    if (stats != nullptr) {
+        *stats = local;
+    }
+    return true;
+}
+
+namespace {
+
+// The interpolation a fragment function's stage input is declared with, by
+// its [[user(...)]] name: 1 flat, 2 no_perspective, 3 centroid with
+// perspective correction, 0 otherwise.
+std::unordered_map<std::string, std::uint8_t> fragmentInputInterpolationByUser(
+    const std::string& msl)
+{
+    std::unordered_map<std::string, std::uint8_t> result;
+    const std::size_t structPos = msl.find("struct main0_in");
+    if (structPos == std::string::npos) {
+        return result;
+    }
+    const std::size_t open = msl.find('{', structPos);
+    const std::size_t close =
+        open == std::string::npos ? std::string::npos : msl.find("};", open);
+    if (close == std::string::npos) {
+        return result;
+    }
+    std::size_t cursor = open + 1;
+    while (cursor < close) {
+        const std::size_t semi = msl.find(';', cursor);
+        if (semi == std::string::npos || semi > close) {
+            break;
+        }
+        const std::string decl = msl.substr(cursor, semi - cursor);
+        cursor = semi + 1;
+        const std::size_t userPos = decl.find("[[user(");
+        if (userPos == std::string::npos) {
+            continue;
+        }
+        const std::size_t nameBegin = userPos + std::strlen("[[user(");
+        const std::size_t nameEnd = decl.find(')', nameBegin);
+        const std::size_t attrEnd = decl.find("]]", nameBegin);
+        if (nameEnd == std::string::npos || attrEnd == std::string::npos ||
+            nameEnd > attrEnd) {
+            continue;
+        }
+        const std::string qualifiers = decl.substr(nameEnd, attrEnd - nameEnd);
+        std::uint8_t kind = 0;
+        if (qualifiers.find("flat") != std::string::npos) {
+            kind = 1;
+        } else if (qualifiers.find("no_perspective") != std::string::npos) {
+            kind = 2;
+        } else if (qualifiers.find("centroid") != std::string::npos) {
+            kind = 3;
+        }
+        result[decl.substr(nameBegin, nameEnd - nameBegin)] = kind;
+    }
+    return result;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> replayVaryingFloatInterpolation(
+    const EmulatedDraw& draw, const std::string& fragmentMSL)
+{
+    std::size_t varyingFloats = 0;
+    for (auto w : draw.varyingWidths) varyingFloats += w;
+    std::size_t slotFloats = 0;
+    for (auto w : draw.varyingStageSlotWidths) slotFloats += w;
+    const bool bySlot = !draw.varyingStageSlotWidths.empty() &&
+                        slotFloats == varyingFloats;
+    const auto& widths = bySlot ? draw.varyingStageSlotWidths : draw.varyingWidths;
+    const auto& locations =
+        bySlot ? draw.varyingStageSlotLocations : draw.varyingLocations;
+    const auto& interps = bySlot ? draw.varyingStageSlotInterp : draw.varyingInterp;
+    const auto& baseTypes =
+        bySlot ? draw.varyingStageSlotBaseType : draw.varyingBaseType;
+    const auto& scalarBytes =
+        bySlot ? draw.varyingStageSlotScalarByteSize : draw.varyingScalarByteSize;
+    const auto fragmentInputs = fragmentInputInterpolationByUser(fragmentMSL);
+    std::vector<std::uint8_t> result;
+    result.reserve(varyingFloats);
+    for (std::size_t i = 0; i < widths.size(); ++i) {
+        std::string user;
+        if (bySlot && i < draw.varyingStageSlotUserNames.size() &&
+            !draw.varyingStageSlotUserNames[i].empty()) {
+            user = draw.varyingStageSlotUserNames[i];
+        } else if (i < locations.size()) {
+            user = "locn" + std::to_string(locations[i]);
+            const std::uint32_t component =
+                (bySlot && i < draw.varyingStageSlotComponents.size())
+                    ? draw.varyingStageSlotComponents[i]
+                    : 0u;
+            if (component != 0) {
+                user += "_" + std::to_string(component);
+            }
+        }
+        std::uint8_t kind = 0;
+        const auto declared = user.empty() ? fragmentInputs.end()
+                                           : fragmentInputs.find(user);
+        if (declared != fragmentInputs.end()) {
+            kind = declared->second;
+        } else if (i < interps.size()) {
+            kind = interps[i] <= 3 ? interps[i] : 0;
+        }
+        if ((i < baseTypes.size() && baseTypes[i] != 0) ||
+            (i < scalarBytes.size() && scalarBytes[i] == 8)) {
+            kind = 1;
+        }
+        for (std::uint32_t k = 0; k < widths[i]; ++k) {
+            result.push_back(kind);
+        }
+    }
+    if (result.size() != varyingFloats) {
+        result.assign(varyingFloats, 0);
+    }
+    return result;
+}
+
 std::string rewriteFragmentMSLForPrimitiveID(const std::string& fsMsl,
                                               const EmulatedDraw& draw)
 {

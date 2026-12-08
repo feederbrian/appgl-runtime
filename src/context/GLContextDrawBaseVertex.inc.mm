@@ -596,6 +596,15 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         }
     }
 
+    // GL_NV_fill_rectangle: as in drawArrays, over the indices with the base
+    // vertex added (the primitives were counted above).
+    if (impl_->tryFillRectangleVertexReplay(
+            mode, /*first=*/0, count, effectiveType, type, effectivePtr,
+            /*indicesHoldRestarts=*/true, basevertex, /*instanceCount=*/1,
+            /*baseInstance=*/0, drawID, /*countPrimitives=*/false)) {
+        return true;
+    }
+
     const GLuint currentProgramNameForLegacyDraw = impl_->state->currentProgram();
     const GLProgramObject* currentProgramForLegacyDraw =
         currentProgramNameForLegacyDraw != 0
@@ -1412,6 +1421,15 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                 elementBuffer->cachedExpandedIndices.size(), expansionCacheHit,
                 elementBuffer->cachedExpansionGeneration);
         }
+    }
+
+    // GL_NV_fill_rectangle: as in drawArrays, over the indices with the base
+    // vertex added, once per instance (the primitives were counted above).
+    if (impl_->tryFillRectangleVertexReplay(
+            mode, /*first=*/0, count, effectiveType, type, effectivePtr,
+            /*indicesHoldRestarts=*/true, basevertex, instancecount,
+            baseinstance, drawID, /*countPrimitives=*/false)) {
+        return true;
     }
 
     const GLuint currentProgramNameForLegacyDraw = impl_->state->currentProgram();

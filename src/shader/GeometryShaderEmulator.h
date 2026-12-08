@@ -973,6 +973,69 @@ void applyViewportSwizzleToReplay(
     EmulatedDraw& draw,
     const std::array<std::array<std::uint8_t, 4>, 16>& codes);
 
+// GL_NV_fill_rectangle: the state fillReplayTrianglesWithRectangles reads.
+struct FillRectangleReplayOptions {
+    // The provoking vertex of each triangle of the replay is its first vertex
+    // (GL_FIRST_VERTEX_CONVENTION), else its third: the order the emulators
+    // and the vertex replay give a triangle list.
+    bool provokeFirst = false;
+    // The clip volume's near plane is z = 0 (clip control ZERO_TO_ONE), else
+    // z = -w.
+    bool depthZeroToOne = false;
+    // Depth clamping at the near or the far plane: no triangle is clipped
+    // there.
+    bool clampNear = false;
+    bool clampFar = false;
+    // The clip distances of the payload that clip (bit i: CLIP_DISTANCEi is
+    // enabled).
+    std::uint32_t clipDistanceEnabledMask = 0;
+    // Per varying float of the payload (the varying widths summed): 1 when the
+    // fragment stage takes the provoking vertex's value (flat), 2 when it
+    // interpolates it linearly in window coordinates (noperspective), 0 or 3
+    // (at the centroid) when it interpolates it with perspective correction.
+    // Empty: every varying float with perspective correction.
+    std::vector<std::uint8_t> varyingFloatInterpolation;
+};
+
+struct FillRectangleReplayStats {
+    std::size_t triangles = 0;
+    std::size_t rectangles = 0;
+    std::size_t culled = 0;
+};
+
+// GL_NV_fill_rectangle (the extension's changes to section 14.6.4 of the
+// OpenGL 4.3 compatibility profile): replaces each triangle of a GL_TRIANGLES
+// payload with the two triangles of its window-aligned bounding box, which
+// the rasterizer then fills (a sample on the box's edge follows the rule for
+// edges two triangles share). Each corner carries the triangle's plane
+// extrapolated to it: the clip coordinates and the depth, each varying
+// interpolated as the fragment stage interpolates it (barycentric weights
+// outside [0, 1]), the provoking vertex's values for the flat varyings and
+// the trailing per-primitive slots. The two triangles keep the triangle's
+// orientation, so its facing, culling and gl_FrontFacing are the triangle's.
+// A triangle that the near or far plane of the clip volume (unless depth
+// clamping holds it), w <= 0, or an enabled clip distance would clip, or
+// whose extrapolated plane cannot be drawn at a corner, is culled rather
+// than clipped (the extension's choice), as is one of no area. A rectangle
+// may reach past the sides of the clip volume: it is drawn within the
+// viewport as every primitive is. It is not clipped by the clip distances
+// (they are carried at least zero at the corners); where its extrapolated
+// depth leaves the depth range, the rasterizer clips it there. False, with
+// the payload unchanged, when the payload is not a triangle list of the
+// layout synthesisePassThroughVertexMSL reads.
+bool fillReplayTrianglesWithRectangles(EmulatedDraw& draw,
+                                       const FillRectangleReplayOptions& options,
+                                       FillRectangleReplayStats* stats = nullptr);
+
+// The interpolation of each varying float of the payload as
+// FillRectangleReplayOptions::varyingFloatInterpolation gives it: by the
+// fragment function's input of the same user location (its flat,
+// no_perspective or centroid qualifier), or, for an input the function does
+// not declare, by the interpolation the producing stage recorded (the codes
+// of EmulatedDraw::varyingInterp); integer and double varyings are flat.
+std::vector<std::uint8_t> replayVaryingFloatInterpolation(
+    const EmulatedDraw& draw, const std::string& fragmentMSL);
+
 // Post-process the fragment shader MSL that SPIRV-Cross produced
 // for a GS-emulated program so it reads the GS-supplied
 // gl_PrimitiveID override from a flat user varying instead of

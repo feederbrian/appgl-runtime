@@ -450,6 +450,16 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             return advancedBlendOk;
         }
     }
+    // GL_NV_fill_rectangle: the triangles of a program whose last vertex
+    // processing stage is its vertex shader, in the FILL_RECTANGLE_NV mode,
+    // are drawn on the CPU vertex route as their bounding rectangles.
+    if (impl_->tryFillRectangleVertexReplay(
+            mode, first, count, /*indexType=*/0, /*originalIndexType=*/0,
+            /*indices=*/nullptr, /*indicesHoldRestarts=*/false,
+            /*baseVertex=*/0, /*instanceCount=*/1, /*baseInstance=*/0,
+            drawID, /*countPrimitives=*/true)) {
+        return true;
+    }
     drawProfile.mark(GLDrawProfileBucket::ProgramResolve);
     // The draw of routeLegacyClientArrayWithGenericArrays: elements first ..
     // first + count - 1 (section 10.4) through the current program, the
@@ -4192,6 +4202,16 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             program = pipelineGeometry;
             programName = pipelineGeometryName;
         }
+    }
+
+    // GL_NV_fill_rectangle: as in drawArrays, once per instance (the
+    // primitives were counted above).
+    if (impl_->tryFillRectangleVertexReplay(
+            mode, first, count, /*indexType=*/0, /*originalIndexType=*/0,
+            /*indices=*/nullptr, /*indicesHoldRestarts=*/false,
+            /*baseVertex=*/0, instancecount, baseinstance, drawID,
+            /*countPrimitives=*/false)) {
+        return true;
     }
 
     // A compatibility context draws from the fixed-function client arrays

@@ -514,6 +514,19 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
             return true;
         }
     }
+    // GL_NV_fill_rectangle: as in drawArrays, over the indices (the
+    // primitives were counted above unless transform feedback captures).
+    if (impl_->tryFillRectangleVertexReplay(
+            drawElementsMode, /*first=*/0, drawElementsCount,
+            drawElementsIndexType, type, drawElementsIndexPtr,
+            /*indicesHoldRestarts=*/!usePrimitiveRestartIndices,
+            /*baseVertex=*/0, /*instanceCount=*/1, /*baseInstance=*/0, drawID,
+            /*countPrimitives=*/isTransformFeedbackActive() &&
+                !isTransformFeedbackPaused() &&
+                currentProgramForLegacyTf != nullptr &&
+                !currentProgramForLegacyTf->transformFeedbackVaryingNames.empty())) {
+        return true;
+    }
     if (routeLegacyClientArrayThroughTranslatedProgram) {
         const bool translated =
             impl_->encodeLegacyClientArrayTranslatedProgramDraw(

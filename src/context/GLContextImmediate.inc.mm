@@ -8523,6 +8523,91 @@ void GLContext::endImmediate() {
         return;
     }
 
+    // GL_NV_fill_rectangle: a primitive of triangles that the application's
+    // vertex shader processes, in the FILL_RECTANGLE_NV mode, is drawn as a
+    // drawing command draws it (the CPU vertex route fills each triangle's
+    // bounding rectangle, drawArrays): as for a patch above, the client
+    // vertex, colour, secondary colour and texture coordinate 0 arrays point
+    // at a copy of the vertices for that one draw. A shader that reads other
+    // attributes per vertex is refused by name: the copy does not hold them;
+    // so is a draw while a vertex array object is bound, whose arrays the
+    // drawing command would read in place of the copy.
+    {
+        const bool trianglePrimitive =
+            mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP ||
+            mode == GL_TRIANGLE_FAN || mode == GL_QUADS ||
+            mode == GL_QUAD_STRIP || mode == GL_POLYGON;
+        const GLuint rectangleProgramName = impl_->immediateDrawProgramName();
+        const GLProgramObject* rectangleProgram = rectangleProgramName != 0
+            ? impl_->objects->programs().get(rectangleProgramName)
+            : nullptr;
+        if (trianglePrimitive && impl_->state->fillRectangleRasterization() &&
+            !impl_->state->isEnabled(GL_RASTERIZER_DISCARD) &&
+            rectangleProgram != nullptr && rectangleProgram->hasExecutable() &&
+            (rectangleProgram->applicationStageBits() & GL_VERTEX_SHADER_BIT) != 0) {
+            struct RectangleVertex {
+                float position[4];
+                float color[4];
+                float texcoord[4];
+                float secondaryColor[4];
+            };
+            const bool attributesPerVertex =
+                impl_->immediate.captureGenericAttribSnapshots;
+            std::vector<RectangleVertex> rectangleVertices(captured.size());
+            for (std::size_t i = 0; i < captured.size(); ++i) {
+                std::memcpy(rectangleVertices[i].position, captured[i].position,
+                            sizeof(rectangleVertices[i].position));
+                std::memcpy(rectangleVertices[i].color, captured[i].color,
+                            sizeof(rectangleVertices[i].color));
+                std::memcpy(rectangleVertices[i].texcoord, captured[i].texcoord,
+                            sizeof(rectangleVertices[i].texcoord));
+                std::memcpy(rectangleVertices[i].secondaryColor,
+                            impl_->fixedFunctionCurrentSecondaryColor,
+                            sizeof(rectangleVertices[i].secondaryColor));
+            }
+            impl_->immediate.vertices.clear();
+            impl_->immediate.materialSnapshots.clear();
+            impl_->immediate.captureGenericAttribSnapshots = false;
+            impl_->immediate.genericAttribSnapshots.clear();
+            impl_->immediate.normalSnapshots.clear();
+            impl_->immediate.edgeFlags.clear();
+            if (attributesPerVertex) {
+                appglReportFillRectangleRefusal("immediate-program",
+                                                "attributes-per-vertex");
+                return;
+            }
+            if (impl_->state->boundVertexArray() != 0) {
+                appglReportFillRectangleRefusal("immediate-program",
+                                                "vertex-array-object-bound");
+                return;
+            }
+            const auto savedVertexArray = impl_->legacyVertexArray;
+            const auto savedColorArray = impl_->legacyColorArray;
+            const auto savedSecondaryColorArray = impl_->legacySecondaryColorArray;
+            const auto savedTexCoordArray0 = impl_->legacyTexCoordArrays[0];
+            const bool savedCompiling = impl_->displayLists.compiling;
+            const GLsizei rectangleStride =
+                static_cast<GLsizei>(sizeof(RectangleVertex));
+            impl_->legacyVertexArray = {true, 4, GL_FLOAT, rectangleStride,
+                                        rectangleVertices.front().position, 0};
+            impl_->legacyColorArray = {true, 4, GL_FLOAT, rectangleStride,
+                                       rectangleVertices.front().color, 0};
+            impl_->legacySecondaryColorArray = {true, 3, GL_FLOAT, rectangleStride,
+                                                rectangleVertices.front().secondaryColor, 0};
+            impl_->legacyTexCoordArrays[0] = {true, 4, GL_FLOAT, rectangleStride,
+                                              rectangleVertices.front().texcoord, 0};
+            impl_->displayLists.compiling = false;
+            (void)drawArrays(mode, 0,
+                             static_cast<GLsizei>(rectangleVertices.size()), 0);
+            impl_->displayLists.compiling = savedCompiling;
+            impl_->legacyVertexArray = savedVertexArray;
+            impl_->legacyColorArray = savedColorArray;
+            impl_->legacySecondaryColorArray = savedSecondaryColorArray;
+            impl_->legacyTexCoordArrays[0] = savedTexCoordArray0;
+            return;
+        }
+    }
+
     // A translated immediate draw must land after any queued clear just like
     // the fixed-function path below.
     impl_->ensureDefaultDrawableForViewportExtent();
