@@ -704,7 +704,7 @@ bool nvFillRectangleRequested();
 // null and the command returns at once if called through its exported
 // symbol, so every viewport keeps the swizzle that changes nothing. The
 // extension adds nothing to the shading language.
-// False unless APPGL_ADVERTISE_NV_VIEWPORT_SWIZZLE=1.
+// True unless APPGL_ADVERTISE_NV_VIEWPORT_SWIZZLE=0.
 bool nvViewportSwizzleRequested();
 
 // GL_EXT_texture_sRGB_decode: TEXTURE_SRGB_DECODE_EXT, a parameter of

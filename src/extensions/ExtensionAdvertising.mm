@@ -939,7 +939,7 @@ bool extWindowRectanglesRequested() {
 bool nvViewportSwizzleRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-viewport-swizzle", {},
-        {"APPGL_ADVERTISE_NV_VIEWPORT_SWIZZLE"}, false);
+        {"APPGL_ADVERTISE_NV_VIEWPORT_SWIZZLE"}, true);
     return enabled;
 }
 
