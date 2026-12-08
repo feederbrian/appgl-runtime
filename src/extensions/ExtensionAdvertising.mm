@@ -1021,6 +1021,17 @@ bool atiEnvmapBumpmapAvailable() {
     return atiEnvmapBumpmapRequested() && appglCompatProfileEnabled();
 }
 
+bool atiFragmentShaderRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ati-fragment-shader", {},
+        {"APPGL_ADVERTISE_ATI_FRAGMENT_SHADER"}, false);
+    return enabled;
+}
+
+bool atiFragmentShaderAvailable() {
+    return atiFragmentShaderRequested() && appglCompatProfileEnabled();
+}
+
 bool amdSeamlessCubemapPerTextureRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-amd-seamless-cubemap-per-texture", {},

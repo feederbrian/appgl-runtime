@@ -1601,6 +1601,112 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_ATI_envmap_bumpmap",
         ("appgl::extensions", "atiEnvmapBumpmapAvailable"),
     ),
+    # GL_ATI_fragment_shader (its New Procedures and Functions): the fragment
+    # shader objects, their definition and constants, behind the extension's
+    # own launch flag, in a context of the compatibility profile
+    # (src/extensions/ExtensionAdvertising.h).
+    (
+        "glGenFragmentShadersATI",
+        "GLuint",
+        "GLuint range",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glBindFragmentShaderATI",
+        "void",
+        "GLuint id",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glDeleteFragmentShaderATI",
+        "void",
+        "GLuint id",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glBeginFragmentShaderATI",
+        "void",
+        "void",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glEndFragmentShaderATI",
+        "void",
+        "void",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glPassTexCoordATI",
+        "void",
+        "GLuint dst, GLuint coord, GLenum swizzle",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glSampleMapATI",
+        "void",
+        "GLuint dst, GLuint interp, GLenum swizzle",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glColorFragmentOp1ATI",
+        "void",
+        "GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glColorFragmentOp2ATI",
+        "void",
+        "GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod, "
+        "GLuint arg2, GLuint arg2Rep, GLuint arg2Mod",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glColorFragmentOp3ATI",
+        "void",
+        "GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod, "
+        "GLuint arg2, GLuint arg2Rep, GLuint arg2Mod, GLuint arg3, GLuint arg3Rep, GLuint arg3Mod",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glAlphaFragmentOp1ATI",
+        "void",
+        "GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glAlphaFragmentOp2ATI",
+        "void",
+        "GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod, "
+        "GLuint arg2, GLuint arg2Rep, GLuint arg2Mod",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glAlphaFragmentOp3ATI",
+        "void",
+        "GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod, "
+        "GLuint arg2, GLuint arg2Rep, GLuint arg2Mod, GLuint arg3, GLuint arg3Rep, GLuint arg3Mod",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
+    (
+        "glSetFragmentShaderConstantATI",
+        "void",
+        "GLuint dst, const GLfloat *value",
+        "GL_ATI_fragment_shader",
+        ("appgl::extensions", "atiFragmentShaderAvailable"),
+    ),
     # GL_NV_alpha_to_coverage_dither_control (its New Procedures and
     # Functions): the dither mode of alpha to coverage, behind the
     # extension's own launch flag (src/extensions/ExtensionAdvertising.h).
@@ -2235,6 +2341,52 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_DU8DV8_ATI", "0x877A"),
     ("GL_BUMP_ENVMAP_ATI", "0x877B"),
     ("GL_BUMP_TARGET_ATI", "0x877C"),
+    # GL_ATI_fragment_shader: its enable, registers, constants, instructions,
+    # the secondary colour interpolator, the queries the text keeps for
+    # compatibility, the coordinate swizzles and the destination and argument
+    # modifier bits (the registry's block, REG_n_ATI and CON_n_ATI to n = 31).
+    ("GL_FRAGMENT_SHADER_ATI", "0x8920"),
+    *[(f"GL_REG_{n}_ATI", f"0x{0x8921 + n:04X}") for n in range(32)],
+    *[(f"GL_CON_{n}_ATI", f"0x{0x8941 + n:04X}") for n in range(32)],
+    ("GL_MOV_ATI", "0x8961"),
+    ("GL_ADD_ATI", "0x8963"),
+    ("GL_MUL_ATI", "0x8964"),
+    ("GL_SUB_ATI", "0x8965"),
+    ("GL_DOT3_ATI", "0x8966"),
+    ("GL_DOT4_ATI", "0x8967"),
+    ("GL_MAD_ATI", "0x8968"),
+    ("GL_LERP_ATI", "0x8969"),
+    ("GL_CND_ATI", "0x896A"),
+    ("GL_CND0_ATI", "0x896B"),
+    ("GL_DOT2_ADD_ATI", "0x896C"),
+    ("GL_SECONDARY_INTERPOLATOR_ATI", "0x896D"),
+    ("GL_NUM_FRAGMENT_REGISTERS_ATI", "0x896E"),
+    ("GL_NUM_FRAGMENT_CONSTANTS_ATI", "0x896F"),
+    ("GL_NUM_PASSES_ATI", "0x8970"),
+    ("GL_NUM_INSTRUCTIONS_PER_PASS_ATI", "0x8971"),
+    ("GL_NUM_INSTRUCTIONS_TOTAL_ATI", "0x8972"),
+    ("GL_NUM_INPUT_INTERPOLATOR_COMPONENTS_ATI", "0x8973"),
+    ("GL_NUM_LOOPBACK_COMPONENTS_ATI", "0x8974"),
+    ("GL_COLOR_ALPHA_PAIRING_ATI", "0x8975"),
+    ("GL_SWIZZLE_STR_ATI", "0x8976"),
+    ("GL_SWIZZLE_STQ_ATI", "0x8977"),
+    ("GL_SWIZZLE_STR_DR_ATI", "0x8978"),
+    ("GL_SWIZZLE_STQ_DQ_ATI", "0x8979"),
+    ("GL_SWIZZLE_STRQ_ATI", "0x897A"),
+    ("GL_SWIZZLE_STRQ_DQ_ATI", "0x897B"),
+    ("GL_RED_BIT_ATI", "0x00000001"),
+    ("GL_GREEN_BIT_ATI", "0x00000002"),
+    ("GL_BLUE_BIT_ATI", "0x00000004"),
+    ("GL_2X_BIT_ATI", "0x00000001"),
+    ("GL_4X_BIT_ATI", "0x00000002"),
+    ("GL_8X_BIT_ATI", "0x00000004"),
+    ("GL_HALF_BIT_ATI", "0x00000008"),
+    ("GL_QUARTER_BIT_ATI", "0x00000010"),
+    ("GL_EIGHTH_BIT_ATI", "0x00000020"),
+    ("GL_SATURATE_BIT_ATI", "0x00000040"),
+    ("GL_COMP_BIT_ATI", "0x00000002"),
+    ("GL_NEGATE_BIT_ATI", "0x00000004"),
+    ("GL_BIAS_BIT_ATI", "0x00000008"),
     # GL_NV_texture_env_combine4: the COMBINE4_NV texture function and the
     # source and operand of its fourth argument.
     ("GL_COMBINE4_NV", "0x8503"),
@@ -3449,6 +3601,11 @@ def classify_subsystem(name: str) -> str:
         "glGetObjectParameterivARB",
         "glGetInfoLogARB",
         "glGetAttachedObjectsARB",
+        # GL_ATI_fragment_shader's instructions of a fragment shader.
+        "glPassTexCoordATI",
+        "glSampleMapATI",
+        "glColorFragmentOp",
+        "glAlphaFragmentOp",
     )
     if name.startswith(shader_prefixes) or contains_any(
         "Shader",

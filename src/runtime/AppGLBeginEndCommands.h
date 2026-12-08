@@ -108,6 +108,13 @@ inline constexpr std::string_view kExecutedAtOnceCommands[] = {
     "glNamedFramebufferTexture3DEXT", "glNamedFramebufferRenderbufferEXT",
     "glGenerateTextureMipmapEXT", "glGenerateMultiTexMipmapEXT",
     "glNamedCopyBufferSubDataEXT",
+    // ATI_fragment_shader's commands but BindFragmentShaderATI and
+    // SetFragmentShaderConstantATI (its additions to section 5.4 of OpenGL
+    // 1.2.1: they are not compiled into display lists).
+    "glGenFragmentShadersATI", "glDeleteFragmentShaderATI", "glBeginFragmentShaderATI",
+    "glEndFragmentShaderATI", "glPassTexCoordATI", "glSampleMapATI",
+    "glColorFragmentOp1ATI", "glColorFragmentOp2ATI", "glColorFragmentOp3ATI",
+    "glAlphaFragmentOp1ATI", "glAlphaFragmentOp2ATI", "glAlphaFragmentOp3ATI",
 };
 
 // The name without one vendor suffix of the forms that alias a core or

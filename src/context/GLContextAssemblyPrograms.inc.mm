@@ -750,6 +750,11 @@ void GLContext::getNamedProgramStringEXT(GLuint program, GLenum target, GLenum p
 // and for these while neither extension is available (they are then names
 // the context does not know). `values` takes up to sixteen.
 bool GLContext::queryAssemblyProgramState(GLenum pname, GLdouble* values, int& count) {
+    // GL_ATI_fragment_shader's state values, answered beside these
+    // (GLContextFragmentShaderAti.inc.mm).
+    if (queryAtiFragmentShaderState(pname, values, count)) {
+        return true;
+    }
     if (!assemblyProgramsAvailable()) {
         return false;
     }

@@ -651,6 +651,12 @@ void seedBaseExtensions(RegistryState& state) {
         if (atiEnvmapBumpmapRequested()) {
             state.activeExtensions.push_back("GL_ATI_envmap_bumpmap");
         }
+        // The fragment shaders of the ATI register machine, while their flag
+        // is on: they replace the texture environment of fixed-function
+        // fragment processing.
+        if (atiFragmentShaderRequested()) {
+            state.activeExtensions.push_back("GL_ATI_fragment_shader");
+        }
         // GL_ARB_shadow and GL_EXT_shadow_funcs, each while its flag is on:
         // the depth texture comparison of the fixed-function texture
         // lookups (compatibility section 8.23.1).

@@ -7072,6 +7072,131 @@ extern "C" void APIENTRY glGetTexBumpParameterfvATI(GLenum pname, GLfloat *param
     appgl::unimplementedReturn<void>(appgl::FunctionId::glGetTexBumpParameterfvATI, "glGetTexBumpParameterfvATI");
 }
 
+extern "C" GLuint APIENTRY glGenFragmentShadersATI(GLuint range) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenFragmentShadersATI, "glGenFragmentShadersATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glGenFragmentShadersATI) {
+        return fn(range);
+    }
+    return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glGenFragmentShadersATI, "glGenFragmentShadersATI");
+}
+
+extern "C" void APIENTRY glBindFragmentShaderATI(GLuint id) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindFragmentShaderATI, "glBindFragmentShaderATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBindFragmentShaderATI) {
+        fn(id);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glBindFragmentShaderATI, "glBindFragmentShaderATI");
+}
+
+extern "C" void APIENTRY glDeleteFragmentShaderATI(GLuint id) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteFragmentShaderATI, "glDeleteFragmentShaderATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glDeleteFragmentShaderATI) {
+        fn(id);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDeleteFragmentShaderATI, "glDeleteFragmentShaderATI");
+}
+
+extern "C" void APIENTRY glBeginFragmentShaderATI(void) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBeginFragmentShaderATI, "glBeginFragmentShaderATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glBeginFragmentShaderATI) {
+        fn();
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glBeginFragmentShaderATI, "glBeginFragmentShaderATI");
+}
+
+extern "C" void APIENTRY glEndFragmentShaderATI(void) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEndFragmentShaderATI, "glEndFragmentShaderATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glEndFragmentShaderATI) {
+        fn();
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glEndFragmentShaderATI, "glEndFragmentShaderATI");
+}
+
+extern "C" void APIENTRY glPassTexCoordATI(GLuint dst, GLuint coord, GLenum swizzle) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPassTexCoordATI, "glPassTexCoordATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glPassTexCoordATI) {
+        fn(dst, coord, swizzle);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glPassTexCoordATI, "glPassTexCoordATI");
+}
+
+extern "C" void APIENTRY glSampleMapATI(GLuint dst, GLuint interp, GLenum swizzle) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSampleMapATI, "glSampleMapATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSampleMapATI) {
+        fn(dst, interp, swizzle);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glSampleMapATI, "glSampleMapATI");
+}
+
+extern "C" void APIENTRY glColorFragmentOp1ATI(GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorFragmentOp1ATI, "glColorFragmentOp1ATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glColorFragmentOp1ATI) {
+        fn(op, dst, dstMask, dstMod, arg1, arg1Rep, arg1Mod);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glColorFragmentOp1ATI, "glColorFragmentOp1ATI");
+}
+
+extern "C" void APIENTRY glColorFragmentOp2ATI(GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod, GLuint arg2, GLuint arg2Rep, GLuint arg2Mod) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorFragmentOp2ATI, "glColorFragmentOp2ATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glColorFragmentOp2ATI) {
+        fn(op, dst, dstMask, dstMod, arg1, arg1Rep, arg1Mod, arg2, arg2Rep, arg2Mod);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glColorFragmentOp2ATI, "glColorFragmentOp2ATI");
+}
+
+extern "C" void APIENTRY glColorFragmentOp3ATI(GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod, GLuint arg2, GLuint arg2Rep, GLuint arg2Mod, GLuint arg3, GLuint arg3Rep, GLuint arg3Mod) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glColorFragmentOp3ATI, "glColorFragmentOp3ATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glColorFragmentOp3ATI) {
+        fn(op, dst, dstMask, dstMod, arg1, arg1Rep, arg1Mod, arg2, arg2Rep, arg2Mod, arg3, arg3Rep, arg3Mod);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glColorFragmentOp3ATI, "glColorFragmentOp3ATI");
+}
+
+extern "C" void APIENTRY glAlphaFragmentOp1ATI(GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaFragmentOp1ATI, "glAlphaFragmentOp1ATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glAlphaFragmentOp1ATI) {
+        fn(op, dst, dstMod, arg1, arg1Rep, arg1Mod);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glAlphaFragmentOp1ATI, "glAlphaFragmentOp1ATI");
+}
+
+extern "C" void APIENTRY glAlphaFragmentOp2ATI(GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod, GLuint arg2, GLuint arg2Rep, GLuint arg2Mod) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaFragmentOp2ATI, "glAlphaFragmentOp2ATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glAlphaFragmentOp2ATI) {
+        fn(op, dst, dstMod, arg1, arg1Rep, arg1Mod, arg2, arg2Rep, arg2Mod);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glAlphaFragmentOp2ATI, "glAlphaFragmentOp2ATI");
+}
+
+extern "C" void APIENTRY glAlphaFragmentOp3ATI(GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod, GLuint arg2, GLuint arg2Rep, GLuint arg2Mod, GLuint arg3, GLuint arg3Rep, GLuint arg3Mod) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaFragmentOp3ATI, "glAlphaFragmentOp3ATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glAlphaFragmentOp3ATI) {
+        fn(op, dst, dstMod, arg1, arg1Rep, arg1Mod, arg2, arg2Rep, arg2Mod, arg3, arg3Rep, arg3Mod);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glAlphaFragmentOp3ATI, "glAlphaFragmentOp3ATI");
+}
+
+extern "C" void APIENTRY glSetFragmentShaderConstantATI(GLuint dst, const GLfloat *value) {
+    const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glSetFragmentShaderConstantATI, "glSetFragmentShaderConstantATI");
+    if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glSetFragmentShaderConstantATI) {
+        fn(dst, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glSetFragmentShaderConstantATI, "glSetFragmentShaderConstantATI");
+}
+
 extern "C" void APIENTRY glAlphaToCoverageDitherControlNV(GLenum mode) {
     const bool refused = appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glAlphaToCoverageDitherControlNV, "glAlphaToCoverageDitherControlNV");
     if (auto fn = refused ? nullptr : appgl::Runtime::shared().dispatch().glAlphaToCoverageDitherControlNV) {

@@ -17,6 +17,7 @@
 #include "../extensions/ExtensionContext.h"
 #include "../extensions/ExtensionRegistry.h"
 #include "AssemblyProgramObjects.h"
+#include "../shader/FragmentShaderAti.h"
 #include "../extensions/fp64/Fp64Module.h"
 #include "../extensions/fp64/Fp64StateBinding.h"
 #include "../extensions/fp64/Fp64Translation.h"
@@ -47199,6 +47200,9 @@ fragment float4 appgl_scaled_resolve_array_fs(
     // Set once a vertex program was drawn with the fixed-function fragment
     // stage while a texture target was enabled (one stderr note).
     bool assemblyTextureNoteGiven = false;
+    // GL_ATI_fragment_shader: the fragment shader objects of this context
+    // and the constants it binds (GLContextFragmentShaderAti.inc.mm).
+    atifs::ContextState atiFragmentShader;
 };
 
 GLContext::GLContext(void* layer, GLbitfield contextFlags,
@@ -72581,6 +72585,9 @@ bool GLContext::getnCompressedTexImage(GLenum target, GLint lod, GLsizei bufSize
 // GL_ARB_vertex_program / GL_ARB_fragment_program: the program objects.
 #include "GLContextAssemblyPrograms.inc.mm"
 #include "GLContextAssemblyDraw.inc.mm"
+
+// GL_ATI_fragment_shader: the fragment shader objects.
+#include "GLContextFragmentShaderAti.inc.mm"
 
 // Phase 3f-3: tess-emul CPU interpreter hook. Given a void* handle
 // stored in `GLBufferObject::metalBuffer`, return the CPU-visible

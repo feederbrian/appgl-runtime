@@ -93,6 +93,7 @@ set(APPGL_SOURCES
   src/runtime/AppGLImmediateMode.cpp
   src/runtime/AppGLVertexArrayEXT.cpp
   src/runtime/AppGLEnvmapBumpmap.cpp
+  src/runtime/AppGLFragmentShaderATI.cpp
   src/caps/GLCapabilities.mm
   src/context/GLContext.mm
   src/context/GLContextTextureHelpers.mm
@@ -119,6 +120,7 @@ set(APPGL_SOURCES
   src/objects/GLObjectStore.cpp
   src/shader/AssemblyProgramLowering.cpp
   src/shader/AssemblyProgramParser.cpp
+  src/shader/FragmentShaderAti.cpp
   src/shader/CompatShaderRewrite.cpp
   src/shader/GeometryShaderEmulator.cpp
   src/shader/GlslDeclaredVersion.cpp

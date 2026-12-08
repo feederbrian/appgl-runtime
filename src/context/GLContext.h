@@ -1745,7 +1745,27 @@ public:
     // available.
     const GLubyte* assemblyProgramErrorString() const;
 
+    // GL_ATI_fragment_shader: the fragment shader objects, their definition
+    // and constants (GLContextFragmentShaderAti.inc.mm), reached while the
+    // extension is available. fragmentOperationAti is ColorFragmentOp[1..3]ATI
+    // (alpha false) and AlphaFragmentOp[1..3]ATI: `count` arguments, each the
+    // three values source, replication and modifiers, in `arguments`.
+    GLuint genFragmentShadersAti(GLuint range);
+    void bindFragmentShaderAti(GLuint id);
+    void deleteFragmentShaderAti(GLuint id);
+    void beginFragmentShaderAti();
+    void endFragmentShaderAti();
+    void passTexCoordAti(GLuint dst, GLuint coord, GLenum swizzle);
+    void sampleMapAti(GLuint dst, GLuint interp, GLenum swizzle);
+    void fragmentOperationAti(bool alpha, int count, GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod,
+                              const GLuint* arguments);
+    void setFragmentShaderConstantAti(GLuint dst, const GLfloat* value);
+
 private:
+    // FRAGMENT_SHADER_ATI and the extension's fixed state values for the Get
+    // commands (queryAssemblyProgramState asks it first): false for any other
+    // pname and while the extension is not available.
+    bool queryAtiFragmentShaderState(GLenum pname, GLdouble* values, int& count);
     GLProgramObject* validateProgramUniformTarget(GLuint program);
     AssemblyProgramTarget* assemblyTarget(GLenum target);
     AssemblyProgramObject* assemblyBoundObject(GLenum target);

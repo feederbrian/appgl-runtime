@@ -677,6 +677,10 @@ bool isValidEnableCap(GLenum cap) {
         case 0x8804:  // FRAGMENT_PROGRAM_ARB
             return appglCompatProfileEnabled() &&
                    extensions::arbFragmentProgramRequested();
+        // ATI_fragment_shader: FRAGMENT_SHADER_ATI, the fragment shader mode,
+        // initially disabled, while the extension is available.
+        case 0x8920:  // FRAGMENT_SHADER_ATI
+            return extensions::atiFragmentShaderAvailable();
         // INTEL_blackhole_render: BLACKHOLE_RENDER_INTEL, initially
         // disabled, while the extension is advertised.
         case 0x83FC:  // BLACKHOLE_RENDER_INTEL

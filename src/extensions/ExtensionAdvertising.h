@@ -508,6 +508,28 @@ bool extTextureLodBiasRequested();
 bool atiEnvmapBumpmapRequested();
 bool atiEnvmapBumpmapAvailable();
 
+// GL_ATI_fragment_shader: fragment shaders of a register machine of one or
+// two passes (the extension's section 3.8.11). GenFragmentShadersATI,
+// BindFragmentShaderATI and DeleteFragmentShaderATI manage the shader
+// objects; BeginFragmentShaderATI and EndFragmentShaderATI enclose a
+// definition of PassTexCoordATI, SampleMapATI, ColorFragmentOp[1..3]ATI and
+// AlphaFragmentOp[1..3]ATI instructions with every error of the text;
+// SetFragmentShaderConstantATI sets a constant of the context or, inside a
+// definition, of the shader; FRAGMENT_SHADER_ATI is an enable and a state
+// value, and the queries the text keeps for compatibility (six registers,
+// eight constants, two passes, eight instructions a pass, sixteen in all,
+// three interpolator and loopback components, colour and alpha paired)
+// answer the Get commands. atiFragmentShaderAvailable() is true while the
+// flag is on in a context of the compatibility profile; while it is false
+// the name is not advertised, its shading-language macro is undefined and
+// its directive unknown, appglGetProcAddress resolves the fourteen commands
+// to null, each returns at once if called through its exported symbol, and
+// Enable, Disable, IsEnabled and the Get commands refuse the extension's
+// state values with INVALID_ENUM.
+// False unless APPGL_ADVERTISE_ATI_FRAGMENT_SHADER=1.
+bool atiFragmentShaderRequested();
+bool atiFragmentShaderAvailable();
+
 // GL_AMD_seamless_cubemap_per_texture: TEXTURE_CUBE_MAP_SEAMLESS as a
 // parameter of cube map textures and of sampler objects, with which the
 // lookups of a cube map are seamless while the global enable of the same

@@ -7127,6 +7127,132 @@
       "notes": ""
     },
     {
+      "name": "glGenFragmentShadersATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glBindFragmentShaderATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glDeleteFragmentShaderATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glBeginFragmentShaderATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glEndFragmentShaderATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glPassTexCoordATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glSampleMapATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glColorFragmentOp1ATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glColorFragmentOp2ATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glColorFragmentOp3ATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glAlphaFragmentOp1ATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glAlphaFragmentOp2ATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glAlphaFragmentOp3ATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glSetFragmentShaderConstantATI",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ATI_fragment_shader",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glAlphaToCoverageDitherControlNV",
       "subsystem": "context and state",
       "introducedVersion": "GL_NV_alpha_to_coverage_dither_control",

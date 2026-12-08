@@ -1187,6 +1187,40 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "GL_ATI_envmap_bumpmap command.");
     }
 
+    // GL_ATI_fragment_shader. appglGetProcAddress resolves its fourteen
+    // commands only while the extension is available
+    // (extensions::atiFragmentShaderAvailable).
+    dispatch.glGenFragmentShadersATI = &impl::glGenFragmentShadersATI;
+    dispatch.glBindFragmentShaderATI = &impl::glBindFragmentShaderATI;
+    dispatch.glDeleteFragmentShaderATI = &impl::glDeleteFragmentShaderATI;
+    dispatch.glBeginFragmentShaderATI = &impl::glBeginFragmentShaderATI;
+    dispatch.glEndFragmentShaderATI = &impl::glEndFragmentShaderATI;
+    dispatch.glPassTexCoordATI = &impl::glPassTexCoordATI;
+    dispatch.glSampleMapATI = &impl::glSampleMapATI;
+    dispatch.glColorFragmentOp1ATI = &impl::glColorFragmentOp1ATI;
+    dispatch.glColorFragmentOp2ATI = &impl::glColorFragmentOp2ATI;
+    dispatch.glColorFragmentOp3ATI = &impl::glColorFragmentOp3ATI;
+    dispatch.glAlphaFragmentOp1ATI = &impl::glAlphaFragmentOp1ATI;
+    dispatch.glAlphaFragmentOp2ATI = &impl::glAlphaFragmentOp2ATI;
+    dispatch.glAlphaFragmentOp3ATI = &impl::glAlphaFragmentOp3ATI;
+    dispatch.glSetFragmentShaderConstantATI = &impl::glSetFragmentShaderConstantATI;
+    for (auto id : {FunctionId::glGenFragmentShadersATI,
+                    FunctionId::glBindFragmentShaderATI,
+                    FunctionId::glDeleteFragmentShaderATI,
+                    FunctionId::glBeginFragmentShaderATI,
+                    FunctionId::glEndFragmentShaderATI,
+                    FunctionId::glPassTexCoordATI,
+                    FunctionId::glSampleMapATI,
+                    FunctionId::glColorFragmentOp1ATI,
+                    FunctionId::glColorFragmentOp2ATI,
+                    FunctionId::glColorFragmentOp3ATI,
+                    FunctionId::glAlphaFragmentOp1ATI,
+                    FunctionId::glAlphaFragmentOp2ATI,
+                    FunctionId::glAlphaFragmentOp3ATI,
+                    FunctionId::glSetFragmentShaderConstantATI}) {
+        coverage.markImplemented(id, "GL_ATI_fragment_shader command.");
+    }
+
     // GL_NV_alpha_to_coverage_dither_control. appglGetProcAddress resolves
     // its command only while the extension is requested at launch
     // (extensions::nvAlphaToCoverageDitherControlRequested).

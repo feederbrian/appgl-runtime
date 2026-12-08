@@ -673,6 +673,28 @@ void APIENTRY glTexBumpParameterivATI(GLenum pname, const GLint* param);
 void APIENTRY glTexBumpParameterfvATI(GLenum pname, const GLfloat* param);
 void APIENTRY glGetTexBumpParameterivATI(GLenum pname, GLint* param);
 void APIENTRY glGetTexBumpParameterfvATI(GLenum pname, GLfloat* param);
+// GL_ATI_fragment_shader (14 functions; AppGLFragmentShaderATI.cpp)
+GLuint APIENTRY glGenFragmentShadersATI(GLuint range);
+void APIENTRY glBindFragmentShaderATI(GLuint id);
+void APIENTRY glDeleteFragmentShaderATI(GLuint id);
+void APIENTRY glBeginFragmentShaderATI();
+void APIENTRY glEndFragmentShaderATI();
+void APIENTRY glPassTexCoordATI(GLuint dst, GLuint coord, GLenum swizzle);
+void APIENTRY glSampleMapATI(GLuint dst, GLuint interp, GLenum swizzle);
+void APIENTRY glColorFragmentOp1ATI(GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep,
+                                    GLuint arg1Mod);
+void APIENTRY glColorFragmentOp2ATI(GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep,
+                                    GLuint arg1Mod, GLuint arg2, GLuint arg2Rep, GLuint arg2Mod);
+void APIENTRY glColorFragmentOp3ATI(GLenum op, GLuint dst, GLuint dstMask, GLuint dstMod, GLuint arg1, GLuint arg1Rep,
+                                    GLuint arg1Mod, GLuint arg2, GLuint arg2Rep, GLuint arg2Mod, GLuint arg3,
+                                    GLuint arg3Rep, GLuint arg3Mod);
+void APIENTRY glAlphaFragmentOp1ATI(GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod);
+void APIENTRY glAlphaFragmentOp2ATI(GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod,
+                                    GLuint arg2, GLuint arg2Rep, GLuint arg2Mod);
+void APIENTRY glAlphaFragmentOp3ATI(GLenum op, GLuint dst, GLuint dstMod, GLuint arg1, GLuint arg1Rep, GLuint arg1Mod,
+                                    GLuint arg2, GLuint arg2Rep, GLuint arg2Mod, GLuint arg3, GLuint arg3Rep,
+                                    GLuint arg3Mod);
+void APIENTRY glSetFragmentShaderConstantATI(GLuint dst, const GLfloat* value);
 // GL_ARB_sample_locations (3 functions)
 void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat* v);
 void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat* v);
