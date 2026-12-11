@@ -67774,7 +67774,14 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
         const bool traceConservative = std::getenv("APPGL_TRACE_CONSERVATIVE") != nullptr;
         std::string why;
         appgl::EmulatedDraw expanded;
-        if (appgl::rewriteFragmentMSLForConservativeRasterization(
+        // The expansion is one geometry drawn for every sample of a pixel; a
+        // draw framebuffer whose sample count the device does not store is
+        // drawn by a route of its own, which the expansion does not know.
+        const GLsizei conservativeSamples = drawFramebufferSamples();
+        if (conservativeSamples > 1 && device != nil &&
+            ![device supportsTextureSampleCount:static_cast<NSUInteger>(conservativeSamples)]) {
+            why = "sample-count-not-stored";
+        } else if (appgl::rewriteFragmentMSLForConservativeRasterization(
                 program.fragmentMSL, raster.coverageMode).empty()) {
             why = "fragment-form";
         } else {
@@ -68601,10 +68608,24 @@ bool GLContext::Impl::encodeConservativeVertexReplay(GLProgramObject& program,
     // CPU first, its writes would be made twice by a draw the replay then
     // hands back. The stages of a program pipeline keep theirs.
     if (state->currentProgram() == 0) return decline("program-pipeline");
+    {
+        const GLsizei samples = drawFramebufferSamples();
+        if (samples > 1 && device != nil &&
+            ![device supportsTextureSampleCount:static_cast<NSUInteger>(samples)]) {
+            return decline("sample-count-not-stored");
+        }
+    }
     if (program.vertexSpirv.empty() || program.fragmentMSL.empty()) return decline("no-stages");
     if (program.gsPresent || program.hasTessellation) return decline("geometry-or-tessellation");
     if (program.needsCullDistancePrepass) return decline("cull-distance");
     if (program.vertexReflection.writesBuffersOrImages) return decline("vertex-stage-side-effects");
+    // A vertex stage that writes gl_ViewportMask[] is drawn once for each
+    // viewport it selects by its own text, which the replay does not carry
+    // (encodeEmulatedGsDraw hands such a draw back): its route draws it.
+    if (program.vertexMslWritesViewportArrayIndex &&
+        viewportBroadcastCopyBufferSlot(&program.vertexMSL) >= 0) {
+        return decline("viewport-mask");
+    }
     if (transformFeedbackActive || state->isEnabled(GL_RASTERIZER_DISCARD)) {
         return decline("transform-feedback-or-discard");
     }
