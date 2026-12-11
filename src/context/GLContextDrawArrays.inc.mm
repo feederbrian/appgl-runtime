@@ -38,6 +38,10 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    if (conservativeRasterizationRefusesDraw(mode)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // GL 4.6 §2.3.3 — conditional render predicate. Skipped draws
     // do not advance query counters.
     if (impl_->shouldSkipDrawForConditionalRender()) {
@@ -4131,6 +4135,10 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         return true;
     }
     if (!impl_->state->validateForDraw()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (conservativeRasterizationRefusesDraw(mode)) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }

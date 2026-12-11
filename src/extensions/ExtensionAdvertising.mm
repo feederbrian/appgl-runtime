@@ -1168,6 +1168,13 @@ bool intelBlackholeRenderRequested() {
     return enabled;
 }
 
+bool intelConservativeRasterizationRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-intel-conservative-rasterization", {},
+        {"APPGL_ADVERTISE_INTEL_CONSERVATIVE_RASTERIZATION"}, false);
+    return enabled;
+}
+
 bool arbRobustnessRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-robustness", {},

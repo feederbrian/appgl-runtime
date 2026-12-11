@@ -7647,6 +7647,13 @@ void GLContext::beginImmediate(GLenum mode) {
         pushError(GL_INVALID_OPERATION);
         return;
     }
+    // GL_INTEL_conservative_rasterization: a Begin of a mode the enabled
+    // conservative rasterization refuses (section 14.6.4) fails the same way.
+    if (!(impl_->displayLists.compiling && !impl_->displayLists.replaying) &&
+        conservativeRasterizationRefusesDraw(mode)) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
     // With a program mode enabled the primitive is drawn by the bound
     // programs: Begin generates INVALID_OPERATION for an invalid one and does
     // not start a primitive. The program's inputs are taken per vertex as a

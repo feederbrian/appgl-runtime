@@ -685,6 +685,10 @@ bool isValidEnableCap(GLenum cap) {
         // disabled, while the extension is advertised.
         case 0x83FC:  // BLACKHOLE_RENDER_INTEL
             return extensions::intelBlackholeRenderRequested();
+        // INTEL_conservative_rasterization: CONSERVATIVE_RASTERIZATION_INTEL,
+        // initially disabled, while the extension is advertised.
+        case 0x83FE:  // CONSERVATIVE_RASTERIZATION_INTEL
+            return extensions::intelConservativeRasterizationRequested();
         // AMD_depth_clamp_separate: depth clamping at the near and at the
         // far plane, initially disabled, while the extension is advertised.
         case 0x901E:  // DEPTH_CLAMP_NEAR_AMD

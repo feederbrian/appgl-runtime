@@ -392,6 +392,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (intelBlackholeRenderRequested()) {
         appendExtensionIfMissing(state, "GL_INTEL_blackhole_render");
     }
+    // GL_INTEL_conservative_rasterization, in either profile, while its flag
+    // is on; the shading-language macro and directive follow the name.
+    if (intelConservativeRasterizationRequested()) {
+        appendExtensionIfMissing(state, "GL_INTEL_conservative_rasterization");
+    }
     // GL_ARB_pipeline_statistics_query, in either profile, while its flag is
     // on: the name of the pipeline statistics query targets, which are core.
     if (arbPipelineStatisticsQueryRequested()) {

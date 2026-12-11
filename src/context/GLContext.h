@@ -883,6 +883,11 @@ public:
     // mesh programs and no vertex program: neither has a vertex stage, and the
     // command draws nothing (GL 4.6 section 7.3: results undefined, no error).
     bool classicDrawRefusedForMeshPipeline(const char* command);
+    // GL_INTEL_conservative_rasterization, section 14.6.4: true when
+    // CONSERVATIVE_RASTERIZATION_INTEL is enabled and a drawing command of
+    // `mode` must generate INVALID_OPERATION: a mode that is not a triangle
+    // mode, or a polygon mode other than FILL for either face.
+    bool conservativeRasterizationRefusesDraw(GLenum mode) const;
     // Common validation for the two IndirectCount entries — checks
     // drawcount alignment, PARAMETER_BUFFER binding, and buffer-size
     // bounds. Returns false (with pushError) on any violation.

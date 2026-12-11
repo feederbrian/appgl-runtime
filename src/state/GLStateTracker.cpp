@@ -1,6 +1,7 @@
 #include "GLStateTracker.h"
 
 #include "MetalVertexDescriptorBuilder.h"
+#include "../extensions/ExtensionAdvertising.h"
 #include "../objects/GLObjectStore.h"
 #include "../runtime/AppGLProfile.h"
 
@@ -315,6 +316,15 @@ bool queryValue(
         case GL_TEXTURE_2D:
         case GL_TEXTURE_3D:
         case GL_TEXTURE_CUBE_MAP:
+            writeBooleanScalar(out, enabled(pname));
+            return true;
+        // GL_INTEL_conservative_rasterization: the capability answers the
+        // simple queries while the extension is advertised (the only time
+        // it can be enabled); otherwise the name is unknown.
+        case 0x83FE:  // CONSERVATIVE_RASTERIZATION_INTEL
+            if (!extensions::intelConservativeRasterizationRequested()) {
+                return false;
+            }
             writeBooleanScalar(out, enabled(pname));
             return true;
         case GL_BLEND_SRC:

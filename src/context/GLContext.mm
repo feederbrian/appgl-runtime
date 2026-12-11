@@ -69879,6 +69879,37 @@ static bool isValidDrawMode(GLenum mode) {
     }
 }
 
+// GL_INTEL_conservative_rasterization, section 14.6.4: "The conservative
+// rasterization option applies only to polygons with PolygonMode state set
+// to FILL. Draw requests for polygons with different PolygonMode setting or
+// for other primitive types (points/lines) generate INVALID_OPERATION
+// error." A polygon mode other than FILL refuses every mode; with FILL the
+// triangle modes (and the polygon modes of the compatibility profile) draw,
+// and points, lines and patches are refused. The capability can be enabled
+// only while the extension is advertised.
+bool GLContext::conservativeRasterizationRefusesDraw(GLenum mode) const {
+    if (!impl_->state->isEnabled(0x83FE)) {  // CONSERVATIVE_RASTERIZATION_INTEL
+        return false;
+    }
+    const GLRasterState& raster = impl_->state->rasterState();
+    if (raster.polygonModeFront != GL_FILL || raster.polygonModeBack != GL_FILL) {
+        return true;
+    }
+    switch (mode) {
+        case GL_TRIANGLES:
+        case GL_TRIANGLE_STRIP:
+        case GL_TRIANGLE_FAN:
+        case GL_TRIANGLES_ADJACENCY:
+        case GL_TRIANGLE_STRIP_ADJACENCY:
+        case GL_QUADS:
+        case GL_QUAD_STRIP:
+        case GL_POLYGON:
+            return false;
+        default:
+            return true;
+    }
+}
+
 // Decomposes strips, fans, loops, quads and polygons for transform-feedback
 // capture. The order within a primitive is the provoking-vertex order the
 // rasteriser uses for the same draw (GL 4.6 table 13.2; `provokeFirst` for

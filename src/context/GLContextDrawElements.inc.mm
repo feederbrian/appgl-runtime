@@ -29,6 +29,10 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    if (conservativeRasterizationRefusesDraw(mode)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // GL 4.6 §2.3.3 — conditional render predicate.
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;

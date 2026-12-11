@@ -476,6 +476,10 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    if (conservativeRasterizationRefusesDraw(mode)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // GL 4.6 §2.3.3 — conditional render predicate.
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
@@ -1300,6 +1304,10 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
         return false;
     }
     if (!impl_->state->validateForDraw()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (conservativeRasterizationRefusesDraw(mode)) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
