@@ -4,7 +4,9 @@
 #include "MetalCommandSubmission.h"
 #include "MetalShaderLanguage.h"
 #include "SampleCountEmulation.h"
+#include "SampleCountEmulationMsl.h"
 
+#include "../caps/GLCapabilities.h"
 #include "../extensions/ExtensionContext.h"
 #include "../extensions/ExtensionRegistry.h"
 #include "../objects/GLObjectStore.h"
@@ -10698,9 +10700,18 @@ static std::string appglPostDepthStencilCoverage(const std::string& msl)
 // unchanged, with `rewritten` false, for a function without a four-component
 // floating-point output at colour number zero, a sample mask output or a
 // return of its outputs.
+//
+// With `dither` the threshold varies from pixel to pixel instead, in a 4 x 4
+// ordered pattern of sixteenths of a sample (the dithering
+// ALPHA_TO_COVERAGE_DITHER_ENABLE_NV allows): an alpha that is a whole number
+// of samples still covers exactly that number at every pixel. The function
+// reads its window position for it ([[position]], added when it has none);
+// one that holds the position elsewhere than in its parameters takes the
+// rounded form.
 static std::string rewriteFragmentMSLForAlphaCoverageMask(const std::string& fsMsl,
                                                           NSUInteger sampleCount,
-                                                          bool* rewritten)
+                                                          bool* rewritten,
+                                                          bool dither = false)
 {
     if (rewritten != nullptr) {
         *rewritten = false;
@@ -10780,8 +10791,40 @@ static std::string rewriteFragmentMSLForAlphaCoverageMask(const std::string& fsM
     if (bodyOpen == std::string::npos || bodyClose == std::string::npos) {
         return fsMsl;
     }
+    // The dithered form's window position: the function's [[position]]
+    // parameter, or one added.
+    std::string ditherPosition;
+    bool addPosition = false;
+    if (dither) {
+        const std::size_t positionAttr = working.find("[[position]]", openParen);
+        if (positionAttr != std::string::npos && positionAttr < closeParen) {
+            std::size_t nameEnd = positionAttr;
+            while (nameEnd > openParen &&
+                   std::isspace(static_cast<unsigned char>(working[nameEnd - 1]))) {
+                --nameEnd;
+            }
+            std::size_t nameBegin = nameEnd;
+            while (nameBegin > openParen && appglMslIdentifierChar(working[nameBegin - 1])) {
+                --nameBegin;
+            }
+            std::size_t typeEnd = nameBegin;
+            while (typeEnd > openParen &&
+                   std::isspace(static_cast<unsigned char>(working[typeEnd - 1]))) {
+                --typeEnd;
+            }
+            if (nameBegin < nameEnd && typeEnd >= openParen + 6 &&
+                working.compare(typeEnd - 6, 6, "float4") == 0) {
+                ditherPosition = working.substr(nameBegin, nameEnd - nameBegin);
+            }
+        } else if (working.find("[[position") == std::string::npos) {
+            ditherPosition = "_appglAlphaCoveragePosition";
+            addPosition = true;
+        }
+    }
+    const bool dithered = !ditherPosition.empty();
     const std::string statement = "out." + maskName +
-        " &= _appglAlphaCoverageMask(float(out." + colorName + ".w));\n    ";
+        " &= _appglAlphaCoverageMask(float(out." + colorName + ".w)" +
+        (dithered ? ", " + ditherPosition + ".xy" : std::string()) + ");\n    ";
     static constexpr const char kReturn[] = "return out;";
     static constexpr std::size_t kReturnLength = sizeof(kReturn) - 1;
     std::size_t returns = 0;
@@ -10800,16 +10843,33 @@ static std::string rewriteFragmentMSLForAlphaCoverageMask(const std::string& fsM
     if (returns == 0) {
         return fsMsl;
     }
-    std::string helper =
-        "static inline uint _appglAlphaCoverageMask(float alpha)\n"
-        "{\n"
-        "    const uint samples = ";
+    std::string helper = dithered
+        ? "constant float _appglAlphaCoverageOrder[16] = {0.0f, 8.0f, 2.0f, 10.0f, 12.0f, 4.0f, "
+          "14.0f, 6.0f, 3.0f, 11.0f, 1.0f, 9.0f, 15.0f, 7.0f, 13.0f, 5.0f};\n"
+          "static inline uint _appglAlphaCoverageMask(float alpha, float2 pixel)\n"
+          "{\n"
+          "    const uint samples = "
+        : "static inline uint _appglAlphaCoverageMask(float alpha)\n"
+          "{\n"
+          "    const uint samples = ";
     helper.append(std::to_string(static_cast<unsigned long>(sampleCount)));
-    helper.append(
-        "u;\n"
-        "    const uint covered = min(uint(clamp(alpha, 0.0f, 1.0f) * float(samples) + 0.5f), samples);\n"
-        "    return covered >= 32u ? 0xFFFFFFFFu : ((1u << covered) - 1u);\n"
-        "}\n");
+    helper.append(dithered
+        ? "u;\n"
+          "    const uint2 cell = uint2(pixel) & 3u;\n"
+          "    const float threshold = (_appglAlphaCoverageOrder[cell.y * 4u + cell.x] + 0.5f) / 16.0f;\n"
+          "    const uint covered = min(uint(clamp(alpha, 0.0f, 1.0f) * float(samples) + threshold), samples);\n"
+          "    return covered >= 32u ? 0xFFFFFFFFu : ((1u << covered) - 1u);\n"
+          "}\n"
+        : "u;\n"
+          "    const uint covered = min(uint(clamp(alpha, 0.0f, 1.0f) * float(samples) + 0.5f), samples);\n"
+          "    return covered >= 32u ? 0xFFFFFFFFu : ((1u << covered) - 1u);\n"
+          "}\n");
+    if (addPosition) {
+        const std::string parameter = ", float4 " + ditherPosition + " [[position]]";
+        const bool noParameters =
+            working.find_first_not_of(" \t\r\n", openParen + 6) == closeParen;
+        working.insert(closeParen, noParameters ? parameter.substr(2) : parameter);
+    }
     const std::size_t lineEnd = working.find('\n', usingPos);
     working.insert(lineEnd == std::string::npos ? working.size() : lineEnd + 1,
                    helper);
@@ -14726,6 +14786,10 @@ struct MetalFrameGraph::Impl {
             }
         }
         dummyColorTextureCache.clear();
+        for (const AttachmentlessEmulatedStandIn& kept : attachmentlessEmulatedStandIns) {
+            releaseOwnedMetalResource(kept.texture);
+        }
+        attachmentlessEmulatedStandIns.clear();
     }
 
     void releaseDepthStencilTexture() {
@@ -15314,6 +15378,47 @@ struct MetalFrameGraph::Impl {
     // options, which would select another form of the stored data, have no
     // effect on Apple silicon), so a later pass, copy or read at other
     // positions reads the values drawn.
+    // A pass that attaches an image of an emulated sample count samples each
+    // slice at the H positions of the image's pattern, with every slice drawn
+    // moved by its own offset (SampleCountEmulation.h): the GL sample
+    // positions are those, moved. False, with nothing set, for a pass that
+    // attaches no such image.
+    bool applyEmulatedPassSamplePositions(MTLRenderPassDescriptor* pass) {
+        if (!sample_emulation::anyEmulatedImage() ||
+            !device.programmableSamplePositionsSupported) {
+            return false;
+        }
+        sample_emulation::ImageLayout layout;
+        bool found = false;
+        for (NSUInteger i = 0; i < 8 && !found; ++i) {
+            id<MTLTexture> image = pass.colorAttachments[i].texture;
+            found = image != nil &&
+                    sample_emulation::imageLayout((__bridge void*)image, &layout);
+        }
+        if (!found && pass.depthAttachment.texture != nil) {
+            found = sample_emulation::imageLayout(
+                (__bridge void*)pass.depthAttachment.texture, &layout);
+        }
+        if (!found && pass.stencilAttachment.texture != nil) {
+            found = sample_emulation::imageLayout(
+                (__bridge void*)pass.stencilAttachment.texture, &layout);
+        }
+        const sample_emulation::SamplePattern* pattern =
+            found ? sample_emulation::samplePatternById(layout.pattern) : nullptr;
+        if (pattern == nullptr || pattern->hostSamples < 2 ||
+            pattern->hostSamples > 8) {
+            return false;
+        }
+        MTLSamplePosition positions[8];
+        for (std::uint32_t j = 0; j < pattern->hostSamples; ++j) {
+            positions[j] = MTLSamplePositionMake(
+                static_cast<float>(pattern->programmed[2 * j]) / 16.0f,
+                static_cast<float>(pattern->programmed[2 * j + 1]) / 16.0f);
+        }
+        [pass setSamplePositions:positions count:pattern->hostSamples];
+        return true;
+    }
+
     struct PassSampleLocations {
         DrawSampleLocations locations;
         bool windowOrder = false;
@@ -15325,6 +15430,10 @@ struct MetalFrameGraph::Impl {
     void applyPassSampleLocations(MTLRenderPassDescriptor* pass,
                                   const PassSampleLocations& wanted,
                                   bool msRasterizationEnabled) {
+        if (msRasterizationEnabled && wanted.locations.samples == 0 &&
+            applyEmulatedPassSamplePositions(pass)) {
+            return;
+        }
         if ((msRasterizationEnabled && wanted.locations.samples == 0) ||
             !device.programmableSamplePositionsSupported) {
             return;
@@ -16591,6 +16700,252 @@ struct MetalFrameGraph::Impl {
         return true;
     }
 
+    // ---- A draw into images of an emulated sample count ----
+    //
+    // A multisample image of a sample count the device does not store keeps
+    // each GL layer as K slices of the device's count (SampleCountEmulation.h).
+    // A translated draw into such images draws every slice: in one layered
+    // pass where each draw is drawn K times as instances, instance k into
+    // slice k with its geometry moved by minus the slice's offset (the
+    // vertex and fragment variants of SampleCountEmulationMsl.h). Every
+    // attachment of such a draw has the same layout: GL makes a framebuffer
+    // whose attachments differ in sample count incomplete (GL 4.6 core
+    // section 9.4.2). A draw this route cannot give every slice is refused
+    // and reported (noteRefusedRoute), never drawn into some slices only.
+    struct EmulatedDrawTargets {
+        bool emulated = false;
+        const char* refusal = nullptr;
+        sample_emulation::ImageLayout layout;
+        const sample_emulation::SamplePattern* pattern = nullptr;
+        std::array<void*, 11> images{};
+        std::size_t imageCount = 0;
+        // The GL layers a draw writes: those its vertex stage selects in a
+        // layered attachment (0 to the last it emits, as a pass of stored
+        // images draws them), else the one layer the attachment has.
+        std::uint32_t glLayers = 1;
+        bool selectsLayer = false;
+
+        sample_emulation::DrawForm form(bool layered,
+                                        bool multisampleRasterization) const {
+            sample_emulation::DrawForm drawForm;
+            drawForm.selectsLayer = selectsLayer;
+            drawForm.samples = layout.samples;
+            drawForm.hostSamples = layout.hostSamples;
+            drawForm.layers = layout.layers;
+            drawForm.pattern = pattern;
+            drawForm.layered = layered;
+            drawForm.multisampleRasterization = multisampleRasterization;
+            return drawForm;
+        }
+    };
+
+    // `attachmentlessStandIn`: the stand-in of a framebuffer without images
+    // at an emulated count (attachmentlessEmulatedStandIn), or nullptr.
+    static EmulatedDrawTargets emulatedDrawTargets(const TranslatedDrawInfo& info,
+                                                   void* attachmentlessStandIn = nullptr) {
+        EmulatedDrawTargets targets;
+        if (!sample_emulation::anyEmulatedImage()) {
+            return targets;
+        }
+        bool nativeImage = false;
+        auto add = [&](void* image) {
+            if (image == nullptr) {
+                return;
+            }
+            sample_emulation::ImageLayout layout;
+            if (!sample_emulation::imageLayout(image, &layout)) {
+                nativeImage = true;
+                return;
+            }
+            if (!targets.emulated) {
+                targets.emulated = true;
+                targets.layout = layout;
+            } else if (layout.samples != targets.layout.samples ||
+                       layout.hostSamples != targets.layout.hostSamples ||
+                       layout.layers != targets.layout.layers ||
+                       layout.pattern != targets.layout.pattern) {
+                targets.refusal = "translated draw into images of two layouts";
+            }
+            for (std::size_t i = 0; i < targets.imageCount; ++i) {
+                if (targets.images[i] == image) {
+                    return;
+                }
+            }
+            if (targets.imageCount < targets.images.size()) {
+                targets.images[targets.imageCount++] = image;
+            }
+        };
+        add(attachmentlessStandIn);
+        add(info.fboColorTexture);
+        for (void* image : info.fboAdditionalColorTextures) {
+            add(image);
+        }
+        add(info.fboDepthStencilTexture);
+        add(info.fboStencilTexture);
+        if (!targets.emulated) {
+            return targets;
+        }
+        targets.pattern = sample_emulation::samplePatternById(targets.layout.pattern);
+        if (info.fboColorArrayLength > 0 && info.vertexMSL != nullptr &&
+            info.vertexMSL->find("[[render_target_array_index]]") !=
+                std::string::npos) {
+            targets.selectsLayer = true;
+            targets.glLayers = info.maxEmittedLayer > 0
+                ? std::min<std::uint32_t>(info.maxEmittedLayer + 1u,
+                                          info.fboColorArrayLength)
+                : info.fboColorArrayLength;
+        }
+        if (nativeImage && targets.refusal == nullptr) {
+            targets.refusal = "translated draw into emulated and stored images";
+        }
+        if (targets.pattern == nullptr || targets.layout.layers < 2 ||
+            targets.layout.hostSamples < 2) {
+            targets.refusal = "translated draw without a sample pattern";
+        }
+        return targets;
+    }
+
+    // Why the layered route cannot draw a draw into emulated images, or
+    // nullptr. A function that reads the depth or stencil buffer (and the
+    // depth bounds test) reads mirrors of one slice; a post-depth coverage
+    // input is tested against a stencil copy of one slice; a vertex stage
+    // that selects a viewport or a view, and a shading rate map, are layer
+    // state the layered pass already uses.
+    static const char* emulatedDrawRefusal(const TranslatedDrawInfo& info,
+                                           const EmulatedDrawTargets& targets) {
+        if (targets.refusal != nullptr) {
+            return targets.refusal;
+        }
+        if (info.vertexMslWritesViewportArrayIndex) {
+            return "translated draw selecting a viewport";
+        }
+        if ((info.vertexMSL != nullptr &&
+             info.vertexMSL->find("spvViewMask") != std::string::npos) ||
+            (info.fragmentMSL != nullptr &&
+             info.fragmentMSL->find("spvViewMask") != std::string::npos)) {
+            return "translated draw of several views";
+        }
+        if (info.fragmentShadingRate != GL_SHADING_RATE_1X1_PIXELS_EXT) {
+            return "translated draw at a fragment shading rate";
+        }
+        if (info.rasterizerDiscard) {
+            return nullptr;
+        }
+        const bool fragmentStage =
+            info.fragmentMSL != nullptr && !info.fragmentMSL->empty();
+        if (info.depthBoundsTestEnabled ||
+            (fragmentStage &&
+             fragmentMslReadsDepthOrStencilAttachment(*info.fragmentMSL))) {
+            return "translated draw reading the depth or stencil buffer";
+        }
+        if (fragmentStage &&
+            fragmentMslHasPostDepthCoverageInput(*info.fragmentMSL)) {
+            return "translated draw with post-depth coverage";
+        }
+        return nullptr;
+    }
+
+    // The slices of a layered pass into emulated images, its render target
+    // array length: K for each GL layer the draw writes.
+    static std::uint32_t emulatedPassLayers(const EmulatedDrawTargets& targets) {
+        return std::max<std::uint32_t>(targets.glLayers, 1u) * targets.layout.layers;
+    }
+
+    // A framebuffer object without images rasterizes with the sample count
+    // FRAMEBUFFER_DEFAULT_SAMPLES gives it, as RenderbufferStorageMultisample
+    // gives a renderbuffer its count (GL 4.6 core section 9.2.1): above the
+    // device's count, an emulated count N. Its draws are hosted on a stand-in
+    // with the layout of an emulated image of N samples, K = N / H slices of
+    // the device's count H for each of its default layers, recorded like
+    // such an image. The draw then takes the layered form of every draw into
+    // emulated images: gl_NumSamples, the sample inputs, per-sample shading
+    // and the samples-passed count cover N samples. These stand-ins are kept
+    // apart from the other stand-ins, since each carries the record of its
+    // count, and live as long as the frame graph. Nil for any other draw.
+    id<MTLTexture> attachmentlessEmulatedStandIn(const TranslatedDrawInfo& info) {
+        if (!info.fboAttachmentless || info.fboColorTexture != nullptr ||
+            info.fboDepthStencilTexture != nullptr ||
+            info.fboStencilTexture != nullptr || hasAdditionalColorTargets(info) ||
+            info.fboDefaultSamples < 2 || device == nil) {
+            return nil;
+        }
+        if (deviceStoredSampleCount == 0) {
+            deviceStoredSampleCount = static_cast<std::int32_t>(
+                deviceMaxSampleCount((__bridge void*)device));
+        }
+        const std::int32_t samples =
+            static_cast<std::int32_t>(info.fboDefaultSamples);
+        if (samples <= deviceStoredSampleCount) {
+            return nil;
+        }
+        // The count is one the storage plan gave, so it is offered.
+        const sample_emulation::StoragePlan plan = sample_emulation::planStorage(
+            samples, deviceStoredSampleCount, samples);
+        if (!plan.emulated() || plan.samples != samples) {
+            return nil;
+        }
+        sample_emulation::ImageLayout layout;
+        layout.samples = static_cast<std::uint32_t>(plan.samples);
+        layout.hostSamples = static_cast<std::uint32_t>(plan.hostSamples);
+        layout.layers = static_cast<std::uint32_t>(plan.layers);
+        layout.glLayers = std::max<std::uint32_t>(info.fboDefaultLayers, 1u);
+        layout.pattern =
+            sample_emulation::samplePatternId(plan.samples, plan.hostSamples);
+        const MTLPixelFormat format =
+            translatedDrawStandInColorFormat(info, MTLPixelFormatRGBA8Unorm);
+        const NSUInteger width =
+            static_cast<NSUInteger>(std::max<GLsizei>(info.fboWidth, 1));
+        const NSUInteger height =
+            static_cast<NSUInteger>(std::max<GLsizei>(info.fboHeight, 1));
+        for (const AttachmentlessEmulatedStandIn& kept : attachmentlessEmulatedStandIns) {
+            if (kept.format == format && kept.width == width &&
+                kept.height == height && kept.samples == layout.samples &&
+                kept.glLayers == layout.glLayers) {
+                return kept.texture;
+            }
+        }
+        id<MTLTexture> texture = nil;
+        @autoreleasepool {
+            MTLTextureDescriptor* desc =
+                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                                   width:width
+                                                                  height:height
+                                                               mipmapped:NO];
+            desc.textureType = MTLTextureType2DMultisampleArray;
+            desc.sampleCount = layout.hostSamples;
+            desc.arrayLength = layout.layers * layout.glLayers;
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageRenderTarget;
+            texture = newDummyColorTexture(desc);
+        }
+        if (texture == nil) {
+            return nil;
+        }
+        sample_emulation::recordImageLayout((__bridge void*)texture, layout);
+        attachmentlessEmulatedStandIns.push_back(
+            {texture, format, width, height, layout.samples, layout.glLayers});
+        return texture;
+    }
+
+    // The topology class of the primitives a translated draw of `mode` gives
+    // Metal (the primitive types encodeTranslatedDrawSerial draws with). A
+    // vertex function that writes the render target array index, as the
+    // layered form's does, is built only into a pipeline that names it.
+    static MTLPrimitiveTopologyClass emulatedDrawTopologyClass(GLenum mode) {
+        switch (mode) {
+            case GL_POINTS:
+                return MTLPrimitiveTopologyClassPoint;
+            case GL_LINES:
+            case GL_LINE_STRIP:
+            case GL_LINE_LOOP:
+            case GL_LINES_ADJACENCY:
+            case GL_LINE_STRIP_ADJACENCY:
+                return MTLPrimitiveTopologyClassLine;
+            default:
+                return MTLPrimitiveTopologyClassTriangle;
+        }
+    }
+
     // ---- A multisample target drawn without multisample rasterization ----
     //
     // GL 4.6 core section 14.3.1: with MULTISAMPLE disabled, multisample
@@ -16776,6 +17131,11 @@ struct MetalFrameGraph::Impl {
         return nullptr;
     }
 
+    // A library or pipeline of the second pass for attachments of an
+    // emulated sample count: its vertex function draws instance k into
+    // layer k of the pass, which attaches the slices of a GL layer.
+    static constexpr std::uint32_t kPixelRateLayeredClasses = 0x80000000u;
+
     static std::string pixelRateReplicateSource(std::uint32_t classes) {
         static const char* const kVector[4] = {"", "float4", "int4", "uint4"};
         static const char* const kScalar[4] = {"", "float", "int", "uint"};
@@ -16831,6 +17191,27 @@ struct MetalFrameGraph::Impl {
             body +
             "    return out;\n"
             "}\n";
+        if ((classes & kPixelRateLayeredClasses) != 0u) {
+            out +=
+                "\n"
+                "struct AppGLPixelRateLayeredVSOut {\n"
+                "    float4 position [[position]];\n"
+                "    uint layer [[render_target_array_index]];\n"
+                "};\n"
+                "\n"
+                "vertex AppGLPixelRateLayeredVSOut appgl_pixel_rate_layered_vs(\n"
+                "    uint vertexID [[vertex_id]], uint instance [[instance_id]]) {\n"
+                "    constexpr float2 positions[3] = {\n"
+                "        float2(-1.0, -1.0),\n"
+                "        float2( 3.0, -1.0),\n"
+                "        float2(-1.0,  3.0)\n"
+                "    };\n"
+                "    AppGLPixelRateLayeredVSOut out;\n"
+                "    out.position = float4(positions[vertexID], 0.0, 1.0);\n"
+                "    out.layer = instance;\n"
+                "    return out;\n"
+                "}\n";
+        }
         return out;
     }
 
@@ -16860,10 +17241,14 @@ struct MetalFrameGraph::Impl {
     // The second pass's pipeline: the attachments' formats and sample count,
     // each with the write mask of its draw buffer, without blending.
     id<MTLRenderPipelineState> pixelRateReplicatePipelineState(
-        const TranslatedDrawInfo& info, const PixelRateTargets& targets) {
-        std::uint32_t classes = 0;
+        const TranslatedDrawInfo& info, const PixelRateTargets& targets,
+        bool layered = false) {
+        std::uint32_t classes = layered ? kPixelRateLayeredClasses : 0u;
         std::array<MTLColorWriteMask, 8> masks{};
         std::string key = std::to_string(static_cast<unsigned long>(targets.samples));
+        if (layered) {
+            key += ":layered";
+        }
         for (std::size_t i = 0; i < targets.colors.size(); ++i) {
             id<MTLTexture> target = targets.colors[i];
             if (target == nil) continue;
@@ -16890,7 +17275,9 @@ struct MetalFrameGraph::Impl {
         if (library == nil) {
             return nil;
         }
-        id<MTLFunction> vertexFn = [library newFunctionWithName:@"appgl_pixel_rate_vs"];
+        id<MTLFunction> vertexFn = [library
+            newFunctionWithName:layered ? @"appgl_pixel_rate_layered_vs"
+                                        : @"appgl_pixel_rate_vs"];
         ScopedOwnedObjCObject vertexFnRelease(vertexFn);
         id<MTLFunction> fragmentFn = [library newFunctionWithName:@"appgl_pixel_rate_fs"];
         ScopedOwnedObjCObject fragmentFnRelease(fragmentFn);
@@ -16902,6 +17289,11 @@ struct MetalFrameGraph::Impl {
         desc.vertexFunction = vertexFn;
         desc.fragmentFunction = fragmentFn;
         desc.rasterSampleCount = targets.samples;
+        // The layered vertex function writes the render target array index:
+        // its pipeline names the class of the one triangle it draws.
+        if (layered) {
+            desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+        }
         for (std::size_t i = 0; i < targets.colors.size(); ++i) {
             id<MTLTexture> target = targets.colors[i];
             if (target == nil) continue;
@@ -16921,12 +17313,16 @@ struct MetalFrameGraph::Impl {
     }
 
     // The second pass: every sample of each pixel the first pass marked takes
-    // the pixel's value, in the attachments' own levels and slices.
+    // the pixel's value, in the attachments' own levels and slices. For
+    // attachments of an emulated sample count (`layers`, K, above 1) the
+    // pass attaches the K slices of each attachment's GL layer and draws
+    // them as K instances (pixelRateReplicatePipelineState's layered form).
     bool encodePixelRateReplicate(id<MTLRenderPipelineState> pipeline,
                                   const PixelRateTargets& targets,
                                   const std::array<id<MTLTexture>, 8>& values,
                                   id<MTLTexture> written,
-                                  const TranslatedDrawInfo& info) {
+                                  const TranslatedDrawInfo& info,
+                                  std::uint32_t layers = 1) {
         if (currentCommandBuffer == nil &&
             !ensureCurrentCommandBuffer(AppGLCommandReason::TranslatedDraw)) {
             return false;
@@ -16935,12 +17331,21 @@ struct MetalFrameGraph::Impl {
         for (std::size_t i = 0; i < targets.colors.size(); ++i) {
             id<MTLTexture> target = targets.colors[i];
             if (target == nil) continue;
+            std::uint32_t slice = info.fboColorSlices[i];
+            if (layers > 1) {
+                std::uint32_t count = 1;
+                sample_emulation::glLayerSlices((__bridge void*)target, slice,
+                                                &slice, &count);
+            }
             pass.colorAttachments[i].texture = target;
             pass.colorAttachments[i].level = info.fboColorLevels[i];
-            pass.colorAttachments[i].slice = info.fboColorSlices[i];
+            pass.colorAttachments[i].slice = slice;
             pass.colorAttachments[i].depthPlane = 0;
             pass.colorAttachments[i].loadAction = MTLLoadActionLoad;
             pass.colorAttachments[i].storeAction = MTLStoreActionStore;
+        }
+        if (layers > 1) {
+            pass.renderTargetArrayLength = layers;
         }
         id<MTLRenderCommandEncoder> encoder =
             [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -16962,9 +17367,16 @@ struct MetalFrameGraph::Impl {
                 [encoder setFragmentTexture:values[i] atIndex:i + 1];
             }
         }
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle
-                    vertexStart:0
-                    vertexCount:3];
+        if (layers > 1) {
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                        vertexStart:0
+                        vertexCount:3
+                      instanceCount:layers];
+        } else {
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                        vertexStart:0
+                        vertexCount:3];
+        }
         [encoder endEncoding];
         resetCachedEncoderState();
         noteCbResource((__bridge void*)written);
@@ -17009,8 +17421,16 @@ struct MetalFrameGraph::Impl {
             info.indices == info.encodedPolygonModePointIndices.data()) {
             pass.indices = pass.encodedPolygonModePointIndices.data();
         }
+        // Attachments of an emulated sample count: gl_NumSamples reads their
+        // count, and the second pass gives each pixel's values to the
+        // samples of every slice of the attachment's GL layer.
+        const EmulatedDrawTargets emulatedTargets = emulatedDrawTargets(info);
+        const std::uint32_t emulatedLayers =
+            emulatedTargets.emulated ? emulatedTargets.layout.layers : 1u;
         pass.pixelRatePass = true;
-        pass.glNumSamplesOverride = static_cast<std::uint32_t>(targets.samples);
+        pass.glNumSamplesOverride = static_cast<std::uint32_t>(
+            emulatedTargets.emulated ? emulatedTargets.layout.samples
+                                     : targets.samples);
         pass.translatedPlan = nullptr;
         pass.translatedPlanOut = nullptr;
         pass.translatedPlanRejectReasonOut = nullptr;
@@ -17027,7 +17447,7 @@ struct MetalFrameGraph::Impl {
             return encodeTranslatedDrawSerial(pass);
         }
         id<MTLRenderPipelineState> replicate =
-            pixelRateReplicatePipelineState(info, targets);
+            pixelRateReplicatePipelineState(info, targets, emulatedLayers > 1);
         std::array<id<MTLTexture>, 8> values{};
         id<MTLTexture> written = nil;
         if (replicate != nil) {
@@ -17108,7 +17528,22 @@ struct MetalFrameGraph::Impl {
         if (discardPendingFboClearsForTexture((__bridge void*)written) || !firstPass) {
             return firstPass;
         }
-        return encodePixelRateReplicate(replicate, targets, values, written, info);
+        if (!encodePixelRateReplicate(replicate, targets, values, written, info,
+                                      emulatedLayers)) {
+            return false;
+        }
+        for (std::size_t i = 0; emulatedLayers > 1 && i < targets.colors.size(); ++i) {
+            void* image = (__bridge void*)targets.colors[i];
+            if (image == nullptr) {
+                continue;
+            }
+            std::uint32_t first = 0;
+            std::uint32_t count = 0;
+            sample_emulation::glLayerSlices(image, info.fboColorSlices[i], &first, &count);
+            sample_emulation::noteImageWritten(image);
+            sample_emulation::traceRoute("pixel-rate-replicate", image, first, count);
+        }
+        return true;
     }
 
     // GL_NV_viewport_array2 (OpenGL 4.3 compatibility section 13.6.1 as the
@@ -17186,6 +17621,24 @@ struct MetalFrameGraph::Impl {
         }
         if (device == nil || commandQueue == nil) {
             return false;
+        }
+        // A draw into images of an emulated sample count draws every slice of
+        // them or nothing: one this route cannot draw so is refused, by name.
+        // The images' clears are made when they are asked for (a multisample
+        // image is never cleared by a later pass's load action), so a refused
+        // draw leaves the images as the commands before it left them. A
+        // framebuffer without images at an emulated count draws as into such
+        // an image, its stand-in.
+        id<MTLTexture> attachmentlessEmulatedTarget =
+            attachmentlessEmulatedStandIn(info);
+        const EmulatedDrawTargets emulatedTargets = emulatedDrawTargets(
+            info, (__bridge void*)attachmentlessEmulatedTarget);
+        if (emulatedTargets.emulated) {
+            if (const char* refusal = emulatedDrawRefusal(info, emulatedTargets)) {
+                sample_emulation::noteRefusedRoute(refusal);
+                info.encodedNothing = true;
+                return true;
+            }
         }
         // GL_NV_viewport_array2: a draw whose vertex text sends each primitive
         // to the viewports its gl_ViewportMask[] selects is drawn once for each
@@ -17855,7 +18308,12 @@ struct MetalFrameGraph::Impl {
             ensureDrawableResources();
         }
         id<MTLTexture> attachmentlessColorTex = nil;
-        if (isAttachmentlessFBODraw) {
+        if (isAttachmentlessFBODraw && attachmentlessEmulatedTarget != nil) {
+            // At an emulated count: the stand-in with the layout of an image
+            // of that count, taken with the draw's targets above.
+            attachmentlessColorTex = attachmentlessEmulatedTarget;
+            fboColorTex = attachmentlessColorTex;
+        } else if (isAttachmentlessFBODraw) {
             const NSUInteger fboWidth =
                 static_cast<NSUInteger>(std::max<GLsizei>(info.fboWidth, 1));
             const NSUInteger fboHeight =
@@ -17906,6 +18364,14 @@ struct MetalFrameGraph::Impl {
                 if (fboDepthStencilTex.sampleCount > 1) {
                     dummyDesc.textureType = MTLTextureType2DMultisample;
                     dummyDesc.sampleCount = fboDepthStencilTex.sampleCount;
+                }
+                // The stand-in of a layered pass into emulated images has the
+                // pass's slices.
+                if (emulatedTargets.emulated && !info.rasterizerDiscard &&
+                    fboDepthStencilTex.sampleCount > 1) {
+                    dummyDesc.textureType = MTLTextureType2DMultisampleArray;
+                    dummyDesc.arrayLength =
+                        emulatedPassLayers(emulatedTargets);
                 }
                 dsOnlyColorTex = reusableDummyColorTexture(dummyDesc);
             }
@@ -18645,6 +19111,78 @@ struct MetalFrameGraph::Impl {
             }
         }
 
+        // A draw into images of an emulated sample count takes the variants
+        // of its functions that draw every slice (SampleCountEmulationMsl.h):
+        // the layered vertex text, made after every other vertex variant so
+        // that it moves the position the others leave, and the fragment
+        // text with GL's sample inputs over the image's samples. A draw under
+        // rasterizer discard rasterizes nothing and keeps its functions. The
+        // texts key their own pipeline, and no plan is kept for them.
+        const bool emulatedDraw = emulatedTargets.emulated && !info.rasterizerDiscard;
+        sample_emulation::DrawForm emulatedForm;
+        std::int32_t emulatedShiftSlot = -1;
+        std::uint32_t emulatedInstanceFactor = 1;
+        std::string emulatedVertexMSL;
+        ClipControlVertexRestore emulatedVertexRestore{info};
+        if (emulatedDraw) {
+            emulatedForm = emulatedTargets.form(/*layered=*/true,
+                                                info.multisampleRasterizationEnabled);
+            const char* declined = nullptr;
+            emulatedShiftSlot = sample_emulation::freeVertexBufferSlot(
+                *info.vertexMSL,
+                static_cast<std::uint32_t>(info.extraVertexBuffers.size()));
+            if (emulatedShiftSlot >= 0) {
+                emulatedVertexMSL = sample_emulation::layeredVertexMsl(
+                    *info.vertexMSL, emulatedForm,
+                    static_cast<std::uint32_t>(emulatedShiftSlot), &declined);
+            }
+            if (emulatedVertexMSL.empty()) {
+                sample_emulation::noteRefusedRoute(
+                    "translated draw whose vertex function has no layered form");
+                if (sample_emulation::traceEnabled()) {
+                    std::fprintf(stderr,
+                        "[APPGL_SAMPLE_EMULATION] route=translated-draw refused "
+                        "vertex=%s\n",
+                        emulatedShiftSlot < 0 ? "no-free-buffer"
+                                              : (declined != nullptr ? declined : "-"));
+                }
+                return endWithoutDrawing();
+            }
+            emulatedVertexRestore.vertexMSL = info.vertexMSL;
+            emulatedVertexRestore.programMslVolatile = info.programMslVolatile;
+            emulatedVertexRestore.metalVertexFunction = info.metalVertexFunction;
+            emulatedVertexRestore.metalVertexFunctionOut = info.metalVertexFunctionOut;
+            info.vertexMSL = &emulatedVertexMSL;
+            info.programMslVolatile = true;
+            info.mslPredicateCacheValid = false;
+            info.metalVertexFunction = nullptr;
+            info.metalVertexFunctionOut = nullptr;
+            emulatedInstanceFactor = emulatedForm.layers;
+            if (hasFragmentStage) {
+                std::string fragmentText =
+                    sample_emulation::fragmentMslWithEmulatedSampleInputs(
+                        *info.fragmentMSL, emulatedForm, -1, &declined);
+                if (fragmentText.empty()) {
+                    sample_emulation::noteRefusedRoute(
+                        "translated draw whose fragment function has no "
+                        "emulated-sample form");
+                    if (sample_emulation::traceEnabled()) {
+                        std::fprintf(stderr,
+                            "[APPGL_SAMPLE_EMULATION] route=translated-draw "
+                            "refused fragment=%s\n",
+                            declined != nullptr ? declined : "-");
+                    }
+                    return endWithoutDrawing();
+                }
+                info.fragmentMSL =
+                    keepEncodedFragmentVariant(info, std::move(fragmentText));
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+            }
+        }
+
         // Step 7-3: argument-buffer mode. When APPGL_ENABLE_ARGUMENT_BUFFERS
         // is set, the fragment/vertex shader was compiled to read resources
         // through `constant spvDescriptorSetBuffer0& spvDescriptorSet0
@@ -18737,6 +19275,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("storage_image_alias");
             } else if (fragmentInvocationCountRewritten) {
                 rejectTranslatedPlan("fragment_invocation_count");
+            } else if (emulatedDraw) {
+                rejectTranslatedPlan("sample_count_emulation");
             } else if (hasAdditionalColorTargets) {
                 rejectTranslatedPlan("mrt_extra_color");
             } else if (forceArgBufEnv) {
@@ -18800,6 +19340,18 @@ struct MetalFrameGraph::Impl {
                     info.programObjectSerial,
                     info.programObjectExecutableGeneration,
                     info.programMslVolatile);
+            // A layered draw into emulated images names the topology class
+            // of its primitives in its pipeline (below): a draw of the same
+            // functions with primitives of another class takes another one.
+            if (emulatedDraw && emulatedForm.layered) {
+                const std::uint64_t topologyWord =
+                    0x544F504F00000000ULL |
+                    static_cast<std::uint64_t>(emulatedDrawTopologyClass(info.mode));
+                for (unsigned i = 0; i < 8; ++i) {
+                    pipelineCacheKey ^= (topologyWord >> (i * 8)) & 0xFFULL;
+                    pipelineCacheKey *= 1099511628211ULL;
+                }
+            }
             shaderSlots =
                 translatedDrawMSLSlots(info, pipelineCacheKey, hasFragmentStage);
             vertexUsesArgBuf =
@@ -18854,6 +19406,7 @@ struct MetalFrameGraph::Impl {
             : fragmentInvocationCountRewritten ? "fragment_invocation_count"
             : widenedViewportVertexRewritten ? "widened_viewport"
             : info.viewportBroadcastCopy >= 0 ? "viewport_broadcast"
+            : emulatedDraw ? "sample_count_emulation"
             : nullptr;
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
@@ -18922,11 +19475,14 @@ struct MetalFrameGraph::Impl {
             0u,
             ovrMultiviewViewCount,
         };
+        // A layered draw into emulated images is drawn K times a GL instance
+        // (its vertex variant takes the slice from the instance index).
         const GLsizei effectiveInstanceCount =
-            vertexUsesMultiviewViewMask
-                ? std::max<GLsizei>(info.instanceCount, 1) *
-                      static_cast<GLsizei>(ovrMultiviewViewCount)
-                : info.instanceCount;
+            (vertexUsesMultiviewViewMask
+                 ? std::max<GLsizei>(info.instanceCount, 1) *
+                       static_cast<GLsizei>(ovrMultiviewViewCount)
+                 : info.instanceCount) *
+            static_cast<GLsizei>(emulatedInstanceFactor);
         id<MTLArgumentEncoder> fragArgEncoderSet0 = nil;
         id<MTLArgumentEncoder> vertArgEncoderSet0 = nil;
         id<MTLArgumentEncoder> fragArgEncoderSet1 = nil;
@@ -19172,14 +19728,26 @@ struct MetalFrameGraph::Impl {
                 // shader writes, before any blend the rewrites below add; the
                 // form and the sample count are in the cache key. A function
                 // the rewrite cannot take keeps Metal's own conversion.
+                // A draw into emulated images makes its alpha to coverage
+                // there in every form, over the image's samples: the
+                // device's conversion covers the samples of one slice.
                 {
                     const AlphaCoverageForm alphaCoverageForm =
                         alphaCoverageFormForDraw(info.blend);
+                    const bool emulatedAlphaCoverage =
+                        emulatedDraw && info.blend.alphaToCoverage;
                     if (alphaOpsEligible &&
-                        alphaCoverageForm != AlphaCoverageForm::Native) {
+                        (alphaCoverageForm != AlphaCoverageForm::Native ||
+                         emulatedAlphaCoverage)) {
+                        // An emulated draw whose form lets the device
+                        // dither (every form but DISABLE) dithers too.
                         std::string maskMSL = rewriteFragmentMSLForAlphaCoverageMask(
-                            *fragmentSourceForRewrite, attachmentSampleCount,
-                            &alphaCoverageInFunction);
+                            *fragmentSourceForRewrite,
+                            emulatedAlphaCoverage ? emulatedForm.samples
+                                                  : attachmentSampleCount,
+                            &alphaCoverageInFunction,
+                            emulatedAlphaCoverage &&
+                                alphaCoverageForm == AlphaCoverageForm::Native);
                         if (alphaCoverageInFunction) {
                             rewrittenFragmentMSL = std::move(maskMSL);
                             fragmentSourceForRewrite = &rewrittenFragmentMSL;
@@ -19247,6 +19815,24 @@ struct MetalFrameGraph::Impl {
                         appglPostDepthStencilCoverage(*fragmentSourceForRewrite);
                     if (pdcCoverageMSL != *fragmentSourceForRewrite) {
                         rewrittenFragmentMSL = std::move(pdcCoverageMSL);
+                        fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                    }
+                }
+                // A draw into emulated images: the sample mask the function
+                // returns, GL's mask over the image's samples, written to the
+                // samples of its slice. Last, after every rewrite that
+                // writes the mask.
+                if (emulatedDraw) {
+                    const char* declined = nullptr;
+                    std::string sliceMaskMSL =
+                        sample_emulation::fragmentMslWithEmulatedSampleMask(
+                            *fragmentSourceForRewrite, emulatedForm, &declined);
+                    if (sliceMaskMSL.empty()) {
+                        recordBuildFailure("fragment-emulated-sample-mask", nil);
+                        return false;
+                    }
+                    if (sliceMaskMSL != *fragmentSourceForRewrite) {
+                        rewrittenFragmentMSL = std::move(sliceMaskMSL);
                         fragmentSourceForRewrite = &rewrittenFragmentMSL;
                     }
                 }
@@ -19422,9 +20008,13 @@ struct MetalFrameGraph::Impl {
                     vertexDescriptor.layouts[metalBuf].stepFunction = MTLVertexStepFunctionConstant;
                     vertexDescriptor.layouts[metalBuf].stepRate = 0;
                 } else if (evb.divisor > 0) {
+                    // A layered draw into emulated images draws K instances
+                    // for each GL instance: they step its attributes as one.
                     vertexDescriptor.layouts[metalBuf].stride = static_cast<NSUInteger>(evb.stride);
                     vertexDescriptor.layouts[metalBuf].stepFunction = MTLVertexStepFunctionPerInstance;
-                    vertexDescriptor.layouts[metalBuf].stepRate = static_cast<NSUInteger>(evb.divisor);
+                    vertexDescriptor.layouts[metalBuf].stepRate =
+                        static_cast<NSUInteger>(evb.divisor) *
+                        static_cast<NSUInteger>(emulatedInstanceFactor);
                 } else {
                     vertexDescriptor.layouts[metalBuf].stride = static_cast<NSUInteger>(evb.stride);
                     vertexDescriptor.layouts[metalBuf].stepFunction = MTLVertexStepFunctionPerVertex;
@@ -19573,6 +20163,13 @@ struct MetalFrameGraph::Impl {
                         desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
                         break;
                 }
+            }
+            // A layered draw into emulated images: its vertex function writes
+            // the slice to the render target array index whatever the
+            // attachment, and the pipeline names the class of the primitives
+            // the draw gives Metal (keyed into pipelineCacheKey above).
+            if (emulatedDraw && emulatedForm.layered) {
+                desc.inputPrimitiveTopology = emulatedDrawTopologyClass(info.mode);
             }
             // GL_RASTERIZER_DISCARD → Metal rasterization disabled.
             // The VS still runs (and can write SSBOs / transform feedback)
@@ -20601,8 +21198,21 @@ struct MetalFrameGraph::Impl {
             // attachment. Without this, every layer silently collapses
             // onto slice 0 and the test's per-layer reference data
             // compares against slice-0's value.
+            // An image of an emulated sample count keeps GL layer l in its
+            // slices l * K to l * K + K - 1: the pass attaches it from the
+            // first (SampleCountEmulation.h, attachForm).
+            auto passSlice = [&](void* image, NSUInteger glLayer) -> NSUInteger {
+                if (!emulatedTargets.emulated) {
+                    return glLayer;
+                }
+                std::uint32_t first = static_cast<std::uint32_t>(glLayer);
+                std::uint32_t count = 1;
+                sample_emulation::glLayerSlices(image, first, &first, &count);
+                return static_cast<NSUInteger>(first);
+            };
             const NSUInteger color0Slice = isFBODraw
-                ? static_cast<NSUInteger>(info.fboColorSlices[0])
+                ? passSlice(info.fboColorTexture,
+                            static_cast<NSUInteger>(info.fboColorSlices[0]))
                 : 0;
             pass.colorAttachments[0].level = isFBODraw
                 ? static_cast<NSUInteger>(info.fboColorLevels[0])
@@ -20650,7 +21260,8 @@ struct MetalFrameGraph::Impl {
                 const std::size_t sliceIdx = ei + 1;
                 const NSUInteger extraSlice =
                     sliceIdx < info.fboColorSlices.size()
-                        ? static_cast<NSUInteger>(info.fboColorSlices[sliceIdx])
+                        ? passSlice(rawTex, static_cast<NSUInteger>(
+                                                info.fboColorSlices[sliceIdx]))
                         : 0;
                 pass.colorAttachments[ei + 1].level =
                     sliceIdx < info.fboColorLevels.size()
@@ -20724,6 +21335,14 @@ struct MetalFrameGraph::Impl {
                     rateMapLayerCount = rtal;
                 }
             }
+            // A layered draw into emulated images: the K slices of each GL
+            // layer it draws, instance k writing the slice k of its layer.
+            if (emulatedDraw) {
+                const NSUInteger slices = static_cast<NSUInteger>(
+                    emulatedPassLayers(emulatedTargets));
+                pass.renderTargetArrayLength = slices;
+                rateMapLayerCount = slices;
+            }
             if (passDepthStencil != nil) {
                 // CKPT168 (Sprint 14 Day 15): attach to depth/stencil
                 // pass slots only when the texture's pixel format is
@@ -20761,8 +21380,9 @@ struct MetalFrameGraph::Impl {
                     if (isFBODraw) {
                         pass.depthAttachment.level =
                             static_cast<NSUInteger>(info.fboDepthStencilLevel);
-                        pass.depthAttachment.slice =
-                            static_cast<NSUInteger>(info.fboDepthStencilSlice);
+                        pass.depthAttachment.slice = passSlice(
+                            (__bridge void*)passDepthStencil,
+                            static_cast<NSUInteger>(info.fboDepthStencilSlice));
                     }
                     pass.depthAttachment.storeAction = MTLStoreActionStore;
                     if (!isFBODraw && hasPendingClear && (pendingClearMask & GL_DEPTH_BUFFER_BIT)) {
@@ -20784,10 +21404,11 @@ struct MetalFrameGraph::Impl {
                             static_cast<NSUInteger>(passStencil != nil
                                 ? info.fboStencilLevel
                                 : info.fboDepthStencilLevel);
-                        pass.stencilAttachment.slice =
+                        pass.stencilAttachment.slice = passSlice(
+                            (__bridge void*)pass.stencilAttachment.texture,
                             static_cast<NSUInteger>(passStencil != nil
                                 ? info.fboStencilSlice
-                                : info.fboDepthStencilSlice);
+                                : info.fboDepthStencilSlice));
                     }
                     pass.stencilAttachment.storeAction = MTLStoreActionStore;
                     if (!isFBODraw && hasPendingClear && (pendingClearMask & GL_STENCIL_BUFFER_BIT)) {
@@ -21224,6 +21845,25 @@ struct MetalFrameGraph::Impl {
             }
         }
 
+        // A layered draw into emulated images: the factors that turn its
+        // slices' offsets, in pixels, into the viewport's normalized device
+        // coordinates, from the viewport set above. Zero while multisample
+        // rasterization is disabled: every sample sits at the pixel's centre
+        // and no slice is moved.
+        if (emulatedShiftSlot >= 0) {
+            sample_emulation::LayeredShiftScale scale;
+            if (info.multisampleRasterizationEnabled && traceViewportSet &&
+                traceViewport.width > 0.0 && traceViewport.height > 0.0) {
+                scale.x = static_cast<float>(2.0 / traceViewport.width);
+                scale.y = static_cast<float>(2.0 / traceViewport.height);
+            }
+            bindVertexBytesIfNeeded(
+                encodeSubtimeSamplePtr,
+                &scale,
+                sizeof(scale),
+                static_cast<NSUInteger>(emulatedShiftSlot),
+                EncodeMarshalClass::SetBytes);
+        }
         // GL 4.6 §14.5.1 — scissor test. Metal has no "disable scissor"
         // flag, so when GL_SCISSOR_TEST is off we set the scissor rect
         // to cover the full render target. When enabled, we translate
@@ -21726,9 +22366,11 @@ struct MetalFrameGraph::Impl {
             if (!fragmentNeedsGlNumSamplesArgBuf) {
                 // The single-sample first pass of a draw made at one sample per
                 // pixel reads the framebuffer's count (GL 4.6 core 15.2.2).
+                // A draw into emulated images reads the images' count.
                 const int32_t glNumSamples = static_cast<int32_t>(
                     info.glNumSamplesOverride != 0 ? info.glNumSamplesOverride
-                                                   : attachmentSampleCount);
+                    : emulatedTargets.emulated ? emulatedTargets.layout.samples
+                                               : attachmentSampleCount);
                 bindFragmentBytesIfNeeded(
                     encodeSubtimeSamplePtr,
                     &glNumSamples,
@@ -22782,7 +23424,8 @@ struct MetalFrameGraph::Impl {
                 if (needsGlNumSamplesBuffer) {
                     const int32_t glNumSamples = static_cast<int32_t>(
                         info.glNumSamplesOverride != 0 ? info.glNumSamplesOverride
-                                                       : attachmentSampleCount);
+                        : emulatedTargets.emulated ? emulatedTargets.layout.samples
+                                                   : attachmentSampleCount);
                     RingAlloc sampleCountAlloc =
                         ringSuballocate(&glNumSamples, sizeof(glNumSamples));
                     if (sampleCountAlloc.buffer != nil) {
@@ -23725,6 +24368,39 @@ struct MetalFrameGraph::Impl {
             }
         }
 
+        // The emulated images this draw wrote: each one's write count moves
+        // (what a read of its samples keys on), and the route is traced.
+        if (emulatedDraw) {
+            const std::uint32_t passSlices =
+                emulatedPassLayers(emulatedTargets);
+            for (std::size_t i = 0; i < emulatedTargets.imageCount; ++i) {
+                void* image = emulatedTargets.images[i];
+                sample_emulation::noteImageWritten(image);
+                std::uint32_t glLayer = 0;
+                if (image == info.fboDepthStencilTexture) {
+                    glLayer = static_cast<std::uint32_t>(info.fboDepthStencilSlice);
+                } else if (image == info.fboStencilTexture) {
+                    glLayer = static_cast<std::uint32_t>(info.fboStencilSlice);
+                } else if (image == info.fboColorTexture) {
+                    glLayer = info.fboColorSlices[0];
+                } else {
+                    for (std::size_t ei = 0;
+                         ei < info.fboAdditionalColorTextures.size() &&
+                         ei + 1 < info.fboColorSlices.size();
+                         ++ei) {
+                        if (info.fboAdditionalColorTextures[ei] == image) {
+                            glLayer = info.fboColorSlices[ei + 1];
+                            break;
+                        }
+                    }
+                }
+                std::uint32_t first = 0;
+                std::uint32_t count = 0;
+                sample_emulation::glLayerSlices(image, glLayer, &first, &count);
+                sample_emulation::traceRoute("translated-draw", image, first,
+                                             passSlices);
+            }
+        }
         const DrawProfileTimePoint profileFinalizeStart =
             profileAny ? drawProfileNow() : DrawProfileTimePoint{};
         const bool wasFirstDrawAfterEncoderOpen =
@@ -47934,6 +48610,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 addTexture(texture);
             }
         }
+        for (const AttachmentlessEmulatedStandIn& kept : attachmentlessEmulatedStandIns) {
+            ++inventory.dummyColorTextureCacheTextures;
+            inventory.dummyColorTextureCacheBytes += metalAllocatedSize(kept.texture);
+            addTexture(kept.texture);
+        }
         for (id<MTLBuffer> buffer : ringBuffers) {
             addBuffer(buffer);
             addRingBuffer(buffer);
@@ -49132,6 +49813,19 @@ private:
     std::unordered_map<DummyColorTextureCacheKey,
                        DummyColorTextureCacheBucket,
                        DummyColorTextureCacheKeyHash> dummyColorTextureCache;
+    // The stand-ins of framebuffers without images at an emulated sample
+    // count (attachmentlessEmulatedStandIn), one for each shape and count,
+    // and the device's largest stored count (0 until asked).
+    struct AttachmentlessEmulatedStandIn {
+        id<MTLTexture> texture = nil;
+        MTLPixelFormat format = MTLPixelFormatInvalid;
+        NSUInteger width = 0;
+        NSUInteger height = 0;
+        std::uint32_t samples = 0;
+        std::uint32_t glLayers = 0;
+    };
+    std::vector<AttachmentlessEmulatedStandIn> attachmentlessEmulatedStandIns;
+    std::int32_t deviceStoredSampleCount = 0;
 
     // Deferred clear state (OPT-4). Stored by encodeClear(), consumed by
     // the next render pass that opens in encodeTranslatedDraw or
