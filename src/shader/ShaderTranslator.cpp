@@ -18996,6 +18996,36 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
     }
 }
 
+namespace {
+
+// GL_INTEL_conservative_rasterization: whether a module names
+// layout(inner_coverage) in in the source-extension string the front end
+// writes for it (OpSourceExtension precedes the module's functions).
+bool spirvNamesInnerCoverage(const std::uint32_t* words, std::size_t count) {
+    static constexpr char kInnerCoverage[] = "GL_INTEL_conservative_rasterization:inner_coverage";
+    if (words == nullptr || count < 5) return false;
+    std::size_t at = 5;
+    while (at < count) {
+        const std::uint32_t wordCount = words[at] >> 16;
+        const std::uint32_t opcode = words[at] & 0xFFFFu;
+        if (wordCount == 0 || at + wordCount > count) return false;
+        if (opcode == spv::OpFunction) return false;
+        if (opcode == spv::OpSourceExtension && wordCount > 1) {
+            const char* text = reinterpret_cast<const char*>(words + at + 1);
+            const std::size_t bytes = static_cast<std::size_t>(wordCount - 1) * sizeof(std::uint32_t);
+            const std::size_t length = strnlen(text, bytes);
+            if (length == sizeof(kInnerCoverage) - 1 &&
+                std::memcmp(text, kInnerCoverage, length) == 0) {
+                return true;
+            }
+        }
+        at += wordCount;
+    }
+    return false;
+}
+
+}  // namespace
+
 ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log) const {
     return reflect(spirv, wordCount, bindings, log, TranslatorOptions{});
 }
@@ -20337,6 +20367,10 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             } catch (...) {
                 result.readsSampleMaskInput = false;
             }
+            // GL_INTEL_conservative_rasterization: SPIR-V has no execution
+            // mode for layout(inner_coverage) in; the front end names it in a
+            // source-extension string of the fragment module.
+            result.declaresInnerCoverage = spirvNamesInnerCoverage(spirv, wordCount);
         }
 
         // ARB_gl_spirv atomic counters: a binary module declares them in the

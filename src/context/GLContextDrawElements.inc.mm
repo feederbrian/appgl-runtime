@@ -503,6 +503,21 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         }
     }
 
+    // GL_INTEL_conservative_rasterization, as in drawArrays (the primitive
+    // counters were credited above): the indices as the draw reads them.
+    if (program != nullptr && impl_->state->isEnabled(0x83FE)) {
+        GLVertexArrayObject* conservativeVao = impl_->currentVertexArrayOrDefault();
+        std::vector<std::uint32_t> conservativeList;
+        if (conservativeVao != nullptr &&
+            appglConservativeElementList(mode, type, effectiveType, effectivePtr, count,
+                                         /*baseVertex=*/0, *impl_->state, conservativeList) &&
+            impl_->encodeConservativeVertexReplay(
+                *program, programName, *conservativeVao, GL_TRIANGLES, 0,
+                static_cast<GLsizei>(conservativeList.size()), conservativeList.data(),
+                /*instanceCount=*/1, /*baseInstance=*/0)) {
+            return true;
+        }
+    }
     std::vector<std::uint32_t> primitiveRestartIndices;
     GLenum drawElementsMode = mode;
     GLsizei drawElementsCount = count;

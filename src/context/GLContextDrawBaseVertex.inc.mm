@@ -761,6 +761,23 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         }
     }
 
+    // GL_INTEL_conservative_rasterization, as in drawArrays (the primitive
+    // counters were credited above): the indices as the draw reads them,
+    // the base vertex added.
+    if (program != nullptr && impl_->state->isEnabled(0x83FE)) {
+        GLVertexArrayObject* conservativeVao = impl_->currentVertexArrayOrDefault();
+        std::vector<std::uint32_t> conservativeList;
+        if (conservativeVao != nullptr &&
+            appglConservativeElementList(mode, type, effectiveType, effectivePtr, count,
+                                         basevertex, *impl_->state, conservativeList) &&
+            impl_->encodeConservativeVertexReplay(
+                *program, programName, *conservativeVao, GL_TRIANGLES, 0,
+                static_cast<GLsizei>(conservativeList.size()), conservativeList.data(),
+                /*instanceCount=*/1, /*baseInstance=*/0)) {
+            return true;
+        }
+    }
+
     // Tessellation-emulation hook for base-vertex indexed draws. Metal has no
     // tessellation stages, so AppGL emulates them on the CPU; this hook exists
     // in glDrawArrays, glDrawElements and drawElementsInstancedBaseVertex, but
@@ -1573,6 +1590,22 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                 impl_->resolvePipelineEmulationProgram(0, pipelineGeometryName)) {
             program = pipelineGeometry;
             programName = pipelineGeometryName;
+        }
+    }
+
+    // GL_INTEL_conservative_rasterization, as in drawElementsBaseVertex,
+    // once for each instance from baseinstance.
+    if (program != nullptr && impl_->state->isEnabled(0x83FE)) {
+        GLVertexArrayObject* conservativeVao = impl_->currentVertexArrayOrDefault();
+        std::vector<std::uint32_t> conservativeList;
+        if (conservativeVao != nullptr &&
+            appglConservativeElementList(mode, type, effectiveType, effectivePtr, count,
+                                         basevertex, *impl_->state, conservativeList) &&
+            impl_->encodeConservativeVertexReplay(
+                *program, programName, *conservativeVao, GL_TRIANGLES, 0,
+                static_cast<GLsizei>(conservativeList.size()), conservativeList.data(),
+                instancecount, baseinstance)) {
+            return true;
         }
     }
 

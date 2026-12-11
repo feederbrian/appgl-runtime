@@ -15967,7 +15967,8 @@ EmulatedDraw emulateVsOnlyDrawForTf(
     const std::uint32_t* elementIndices,
     const SampledTextureMap* sampledTextures,
     const SampledTextureMap* storageImages,
-    bool includeRasterVaryings)
+    bool includeRasterVaryings,
+    bool storageBlocksOfVertexStageOnly)
 {
     EmulatedDraw d;
     d.topology = drawMode;
@@ -16311,6 +16312,7 @@ EmulatedDraw emulateVsOnlyDrawForTf(
     // the replay instead of running it partially.
     for (const auto& rb : program.resourceStorageBlocks) {
         if (rb.location < 0) continue;
+        if (storageBlocksOfVertexStageOnly && (rb.referencedBy & 0x01) == 0) continue;
         const GLIndexedBufferBinding bb = state.indexedBufferBinding(
             GL_SHADER_STORAGE_BUFFER, static_cast<std::uint32_t>(rb.location));
         if (bb.buffer == 0) continue;
@@ -18188,7 +18190,8 @@ EmulatedDraw emulateGeometryDraw(
 std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
                                            bool layeredFbo,
                                            bool viewportArrayBound,
-                                           float fixedPointSize) {
+                                           float fixedPointSize,
+                                           bool clipControlYSign) {
     // Emit render_target_array_index only when both the GS wrote
     // gl_Layer AND the bound FBO is a layered attachment. On a
     // non-layered FBO, writing [[render_target_array_index]] with
@@ -18337,7 +18340,7 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
     const bool needsPackedBuffer = needsTrailingBuffer
         || hasPackedOnlyUserSlots || hasPackedOnlyClipSlots || hasPackedOnlyCullSlots;
     const bool useClipControlYSign =
-        !emitViewportArrayIndex &&
+        clipControlYSign && !emitViewportArrayIndex &&
         draw.clipDistanceLen == 0 && draw.cullDistanceLen == 0;
     constexpr std::uint32_t kClipControlYSignBufferSlot = 29u;
     auto packedValueExpr = [&](std::uint32_t offset,
@@ -18376,6 +18379,11 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
             case 1: return ", flat";
             case 2: return ", center_no_perspective";
             case 3: return ", centroid_perspective";
+            // The fragment function's own qualifiers, taken for a replay by
+            // applyFragmentInterpolationToReplay.
+            case 4: return ", centroid_no_perspective";
+            case 5: return ", sample_perspective";
+            case 6: return ", sample_no_perspective";
             default: return "";
         }
     };
@@ -21275,6 +21283,745 @@ bool runTcsForVertex(
         tcsInterp.captureTcsPatchOutputs(*patchVaryingsOut);
     }
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// GL_INTEL_conservative_rasterization (the extension's section 14.6.4 and its
+// changes to section 15.2.2): the replay of a triangle stream draws, for each
+// triangle, the pixels whose squares the triangle's visible polygon reaches.
+// ---------------------------------------------------------------------------
+namespace {
+
+// The squares the extension names, as half widths in pixels: a pixel is
+// produced when its square expanded by 1/512 of a pixel meets the polygon,
+// and passes the inner coverage test when the polygon shrunk by 1/512
+// contains its square. The replay draws the polygon expanded by a whole
+// pixel more, so that every sample of a produced pixel is covered, and the
+// fragment function keeps the pixels whose centres the first rule admits.
+constexpr double kConservativeHalf = 0.5 + 1.0 / 512.0;
+constexpr double kInnerHalf = 0.5 + 1.0 / 512.0;
+constexpr double kDrawnHalf = kConservativeHalf + 0.5 + 1.0 / 64.0;
+// The polygon edges the fragment test carries: a triangle clipped by the
+// near and far planes and by the plane w = kConservativeMinW has six.
+constexpr std::size_t kConservativeMaxEdges = 6;
+// The grid, in steps a pixel, on which the rasterizer places the vertices
+// of the triangles it draws (the drawn polygon's vertices are put on it).
+constexpr double kConservativeGrid = 256.0;
+constexpr double kConservativeMinW = 1.0e-6;
+// Floats the replay adds to each vertex: four noperspective vectors of edge
+// values at the pixel centre and one flat vector holding the coverage word.
+constexpr std::uint32_t kConservativeAddedFloats = 20;
+constexpr const char* kConservativeUserNames[5] = {
+    "appgl_cr0", "appgl_cr1", "appgl_cr2", "appgl_cr3", "appgl_cr4"};
+
+struct CrClipVertex {
+    double c[4];
+    double weight[3];  // of the triangle's vertices, linear in clip space
+};
+
+struct CrPoint {
+    double x;
+    double y;
+};
+
+struct CrEdge {
+    double nx;  // outward unit normal
+    double ny;
+    double d;   // n . p <= d inside
+};
+
+// Keeps the part of a clip-space polygon where a . c + k >= 0.
+void crClipToPlane(std::vector<CrClipVertex>& poly, const double a[4], double k) {
+    if (poly.empty()) return;
+    std::vector<CrClipVertex> out;
+    out.reserve(poly.size() + 1);
+    auto dist = [&](const CrClipVertex& p) {
+        return a[0] * p.c[0] + a[1] * p.c[1] + a[2] * p.c[2] + a[3] * p.c[3] + k;
+    };
+    for (std::size_t i = 0; i < poly.size(); ++i) {
+        const CrClipVertex& p = poly[i];
+        const CrClipVertex& q = poly[(i + 1) % poly.size()];
+        const double dp = dist(p);
+        const double dq = dist(q);
+        if (dp >= 0.0) out.push_back(p);
+        if ((dp >= 0.0) != (dq >= 0.0)) {
+            const double t = dp / (dp - dq);
+            CrClipVertex m;
+            for (int j = 0; j < 4; ++j) m.c[j] = p.c[j] + t * (q.c[j] - p.c[j]);
+            for (int j = 0; j < 3; ++j) m.weight[j] = p.weight[j] + t * (q.weight[j] - p.weight[j]);
+            out.push_back(m);
+        }
+    }
+    poly.swap(out);
+}
+
+// Keeps the part of a counter-clockwise window-space polygon where n . p <= d.
+void crClipToHalfPlane(std::vector<CrPoint>& poly, double nx, double ny, double d) {
+    if (poly.empty()) return;
+    std::vector<CrPoint> out;
+    out.reserve(poly.size() + 1);
+    for (std::size_t i = 0; i < poly.size(); ++i) {
+        const CrPoint& p = poly[i];
+        const CrPoint& q = poly[(i + 1) % poly.size()];
+        const double dp = d - (nx * p.x + ny * p.y);
+        const double dq = d - (nx * q.x + ny * q.y);
+        if (dp >= 0.0) out.push_back(p);
+        if ((dp >= 0.0) != (dq >= 0.0)) {
+            const double t = dp / (dp - dq);
+            out.push_back({p.x + t * (q.x - p.x), p.y + t * (q.y - p.y)});
+        }
+    }
+    poly.swap(out);
+}
+
+double crSignedArea(const std::vector<CrPoint>& poly) {
+    double a = 0.0;
+    for (std::size_t i = 0; i < poly.size(); ++i) {
+        const CrPoint& p = poly[i];
+        const CrPoint& q = poly[(i + 1) % poly.size()];
+        a += p.x * q.y - q.x * p.y;
+    }
+    return 0.5 * a;
+}
+
+// The interpolation class of one float of the replay's varyings: 0 the
+// perspective-correct interpolation, 1 flat (the provoking vertex's value),
+// 2 linear in window space.
+std::uint8_t crFloatClass(std::uint8_t interp, std::uint8_t baseType) {
+    if (baseType != 0 || interp == 1) return 1;
+    if (interp == 2 || interp == 4 || interp == 6) return 2;
+    return 0;
+}
+
+}  // namespace
+
+bool expandConservativeTriangles(const EmulatedDraw& in,
+                                 const ConservativeRasterization& raster,
+                                 EmulatedDraw& out,
+                                 std::string* diagnostic) {
+    auto fail = [&](const std::string& why) {
+        if (diagnostic != nullptr) *diagnostic = why;
+        return false;
+    };
+    if (in.topology != GL_TRIANGLES) return fail("not a triangle list");
+    if (raster.viewportWidth <= 0.0 || raster.viewportHeight <= 0.0) return fail("empty viewport");
+    if (in.hasViewportIndex) return fail("a viewport index per vertex");
+    const std::size_t fpv = in.floatsPerVertex;
+    const std::size_t vertexCount = in.vertexCount;
+    if (fpv < 4 || in.expandedVertexData.size() < vertexCount * fpv) return fail("short payload");
+
+    // The record: position, the varyings, the clip and cull distances, then
+    // the trailing slots of the layer, the point size, the primitive and the
+    // viewport index (EmulatedDraw).
+    const bool perSlot = !in.varyingStageSlotWidths.empty();
+    const auto& slotWidths = perSlot ? in.varyingStageSlotWidths : in.varyingWidths;
+    const auto& slotInterp = in.varyingStageSlotInterp.empty() ? in.varyingInterp : in.varyingStageSlotInterp;
+    const auto& slotBaseType =
+        in.varyingStageSlotBaseType.empty() ? in.varyingBaseType : in.varyingStageSlotBaseType;
+    std::vector<std::uint8_t> floatClass;
+    for (std::size_t s = 0; s < slotWidths.size(); ++s) {
+        const std::uint8_t cls = crFloatClass(s < slotInterp.size() ? slotInterp[s] : 0,
+                                              s < slotBaseType.size() ? slotBaseType[s] : 0);
+        for (std::uint32_t k = 0; k < slotWidths[s]; ++k) floatClass.push_back(cls);
+    }
+    const std::size_t varyingFloats = floatClass.size();
+    const std::size_t distanceFloats = in.clipDistanceLen + in.cullDistanceLen;
+    const std::size_t trailingIn = (in.hasLayer ? 1u : 0u) + (in.hasPointSize ? 1u : 0u) +
+                                   (in.hasPrimitiveID ? 1u : 0u);
+    if (4 + varyingFloats + distanceFloats + trailingIn != fpv) return fail("record layout");
+    const bool addPrimitiveId = !in.hasPrimitiveID;
+    const std::size_t outFpv = fpv + kConservativeAddedFloats + (addPrimitiveId ? 1u : 0u);
+    const bool withDoubles = in.expandedVertexDoubleData.size() >= vertexCount * fpv;
+
+    out = in;
+    out.expandedVertexData.clear();
+    out.expandedVertexDoubleData.clear();
+    out.vertexStreams.clear();
+    out.floatsPerVertex = outFpv;
+    out.vertexCount = 0;
+    out.conservativeCoverage = raster.coverageMode;
+    // The five added vectors: user names past every location a program uses.
+    const std::size_t slotCountIn = slotWidths.size();
+    const bool keepIdentities = in.varyingIdentities.size() == in.varyingNames.size();
+    const bool keepSlotCounts = !perSlot || in.varyingSlotCounts.size() == in.varyingWidths.size();
+    auto padTo = [](auto& v, std::size_t n, auto value) {
+        if (v.size() < n) v.resize(n, value);
+    };
+    if (!perSlot) {
+        out.varyingStageSlotWidths = in.varyingWidths;
+        out.varyingStageSlotLocations = in.varyingLocations;
+        out.varyingStageSlotInterp = in.varyingInterp;
+        out.varyingStageSlotBaseType = in.varyingBaseType;
+        out.varyingStageSlotScalarByteSize = in.varyingScalarByteSize;
+        out.varyingSlotCounts.assign(in.varyingWidths.size(), 1u);
+    }
+    padTo(out.varyingStageSlotLocations, slotCountIn, 0u);
+    padTo(out.varyingStageSlotComponents, slotCountIn, 0u);
+    padTo(out.varyingStageSlotInterp, slotCountIn, std::uint8_t{0});
+    padTo(out.varyingStageSlotBaseType, slotCountIn, std::uint8_t{0});
+    padTo(out.varyingStageSlotScalarByteSize, slotCountIn, std::uint8_t{4});
+    padTo(out.varyingStageSlotUserNames, slotCountIn, std::string());
+    for (std::uint32_t k = 0; k < 5; ++k) {
+        out.varyingNames.push_back(kConservativeUserNames[k]);
+        out.varyingWidths.push_back(4);
+        out.varyingLocations.push_back(0);
+        if (keepIdentities) out.varyingIdentities.push_back({0u, ~0u});
+        out.varyingInterp.push_back(k < 4 ? 2 : 1);
+        out.varyingBaseType.push_back(0);
+        out.varyingScalarByteSize.push_back(4);
+        if (!out.varyingDeclaredLocation.empty()) out.varyingDeclaredLocation.push_back(0);
+        if (!out.varyingStreams.empty()) out.varyingStreams.push_back(0);
+        out.varyingStageSlotWidths.push_back(4);
+        out.varyingStageSlotLocations.push_back(0);
+        out.varyingStageSlotComponents.push_back(0);
+        out.varyingStageSlotInterp.push_back(k < 4 ? 2 : 1);
+        out.varyingStageSlotBaseType.push_back(0);
+        out.varyingStageSlotScalarByteSize.push_back(4);
+        out.varyingStageSlotUserNames.push_back(kConservativeUserNames[k]);
+        if (keepSlotCounts) out.varyingSlotCounts.push_back(1);
+    }
+    if (addPrimitiveId) {
+        out.hasPrimitiveID = true;
+        std::uint32_t maxLocation = 0;
+        for (std::size_t s = 0; s < slotCountIn; ++s) {
+            maxLocation = std::max(maxLocation, out.varyingStageSlotLocations[s]);
+        }
+        out.primitiveIDLocation = slotCountIn == 0 ? 0u : maxLocation + 1u;
+    }
+
+    const double vx = raster.viewportX;
+    const double vy = raster.viewportY;
+    const double halfW = 0.5 * raster.viewportWidth;
+    const double halfH = 0.5 * raster.viewportHeight;
+    const double windowSign = raster.upperLeftOrigin ? -1.0 : 1.0;
+    std::vector<CrClipVertex> poly;
+    std::vector<CrPoint> window;
+    std::vector<CrPoint> drawn;
+    std::vector<CrEdge> edges;
+    std::vector<double> record(outFpv);
+    std::vector<double> fan;
+    const std::size_t triangleCount = vertexCount / 3;
+    for (std::size_t t = 0; t < triangleCount; ++t) {
+        const std::size_t base = t * 3;
+        double C[3][4];
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                const std::size_t at = (base + i) * fpv + j;
+                C[i][j] = withDoubles ? in.expandedVertexDoubleData[at]
+                                      : static_cast<double>(in.expandedVertexData[at]);
+            }
+        }
+        const std::size_t provoking = raster.provokeFirst ? 0 : 2;
+
+        // The visible polygon: the triangle clipped by the near and far
+        // planes unless depth clamping is on (GL 4.6 core section 13.7), and
+        // by w >= kConservativeMinW, where its window coordinates exist.
+        poly.clear();
+        for (int i = 0; i < 3; ++i) {
+            CrClipVertex v{};
+            for (int j = 0; j < 4; ++j) v.c[j] = C[i][j];
+            v.weight[i] = 1.0;
+            poly.push_back(v);
+        }
+        if (raster.clipNearFar) {
+            const double nearPlane[4] = {0.0, 0.0, 1.0, raster.depthZeroToOne ? 0.0 : 1.0};
+            const double farPlane[4] = {0.0, 0.0, -1.0, 1.0};
+            crClipToPlane(poly, nearPlane, 0.0);
+            crClipToPlane(poly, farPlane, 0.0);
+        }
+        const double wPlane[4] = {0.0, 0.0, 0.0, 1.0};
+        crClipToPlane(poly, wPlane, -kConservativeMinW);
+        if (poly.size() < 3) continue;
+
+        window.clear();
+        double xmin = 0.0, xmax = 0.0, ymin = 0.0, ymax = 0.0;
+        for (std::size_t k = 0; k < poly.size(); ++k) {
+            const double w = poly[k].c[3];
+            const CrPoint p{vx + (poly[k].c[0] / w + 1.0) * halfW,
+                            vy + (poly[k].c[1] / w + 1.0) * halfH};
+            if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+                window.clear();
+                break;
+            }
+            xmin = k == 0 ? p.x : std::min(xmin, p.x);
+            xmax = k == 0 ? p.x : std::max(xmax, p.x);
+            ymin = k == 0 ? p.y : std::min(ymin, p.y);
+            ymax = k == 0 ? p.y : std::max(ymax, p.y);
+            window.push_back(p);
+        }
+        if (window.size() < 3) continue;
+
+        // The polygon's edges, or for a polygon of no area the two sides of
+        // the segment it spans: the extension's polygons of area zero
+        // generate fragments; GL counts them back-facing (section 14.6.1).
+        const double area = crSignedArea(window);
+        const double extent = std::max({xmax - xmin, ymax - ymin, 1.0});
+        const bool degenerate = std::fabs(area) <= 1.0e-9 * extent * extent;
+        edges.clear();
+        if (!degenerate) {
+            for (std::size_t k = 0; k < window.size(); ++k) {
+                const CrPoint& a = window[k];
+                const CrPoint& b = window[(k + 1) % window.size()];
+                const double ex = b.x - a.x;
+                const double ey = b.y - a.y;
+                const double len = std::sqrt(ex * ex + ey * ey);
+                if (!(len > 1.0e-12 * extent)) continue;
+                const double nx = (area > 0.0 ? ey : -ey) / len;
+                const double ny = (area > 0.0 ? -ex : ex) / len;
+                edges.push_back({nx, ny, nx * a.x + ny * a.y});
+            }
+        } else {
+            std::size_t ia = 0, ib = 0;
+            double best = -1.0;
+            for (std::size_t i = 0; i < window.size(); ++i) {
+                for (std::size_t j = i + 1; j < window.size(); ++j) {
+                    const double dx = window[j].x - window[i].x;
+                    const double dy = window[j].y - window[i].y;
+                    if (dx * dx + dy * dy > best) {
+                        best = dx * dx + dy * dy;
+                        ia = i;
+                        ib = j;
+                    }
+                }
+            }
+            const double len = std::sqrt(std::max(best, 0.0));
+            if (len > 1.0e-12 * extent) {
+                const double nx = (window[ib].y - window[ia].y) / len;
+                const double ny = -(window[ib].x - window[ia].x) / len;
+                const double d = nx * window[ia].x + ny * window[ia].y;
+                edges.push_back({nx, ny, d});
+                edges.push_back({-nx, -ny, -d});
+            }
+        }
+        if (edges.size() > kConservativeMaxEdges) return fail("too many polygon edges");
+
+        // The drawn polygon: the bounding box expanded by kDrawnHalf, cut by
+        // each edge moved out by kDrawnHalf's support in its direction.
+        drawn = {{xmin - kDrawnHalf, ymin - kDrawnHalf}, {xmax + kDrawnHalf, ymin - kDrawnHalf},
+                 {xmax + kDrawnHalf, ymax + kDrawnHalf}, {xmin - kDrawnHalf, ymax + kDrawnHalf}};
+        for (const CrEdge& e : edges) {
+            crClipToHalfPlane(drawn, e.nx, e.ny,
+                              e.d + kDrawnHalf * (std::fabs(e.nx) + std::fabs(e.ny)));
+        }
+        // Where the plane of a foreshortened triangle turns away (1 / w, an
+        // affine function of the window position over the plane, falls to
+        // zero within the drawn polygon) no point of the plane projects in
+        // front of the eye. The drawn polygon is cut where 1 / w falls to
+        // 1/1024 of its least value on the visible polygon, moved in by twice
+        // what placing a point on the grid (below) can change 1 / w by, so
+        // that every point of the part before the cut still has a plane
+        // point once it is placed: that part takes the plane's values, the
+        // part past it (pixels whose squares still reach the polygon) the
+        // visible polygon's first vertex's. A plane so steep that the cut
+        // would reach the visible polygon is drawn with its points where they
+        // fall instead.
+        bool haveHorizon = false;
+        bool snapToGrid = true;
+        double horizonNx = 0.0, horizonNy = 0.0, horizonD = 0.0;  // before the cut: n . p <= d
+        if (!degenerate) {
+            const CrClipVertex& a = poly[0];
+            std::size_t ib = 1;
+            std::size_t ic = 2;
+            double best = 0.0;
+            for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
+                for (std::size_t j = i + 1; j < poly.size(); ++j) {
+                    const double cross = (window[i].x - window[0].x) * (window[j].y - window[0].y) -
+                                         (window[i].y - window[0].y) * (window[j].x - window[0].x);
+                    if (std::fabs(cross) > best) {
+                        best = std::fabs(cross);
+                        ib = i;
+                        ic = j;
+                    }
+                }
+            }
+            const double x0 = window[0].x, y0 = window[0].y;
+            const double x1 = window[ib].x - x0, y1 = window[ib].y - y0;
+            const double x2 = window[ic].x - x0, y2 = window[ic].y - y0;
+            const double g0 = 1.0 / a.c[3];
+            const double g1 = 1.0 / poly[ib].c[3] - g0;
+            const double g2 = 1.0 / poly[ic].c[3] - g0;
+            const double det = x1 * y2 - x2 * y1;
+            if (std::fabs(det) > 0.0) {
+                const double ga = (g1 * y2 - g2 * y1) / det;
+                const double gb = (x1 * g2 - x2 * g1) / det;
+                double gLeast = g0;
+                for (const CrClipVertex& v : poly) gLeast = std::min(gLeast, 1.0 / v.c[3]);
+                // before the cut: ga (x - x0) + gb (y - y0) + g0 >= level
+                const double gridMove = (std::fabs(ga) + std::fabs(gb)) / (2.0 * kConservativeGrid);
+                const double level = gLeast / 1024.0 + 2.0 * gridMove;
+                haveHorizon = std::isfinite(ga) && std::isfinite(gb);
+                snapToGrid = !haveHorizon || level < 0.5 * gLeast;
+                horizonNx = -ga;
+                horizonNy = -gb;
+                horizonD = g0 - level - ga * x0 - gb * y0;
+            }
+        }
+        if (drawn.size() < 3) continue;
+        std::vector<CrPoint> pieces[2] = {drawn, {}};
+        if (haveHorizon) {
+            pieces[1] = drawn;
+            crClipToHalfPlane(pieces[0], horizonNx, horizonNy, horizonD);
+            crClipToHalfPlane(pieces[1], -horizonNx, -horizonNy, -horizonD);
+        }
+        // The drawn polygon keeps the triangle's orientation; one of no area
+        // is drawn the way GL faces it, as a back face.
+        double emitSign = area > 0.0 ? 1.0 : -1.0;
+        if (degenerate) emitSign = raster.frontFaceCCW ? -windowSign : windowSign;
+        for (int part = 0; part < 2; ++part) {
+            drawn = pieces[part];
+            // The rasterizer moves each vertex of a triangle to the nearest
+            // point of a grid of 1/256 of a pixel and interpolates over the
+            // triangle so placed with the values given for the vertex where
+            // it was: a value then lands up to 1/512 of a pixel of its slope
+            // away from the triangle's own. So each drawn vertex is put on
+            // that grid first, and its plane point, varyings and edge values
+            // are those of the point it is drawn at. A point equal to the one
+            // before it, or a last point equal to the first, is dropped.
+            if (snapToGrid) {
+                std::vector<CrPoint> snapped;
+                for (const CrPoint& p : drawn) {
+                    const CrPoint s{std::nearbyint(p.x * kConservativeGrid) / kConservativeGrid,
+                                    std::nearbyint(p.y * kConservativeGrid) / kConservativeGrid};
+                    if (snapped.empty() || s.x != snapped.back().x || s.y != snapped.back().y) snapped.push_back(s);
+                }
+                while (snapped.size() > 1 && snapped.front().x == snapped.back().x &&
+                       snapped.front().y == snapped.back().y) snapped.pop_back();
+                drawn.swap(snapped);
+            }
+            if (drawn.size() < 3) continue;
+            // A polygon of no area has no plane to solve: its fan takes the
+            // visible polygon's first vertex's depth and values (below).
+            const bool planeValues = part == 0 && !degenerate;
+            if (emitSign < 0.0) std::reverse(drawn.begin(), drawn.end());
+
+            // Each drawn vertex: the point of the triangle's plane it projects
+            // from, so that every interpolation over the drawn triangles gives
+            // the values the triangle's own would at each pixel.
+            fan.assign(drawn.size() * outFpv, 0.0);
+            for (std::size_t k = 0; k < drawn.size(); ++k) {
+                const CrPoint q = drawn[k];
+                const double ndcX = (q.x - vx) / halfW - 1.0;
+                const double ndcY = (q.y - vy) / halfH - 1.0;
+                double a[3], b[3];
+                for (int i = 0; i < 3; ++i) {
+                    a[i] = C[i][0] - ndcX * C[i][3];
+                    b[i] = C[i][1] - ndcY * C[i][3];
+                }
+                double lambda[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+                                    a[0] * b[1] - a[1] * b[0]};
+                const double den = lambda[0] + lambda[1] + lambda[2];
+                double H[4] = {0.0, 0.0, 0.0, 0.0};
+                bool onPlane = planeValues && std::fabs(den) > 1.0e-300 && std::isfinite(den);
+                if (onPlane) {
+                    for (int i = 0; i < 3; ++i) lambda[i] /= den;
+                    for (int j = 0; j < 4; ++j) {
+                        H[j] = lambda[0] * C[0][j] + lambda[1] * C[1][j] + lambda[2] * C[2][j];
+                    }
+                    onPlane = H[3] > kConservativeMinW * 1.0e-3 && std::isfinite(H[3]);
+                }
+                if (!onPlane) {
+                    // No point of the plane projects there in front of the eye (a
+                    // triangle of no area, or one seen edge on): the visible
+                    // polygon's first vertex gives the depth and the values.
+                    const CrClipVertex& v = poly.front();
+                    for (int i = 0; i < 3; ++i) lambda[i] = v.weight[i];
+                    H[3] = v.c[3];
+                    H[0] = ndcX * H[3];
+                    H[1] = ndcY * H[3];
+                    H[2] = v.c[2];
+                }
+                double screen[3];
+                for (int i = 0; i < 3; ++i) screen[i] = lambda[i] * C[i][3] / H[3];
+                double* dst = fan.data() + k * outFpv;
+                for (int j = 0; j < 4; ++j) dst[j] = H[j];
+                auto source = [&](std::size_t vertex, std::size_t index) {
+                    const std::size_t at = (base + vertex) * fpv + index;
+                    return withDoubles ? in.expandedVertexDoubleData[at]
+                                       : static_cast<double>(in.expandedVertexData[at]);
+                };
+                for (std::size_t f = 0; f < varyingFloats; ++f) {
+                    const std::size_t index = 4 + f;
+                    switch (floatClass[f]) {
+                        case 1:
+                            dst[index] = source(provoking, index);
+                            break;
+                        case 2:
+                            dst[index] = screen[0] * source(0, index) + screen[1] * source(1, index) +
+                                         screen[2] * source(2, index);
+                            break;
+                        default:
+                            dst[index] = lambda[0] * source(0, index) + lambda[1] * source(1, index) +
+                                         lambda[2] * source(2, index);
+                            break;
+                    }
+                }
+                // The edge values: O (out where positive), the box, I (inner where
+                // every one is at most zero); an edge that does not exist is
+                // always in.
+                double values[16];
+                for (std::size_t e = 0; e < kConservativeMaxEdges; ++e) {
+                    if (e < edges.size()) {
+                        const CrEdge& g = edges[e];
+                        const double s = std::fabs(g.nx) + std::fabs(g.ny);
+                        const double at = g.nx * q.x + g.ny * q.y - g.d;
+                        values[e] = at - kConservativeHalf * s;
+                        values[10 + e] = at + kInnerHalf * s;
+                    } else {
+                        values[e] = -1.0;
+                        values[10 + e] = -1.0;
+                    }
+                }
+                values[6] = (xmin - kConservativeHalf) - q.x;
+                values[7] = q.x - (xmax + kConservativeHalf);
+                values[8] = (ymin - kConservativeHalf) - q.y;
+                values[9] = q.y - (ymax + kConservativeHalf);
+                if (degenerate) values[10] = 1.0;  // no pixel is inside a polygon of no area
+                const std::size_t added = 4 + varyingFloats;
+                for (std::size_t v = 0; v < 16; ++v) dst[added + v] = values[v];
+                dst[added + 16] = static_cast<double>(raster.coverageBits);
+                dst[added + 17] = 0.0;
+                dst[added + 18] = 0.0;
+                dst[added + 19] = 0.0;
+                // Clip and cull distances: interpolated as the varyings are.
+                const std::size_t distIn = 4 + varyingFloats;
+                const std::size_t distOut = added + kConservativeAddedFloats;
+                for (std::size_t f = 0; f < distanceFloats; ++f) {
+                    dst[distOut + f] = lambda[0] * source(0, distIn + f) +
+                                       lambda[1] * source(1, distIn + f) +
+                                       lambda[2] * source(2, distIn + f);
+                }
+            }
+
+            // Emit the drawn polygon as a fan of triangles; the trailing slots
+            // (layer, point size, primitive) are the provoking vertex's, bit for
+            // bit, and the primitive is the triangle's index when the stage gave
+            // none.
+            const std::size_t trailingFrom = 4 + varyingFloats + distanceFloats;
+            const std::size_t trailingTo = trailingFrom + kConservativeAddedFloats;
+            auto emit = [&](std::size_t k) {
+                const double* src = fan.data() + k * outFpv;
+                const std::size_t provokingAt = (base + provoking) * fpv;
+                for (std::size_t j = 0; j < trailingTo; ++j) {
+                    // A flat value is the provoking vertex's bits (an integer
+                    // varying is carried in the float payload as its bits).
+                    const bool flatFloat = j >= 4 && j < 4 + varyingFloats && floatClass[j - 4] == 1;
+                    out.expandedVertexData.push_back(flatFloat ? in.expandedVertexData[provokingAt + j]
+                                                               : static_cast<float>(src[j]));
+                }
+                std::size_t from = provokingAt + trailingFrom;
+                if (in.hasLayer) out.expandedVertexData.push_back(in.expandedVertexData[from++]);
+                if (in.hasPointSize) out.expandedVertexData.push_back(in.expandedVertexData[from++]);
+                if (in.hasPrimitiveID) {
+                    out.expandedVertexData.push_back(in.expandedVertexData[from++]);
+                } else {
+                    const std::int32_t id = static_cast<std::int32_t>(t);
+                    float bits = 0.0f;
+                    std::memcpy(&bits, &id, sizeof bits);
+                    out.expandedVertexData.push_back(bits);
+                }
+                if (withDoubles) {
+                    for (std::size_t j = 0; j < trailingTo; ++j) {
+                        const bool flatFloat = j >= 4 && j < 4 + varyingFloats && floatClass[j - 4] == 1;
+                        out.expandedVertexDoubleData.push_back(
+                            flatFloat ? in.expandedVertexDoubleData[provokingAt + j] : src[j]);
+                    }
+                    const std::size_t done = out.expandedVertexData.size();
+                    for (std::size_t j = trailingTo; j < outFpv; ++j) {
+                        out.expandedVertexDoubleData.push_back(
+                            static_cast<double>(out.expandedVertexData[done - outFpv + j]));
+                    }
+                }
+                ++out.vertexCount;
+            };
+            for (std::size_t k = 1; k + 1 < drawn.size(); ++k) {
+                emit(0);
+                emit(k);
+                emit(k + 1);
+            }
+        }
+    }
+    out.streamVertexCounts = {};
+    out.streamVertexCounts[0] = out.vertexCount;
+    if (!in.vertexStreams.empty()) out.vertexStreams.assign(out.vertexCount, 0u);
+    return true;
+}
+
+// The fragment function of a conservative replay: the pixels outside the
+// conservative region of the triangle are discarded, the invocation ending
+// there (a discarded invocation that went on could still write memory at
+// a pixel the extension does not produce), and gl_SampleMaskIn is
+// the word the extension gives a conservatively rasterized fragment
+// (section 15.2.2): every sample covered, less those the sample mask removes;
+// under layout(inner_coverage) that word only for a pixel that passes the
+// inner coverage test, else zero; under layout(post_depth_coverage) the
+// samples that passed the early tests among them.
+std::string rewriteFragmentMSLForConservativeRasterization(const std::string& fsMsl,
+                                                           std::uint8_t coverageMode) {
+    if (coverageMode < 1 || coverageMode > 3) return std::string();
+    ReplayFragmentEntry entry;
+    if (!findReplayFragmentEntry(fsMsl, entry)) return std::string();
+    // The added inputs must fit the raster interface with the function's own.
+    {
+        std::vector<ReplayFragmentInput> inputs;
+        std::uint32_t components = 0;
+        std::size_t bodyFrom = 0;
+        if (fsMsl.find("struct main0_in") != std::string::npos &&
+            !parseReplayFragmentInputs(fsMsl, inputs, components, bodyFrom)) {
+            return std::string();
+        }
+        if (components + kConservativeAddedFloats + replayFragmentOwnComponents(fsMsl, entry) +
+                kReplayRasterMargin > kReplayRasterComponents) {
+            return std::string();
+        }
+    }
+    // The function's return type, the text between the fragment keyword
+    // and the function's name: a function that returns nothing ends at
+    // the discard with a plain return, any other with a value-initialised
+    // result (the prologue runs before the function sets its outputs).
+    const std::size_t nameAt = entry.paramsBegin - std::strlen(" main0(");
+    const std::size_t keywordAt = fsMsl.rfind("fragment ", nameAt);
+    const std::size_t lineAt = fsMsl.rfind('\n', nameAt);
+    if (keywordAt == std::string::npos ||
+        (lineAt != std::string::npos && keywordAt < lineAt)) {
+        return std::string();
+    }
+    std::size_t typeBegin = keywordAt + std::strlen("fragment ");
+    std::size_t typeEnd = nameAt;
+    while (typeBegin < typeEnd && std::isspace(static_cast<unsigned char>(fsMsl[typeBegin]))) ++typeBegin;
+    while (typeEnd > typeBegin && std::isspace(static_cast<unsigned char>(fsMsl[typeEnd - 1]))) --typeEnd;
+    if (typeBegin == typeEnd) return std::string();
+    const bool returnsVoid = fsMsl.compare(typeBegin, typeEnd - typeBegin, "void") == 0;
+    const std::vector<std::string> params =
+        splitReplayParameters(fsMsl.substr(entry.paramsBegin, entry.paramsEnd - entry.paramsBegin));
+    std::string stageInType;
+    std::string stageInName;
+    std::string maskName;
+    for (const std::string& param : params) {
+        if (param.find("[[stage_in]]") != std::string::npos) {
+            std::size_t t = 0;
+            while (t < param.size() && std::isspace(static_cast<unsigned char>(param[t]))) ++t;
+            std::size_t tEnd = t;
+            while (tEnd < param.size() && replayIdentChar(param[tEnd])) ++tEnd;
+            stageInType = param.substr(t, tEnd - t);
+            stageInName = replayParameterName(param);
+        } else if (param.find("[[sample_mask") != std::string::npos) {
+            maskName = replayParameterName(param);
+        }
+    }
+    static const char* const kMembers =
+        "    float4 appgl_cr0 [[user(appgl_cr0), center_no_perspective]];\n"
+        "    float4 appgl_cr1 [[user(appgl_cr1), center_no_perspective]];\n"
+        "    float4 appgl_cr2 [[user(appgl_cr2), center_no_perspective]];\n"
+        "    float4 appgl_cr3 [[user(appgl_cr3), center_no_perspective]];\n"
+        "    float4 appgl_cr4 [[user(appgl_cr4), flat]];\n";
+    std::string out = fsMsl;
+    std::size_t bodyOpen = entry.bodyOpen;
+    std::string value;
+    if (!stageInType.empty() && !stageInName.empty()) {
+        const std::size_t structPos = out.find("struct " + stageInType);
+        if (structPos == std::string::npos || structPos > entry.paramsBegin) return std::string();
+        const std::size_t close = out.find("};", structPos);
+        if (close == std::string::npos || close > entry.paramsBegin) return std::string();
+        out.insert(close, kMembers);
+        bodyOpen += std::strlen(kMembers);
+        value = stageInName + ".";
+    } else {
+        std::size_t lineStart = out.rfind('\n', entry.paramsBegin);
+        lineStart = lineStart == std::string::npos ? 0 : lineStart + 1;
+        // The function's attributes may begin a line of their own above it.
+        while (lineStart > 1) {
+            const std::size_t prev = out.rfind('\n', lineStart - 2);
+            const std::size_t prevStart = prev == std::string::npos ? 0 : prev + 1;
+            if (out.compare(prevStart, 2, "[[") != 0) break;
+            lineStart = prevStart;
+        }
+        const std::string block = std::string("struct appgl_cr_in\n{\n") + kMembers + "};\n\n";
+        out.insert(lineStart, block);
+        const std::size_t paramsBegin = entry.paramsBegin + block.size();
+        const bool hasParams = out.find_first_not_of(" \t\r\n", paramsBegin) !=
+                               entry.paramsEnd + block.size();
+        const std::string param =
+            std::string("appgl_cr_in appgl_cr [[stage_in]]") + (hasParams ? ", " : "");
+        out.insert(paramsBegin, param);
+        bodyOpen += block.size() + param.size();
+        value = "appgl_cr.";
+    }
+    std::string prologue =
+        "\n    // conservative coverage " + std::to_string(static_cast<unsigned>(coverageMode)) +
+        ": the pixels of the drawn triangle outside the conservative region\n"
+        "    if (any(" + value + "appgl_cr0 > 0.0f) || any(" + value + "appgl_cr1.xy > 0.0f) ||\n"
+        "        any(" + value + "appgl_cr1.zw > 0.0f) || any(" + value + "appgl_cr2.xy > 0.0f))\n"
+        "    {\n"
+        "        discard_fragment();\n"
+        "        " + std::string(returnsVoid ? "return;" : "return {};") + "\n"
+        "    }\n";
+    if (!maskName.empty()) {
+        const std::string bits = "uint(" + value + "appgl_cr4.x)";
+        if (coverageMode == 2) {
+            prologue += "    " + maskName + " = (all(" + value + "appgl_cr2.zw <= 0.0f) && all(" + value +
+                        "appgl_cr3 <= 0.0f)) ? " + bits + " : 0u;\n";
+        } else if (coverageMode == 3) {
+            prologue += "    " + maskName + " &= " + bits + ";\n";
+        } else {
+            prologue += "    " + maskName + " = " + bits + ";\n";
+        }
+    }
+    if (bodyOpen >= out.size() || out[bodyOpen] != '{') return std::string();
+    out.insert(bodyOpen + 1, prologue);
+    if (!maskName.empty()) {
+        // The extension's section 15.2.2 gives every invocation of a
+        // conservatively rasterized fragment the whole word, with per-sample
+        // shading as without it. A function that runs per sample by its own
+        // inputs reads its coverage input ANDed with its own sample's bit;
+        // that AND is taken out here.
+        const std::string perSample = "(" + maskName + " & (1 << gl_SampleID))";
+        const std::string whole = "(" + maskName + ")";
+        for (std::size_t at = out.find(perSample, bodyOpen); at != std::string::npos;
+             at = out.find(perSample, at + whole.size())) {
+            out.replace(at, perSample.size(), whole);
+        }
+    }
+    return out;
+}
+
+// The interpolation of each of the replay's varyings taken from the fragment
+// function's input of the same user name: the vertex function's outputs then
+// carry the qualifiers the fragment function reads them with.
+void applyFragmentInterpolationToReplay(EmulatedDraw& draw, const std::string& fragmentMSL) {
+    std::vector<ReplayFragmentInput> inputs;
+    std::uint32_t components = 0;
+    std::size_t bodyFrom = 0;
+    if (!parseReplayFragmentInputs(fragmentMSL, inputs, components, bodyFrom)) return;
+    const bool perSlot = !draw.varyingStageSlotWidths.empty();
+    const std::size_t slots = perSlot ? draw.varyingStageSlotWidths.size() : draw.varyingWidths.size();
+    const auto& locations = perSlot ? draw.varyingStageSlotLocations : draw.varyingLocations;
+    auto& interp = perSlot ? draw.varyingStageSlotInterp : draw.varyingInterp;
+    if (interp.size() < slots) interp.resize(slots, 0);
+    for (std::size_t s = 0; s < slots; ++s) {
+        std::string user;
+        if (s < draw.varyingStageSlotUserNames.size() && !draw.varyingStageSlotUserNames[s].empty()) {
+            user = draw.varyingStageSlotUserNames[s];
+        } else if (s < locations.size()) {
+            user = "locn" + std::to_string(locations[s]);
+            if (perSlot && s < draw.varyingStageSlotComponents.size() &&
+                draw.varyingStageSlotComponents[s] != 0) {
+                user += "_" + std::to_string(draw.varyingStageSlotComponents[s]);
+            }
+        }
+        for (const ReplayFragmentInput& input : inputs) {
+            if (input.user != user) continue;
+            const std::string declaration =
+                fragmentMSL.substr(input.lineBegin, input.lineEnd - input.lineBegin);
+            const std::string qualifier = replayInterpolationQualifier(declaration);
+            static const char* const kForms[] = {
+                "", ", flat", ", center_no_perspective", ", centroid_perspective",
+                ", centroid_no_perspective", ", sample_perspective", ", sample_no_perspective"};
+            for (std::uint8_t code = 0; code < 7; ++code) {
+                if (qualifier == kForms[code]) interp[s] = code;
+            }
+            break;
+        }
+    }
 }
 
 }  // namespace appgl

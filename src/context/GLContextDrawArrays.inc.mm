@@ -468,6 +468,22 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         return true;
     }
     drawProfile.mark(GLDrawProfileBucket::ProgramResolve);
+    // GL_INTEL_conservative_rasterization: the triangles of a current
+    // program's draw while CONSERVATIVE_RASTERIZATION_INTEL is enabled
+    // (encodeConservativeVertexReplay); a draw it does not take keeps its
+    // route below.
+    if (program != nullptr && impl_->state->isEnabled(0x83FE)) {
+        GLVertexArrayObject* conservativeVao = impl_->currentVertexArrayOrDefault();
+        if (conservativeVao != nullptr &&
+            impl_->encodeConservativeVertexReplay(
+                *program, programName, *conservativeVao, mode, first, count,
+                /*indices=*/nullptr, /*instanceCount=*/1, /*baseInstance=*/0)) {
+            if (!program->gsPresent) {
+                impl_->updatePrimitiveCountersForNonGsDraw(mode, count, 1);
+            }
+            return true;
+        }
+    }
     // The draw of routeLegacyClientArrayWithGenericArrays: elements first ..
     // first + count - 1 (section 10.4) through the current program, the
     // vertex, colour, secondary colour and unit 0 coordinate arrays in the
@@ -4223,6 +4239,18 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             /*baseVertex=*/0, instancecount, baseinstance, drawID,
             /*countPrimitives=*/false)) {
         return true;
+    }
+
+    // GL_INTEL_conservative_rasterization, as in drawArrays (the primitive
+    // counters were credited above).
+    if (program != nullptr && impl_->state->isEnabled(0x83FE)) {
+        GLVertexArrayObject* conservativeVao = impl_->currentVertexArrayOrDefault();
+        if (conservativeVao != nullptr &&
+            impl_->encodeConservativeVertexReplay(
+                *program, programName, *conservativeVao, mode, first, count,
+                /*indices=*/nullptr, instancecount, baseinstance)) {
+            return true;
+        }
     }
 
     // A compatibility context draws from the fixed-function client arrays

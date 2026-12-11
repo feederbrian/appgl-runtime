@@ -269,6 +269,12 @@ struct EmulatedDraw {
     // unchanged at their SPIR-V Location). Zero when hasPrimitiveID
     // is false.
     std::uint32_t primitiveIDLocation = 0;
+    // GL_INTEL_conservative_rasterization: nonzero when the payload is the
+    // conservative expansion of a triangle stream (expandConservativeTriangles),
+    // and then how the fragment function's gl_SampleMaskIn is formed: 1 every
+    // covered sample, 2 under layout(inner_coverage), 3 under
+    // layout(post_depth_coverage).
+    std::uint8_t conservativeCoverage = 0;
     // True if emulation succeeded. False leaves expandedVertexData empty
     // and the caller should fall back to the existing no-GS path.
     bool ok = false;
@@ -509,7 +515,12 @@ EmulatedDraw emulateVsOnlyDrawForTf(
     const std::uint32_t* elementIndices = nullptr,
     const SampledTextureMap* sampledTextures = nullptr,
     const SampledTextureMap* storageImages = nullptr,
-    bool includeRasterVaryings = false);
+    bool includeRasterVaryings = false,
+    // True when the replay's output is rasterized and the program's
+    // fragment stage runs on the GPU: a storage block only the fragment
+    // stage references is the fragment stage's, not the replay's, and
+    // does not decline it.
+    bool storageBlocksOfVertexStageOnly = false);
 
 // Sprint 20 Decision F Option A Step 0: env-gated aggregate timing
 // counters for the VS-only transform-feedback CPU path. These are no-ops
@@ -960,7 +971,8 @@ bool runVertexStageForRasterPos(GLProgramObject& program,
 std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
                                            bool layeredFbo = true,
                                            bool viewportArrayBound = false,
-                                           float fixedPointSize = 1.0f);
+                                           float fixedPointSize = 1.0f,
+                                           bool clipControlYSign = true);
 
 // GL_NV_viewport_swizzle: swizzles the clip coordinates of each vertex of the
 // payload synthesisePassThroughVertexMSL reads (its first four floats) as the
@@ -1169,6 +1181,56 @@ void replayPackedFragmentBuffer(const EmulatedDraw& draw,
 // function body. Safe no-op on programs without a GS stage.
 std::unordered_set<std::string> scanStageReferencedUniforms(
     const std::vector<std::uint32_t>& spirv);
+
+// GL_INTEL_conservative_rasterization: the state a conservative expansion
+// reads at the draw. The window transform is the draw's viewport; clipNearFar
+// is false while depth clamping is on (GL 4.6 core section 13.7);
+// coverageBits is the gl_SampleMaskIn of a covered fragment: every sample of
+// the draw framebuffer less those the sample mask and sample coverage remove,
+// bit 0 alone without multisample rasterization (section 15.2.2).
+struct ConservativeRasterization {
+    double viewportX = 0.0;
+    double viewportY = 0.0;
+    double viewportWidth = 0.0;
+    double viewportHeight = 0.0;
+    bool clipNearFar = true;
+    bool depthZeroToOne = false;
+    bool frontFaceCCW = true;
+    bool upperLeftOrigin = false;
+    bool provokeFirst = false;
+    std::uint32_t coverageBits = 1;
+    std::uint8_t coverageMode = 1;  // EmulatedDraw::conservativeCoverage
+};
+
+// Replaces each triangle of a GL_TRIANGLES payload by the polygon its
+// conservative rasterization reaches (the extension's section 14.6.4: every
+// pixel whose square, expanded by 1/512 of a pixel, meets the triangle's
+// visible polygon; a polygon of no area too), expanded by one pixel more and
+// drawn as a fan, each vertex placed on the rasterizer's grid of 1/256 of a
+// pixel and taken as the point of the triangle's plane it projects from,
+// with the varyings the triangle gives there (a polygon of no area, which
+// has no plane, takes its first vertex's). Each vertex carries five added
+// varyings (user names appgl_cr0 to appgl_cr4): the values at the pixel
+// centre of the polygon's edges, of its bounding box and of the inner
+// coverage test, and the coverage word. Each triangle's provoking vertex is
+// its last, or its first under raster.provokeFirst. Returns false and leaves
+// `out` unspecified for a payload it does not handle.
+bool expandConservativeTriangles(const EmulatedDraw& in,
+                                 const ConservativeRasterization& raster,
+                                 EmulatedDraw& out,
+                                 std::string* diagnostic = nullptr);
+
+// The fragment function a conservative replay binds: it discards a pixel
+// outside the conservative region, ending the invocation there, and gives
+// gl_SampleMaskIn the word the extension's section 15.2.2 gives the
+// fragment for `coverageMode`. Empty when the function's form is not
+// handled.
+std::string rewriteFragmentMSLForConservativeRasterization(const std::string& fsMsl,
+                                                           std::uint8_t coverageMode);
+
+// Gives each varying of a replay the interpolation qualifier of the fragment
+// function's input of the same user name.
+void applyFragmentInterpolationToReplay(EmulatedDraw& draw, const std::string& fragmentMSL);
 
 }  // namespace appgl
 

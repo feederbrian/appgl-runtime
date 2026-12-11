@@ -42369,6 +42369,24 @@ fragment float4 appgl_scaled_resolve_array_fs(
                               const appgl::EmulatedDraw& ed,
                               AppGLSubmissionGroupKind fallbackSubgroupKind =
                                   AppGLSubmissionGroupKind::None);
+    // GL_INTEL_conservative_rasterization (section 14.6.4): the state the
+    // replay's conservative expansion reads at the draw.
+    appgl::ConservativeRasterization conservativeRasterizationForReplay(
+        const GLProgramObject& program) const;
+    // While CONSERVATIVE_RASTERIZATION_INTEL is enabled, a triangle-mode draw
+    // of a program whose vertex stage the CPU interpreter runs is drawn as
+    // the replay of that stage, which encodeEmulatedGsDraw expands
+    // conservatively. `indices` (null for consecutive vertices from `first`)
+    // are vertex numbers, the base vertex added. True when the draw was
+    // encoded; false, with nothing drawn and a line under
+    // APPGL_TRACE_CONSERVATIVE, when the caller's own route draws it.
+    bool encodeConservativeVertexReplay(GLProgramObject& program,
+                                        GLuint programName,
+                                        GLVertexArrayObject& vao,
+                                        GLenum mode, GLint first, GLsizei count,
+                                        const std::uint32_t* indices,
+                                        GLsizei instanceCount,
+                                        GLuint baseInstance);
 
     // GL_NV_fill_rectangle: a draw of triangles in the FILL_RECTANGLE_NV
     // polygon mode whose last vertex processing stage is the vertex shader of
@@ -67741,6 +67759,54 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             program.fragmentMSL,
             program.separableLinked);
     }
+    // GL_INTEL_conservative_rasterization (section 14.6.4): while it is
+    // enabled, each triangle of the stream is replaced by the polygon its
+    // conservative rasterization reaches; a viewport swizzle comes first, as
+    // it precedes rasterization. The varyings take the qualifiers of the
+    // fragment function's inputs they now pair with, which the expansion
+    // interpolates by. A stream the expansion or the fragment function's form
+    // does not take is drawn as it is, and the trace names why.
+    bool replaySwizzled = false;
+    if (state->isEnabled(0x83FE) &&  // CONSERVATIVE_RASTERIZATION_INTEL
+        replayDraw.topology == GL_TRIANGLES) {
+        const appgl::ConservativeRasterization raster =
+            conservativeRasterizationForReplay(program);
+        const bool traceConservative = std::getenv("APPGL_TRACE_CONSERVATIVE") != nullptr;
+        std::string why;
+        appgl::EmulatedDraw expanded;
+        if (appgl::rewriteFragmentMSLForConservativeRasterization(
+                program.fragmentMSL, raster.coverageMode).empty()) {
+            why = "fragment-form";
+        } else {
+            if (viewportSwizzle.active()) {
+                appgl::applyViewportSwizzleToReplay(replayDraw, viewportSwizzle.codes);
+                replaySwizzled = true;
+            }
+            appgl::applyFragmentInterpolationToReplay(replayDraw, program.fragmentMSL);
+            if (!appgl::expandConservativeTriangles(replayDraw, raster, expanded, &why) &&
+                why.empty()) {
+                why = "expansion";
+            }
+        }
+        if (!why.empty()) {
+            if (traceConservative) {
+                std::fprintf(stderr, "[APPGL_CONSERVATIVE] replay program=%u declined=%s\n",
+                             programName, why.c_str());
+            }
+        } else {
+            const std::size_t triangles = replayDraw.vertexCount / 3;
+            replayDraw = std::move(expanded);
+            if (traceConservative) {
+                std::fprintf(stderr,
+                    "[APPGL_CONSERVATIVE] replay program=%u triangles=%zu drawn=%zu coverage=%u\n",
+                    programName, triangles, replayDraw.vertexCount / 3,
+                    static_cast<unsigned>(replayDraw.conservativeCoverage));
+            }
+            if (replayDraw.vertexCount == 0) {
+                return true;
+            }
+        }
+    }
     // A double the fragment function reads crosses the replay as the two
     // 32-bit words of its binary64 value; the fragment function to bind
     // reads those words (appgl::carryReplayDoublesAsWords).
@@ -67753,9 +67819,25 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     // `[[render_target_array_index]]` declaration on an existing
     // pipeline, so we rebuild from scratch. The pipeline cache
     // flushed too (same rebuild-on-next-draw path).
+    // A conservative replay's vertex function carries the added varyings
+    // (user names appgl_cr0 to appgl_cr4) that another replay's does not.
+    const bool replayConservative = replayDraw.conservativeCoverage != 0;
+    // A conservative replay draws in place of the program's own vertex
+    // function, so it takes that function's draw-time clip-control Y sign
+    // or goes without it as that function does: the frame graph orients
+    // the draw's rows by it (the renderbuffer-only targets' Y mirror), and
+    // the program's other draws into the same target must find the rows
+    // the replay wrote where they write theirs.
+    const bool replayClipControlYSign =
+        !replayConservative || program.vertexMslHasClipControlYSignParameter;
     if (!program.gsPassThroughVertexMSL.empty() &&
         (program.gsPassThroughVertexMSLLayered != routeLayer ||
-         program.gsPassThroughVertexMSLViewportArray != routeViewportIndex)) {
+         program.gsPassThroughVertexMSLViewportArray != routeViewportIndex ||
+         (program.gsPassThroughVertexMSL.find("appgl_cr0") != std::string::npos) !=
+             replayConservative ||
+         (replayConservative &&
+          (program.gsPassThroughVertexMSL.find("_appgl_ClipControlYSign [[buffer(") !=
+           std::string::npos) != replayClipControlYSign))) {
         program.gsPassThroughVertexMSL.clear();
         program.gsPassThroughVertexMslUsesArgumentBuffer = false;
         for (auto& entry : program.gsPassThroughPipelineStateCache) {
@@ -67796,7 +67878,8 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                 1.0f, state->rasterState().pointSize);
         }
         program.gsPassThroughVertexMSL = appgl::synthesisePassThroughVertexMSL(
-            replayDraw, routeLayer, routeViewportIndex, fixedPointSize);
+            replayDraw, routeLayer, routeViewportIndex, fixedPointSize,
+            replayClipControlYSign);
         // S25 state_resolve lever: VS MSL content (re)synthesised in place —
         // drop any stale MSL-FNV memo entry referencing it (defense-in-depth
         // beyond the {ptr,size,data} identity self-heal).
@@ -67921,7 +68004,7 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     // runs before this replay). Each vertex takes the swizzle of the viewport
     // its viewport index names, or viewport 0's when no stage wrote one, and
     // the encoder is handed no swizzle of its own (below).
-    if (viewportSwizzle.active()) {
+    if (viewportSwizzle.active() && !replaySwizzled) {
         appgl::applyViewportSwizzleToReplay(replayDraw, viewportSwizzle.codes);
     }
     // GL_NV_fill_rectangle (the extension's changes to section 14.6.4): in the
@@ -68163,10 +68246,22 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     const bool replayPastRasterBudget =
         !needsFp64StageInRewrite && !replayDoubleWords &&
         appgl::replayFragmentInputsPassRasterBudget(replayDraw, program.fragmentMSL);
+    // The fragment function of a conservative replay names its coverage mode
+    // in a comment (rewriteFragmentMSLForConservativeRasterization), which
+    // keys the rewritten function the program keeps.
+    auto conservativeFragmentMode = [](const std::string& msl) -> std::uint8_t {
+        static constexpr char kTag[] = "conservative coverage ";
+        const std::size_t at = msl.find(kTag);
+        if (at == std::string::npos || at + sizeof(kTag) - 1 >= msl.size()) return 0;
+        const char digit = msl[at + sizeof(kTag) - 1];
+        return (digit >= '1' && digit <= '3') ? static_cast<std::uint8_t>(digit - '0') : 0;
+    };
     if (replayDraw.hasPrimitiveID || needsFp64StageInRewrite || replayDoubleWords ||
-        replayPastRasterBudget) {
+        replayPastRasterBudget || replayConservative) {
         if (program.gsPassThroughFragmentMSL.empty()
-            || program.gsPassThroughFragmentMSLPrimIdLoc != replayDraw.primitiveIDLocation) {
+            || program.gsPassThroughFragmentMSLPrimIdLoc != replayDraw.primitiveIDLocation
+            || conservativeFragmentMode(program.gsPassThroughFragmentMSL) !=
+                   replayDraw.conservativeCoverage) {
             std::string rewrittenFragment =
                 replayDoubleWords ? replayWordFragment : program.fragmentMSL;
             if (needsFp64StageInRewrite) {
@@ -68196,6 +68291,20 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                     releaseRetainedMetalObject(program.gsPassThroughVertexFunction);
                     program.gsPassThroughVertexFunction = nullptr;
                 }
+            }
+            if (replayConservative) {
+                std::string conservativeFragment =
+                    appgl::rewriteFragmentMSLForConservativeRasterization(
+                        rewrittenFragment, replayDraw.conservativeCoverage);
+                if (conservativeFragment.empty()) {
+                    if (std::getenv("APPGL_TRACE_CONSERVATIVE") != nullptr) {
+                        std::fprintf(stderr,
+                            "[APPGL_CONSERVATIVE] replay program=%u declined=fragment-form\n",
+                            programName);
+                    }
+                    return false;
+                }
+                rewrittenFragment = std::move(conservativeFragment);
             }
             program.gsPassThroughFragmentMSL = std::move(rewrittenFragment);
             // S25 state_resolve lever: the FS MSL content for this program just
@@ -68372,6 +68481,188 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             gsPipelineBuildError.c_str());
     }
     return ok;
+}
+
+appgl::ConservativeRasterization GLContext::Impl::conservativeRasterizationForReplay(
+    const GLProgramObject& program) const {
+    appgl::ConservativeRasterization raster;
+    const GLViewportState& viewport = state->viewport();
+    raster.viewportX = viewport.x;
+    raster.viewportY = viewport.y;
+    raster.viewportWidth = viewport.width;
+    raster.viewportHeight = viewport.height;
+    // GL 4.6 core section 13.7: depth clamping turns the near and far clip
+    // planes off (DEPTH_CLAMP is on while either plane's clamp is).
+    raster.clipNearFar = !state->isEnabled(GL_DEPTH_CLAMP);
+    raster.depthZeroToOne = state->clipDepthMode() == GL_ZERO_TO_ONE;
+    raster.frontFaceCCW = state->rasterState().frontFace != GL_CW;
+    raster.upperLeftOrigin = state->clipOrigin() == GL_UPPER_LEFT;
+    raster.provokeFirst = state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
+    // Section 15.2.2 as the extension changes it: every sample of a
+    // conservatively rasterized fragment is covered, less the samples
+    // SAMPLE_COVERAGE and SAMPLE_MASK remove; bit 0 alone without
+    // multisample rasterization.
+    const GLuint drawName = state->boundDrawFramebuffer();
+    const GLsizei samples = drawName == 0 ? defaultFramebufferSampleCount()
+                                          : framebufferObjectSampleCount(drawName);
+    if (samples > 1 && state->isEnabled(GL_MULTISAMPLE)) {
+        const std::uint32_t full = samples >= 32
+            ? 0xFFFFFFFFu
+            : ((1u << static_cast<std::uint32_t>(samples)) - 1u);
+        raster.coverageBits = full & combinedFragmentSampleMask(*state);
+    } else {
+        raster.coverageBits = 1u;
+    }
+    // The coverage input a fragment stage declares with
+    // layout(post_depth_coverage) in is spelled as the frame graph reads it.
+    raster.coverageMode = program.fragmentReflection.declaresInnerCoverage
+        ? 2
+        : (program.fragmentMSL.find("[[sample_mask, post_depth_coverage]]") != std::string::npos
+               ? 3 : 1);
+    return raster;
+}
+
+namespace {
+
+// The triangles of a draw of `mode` as a list of vertex numbers, each
+// triangle turned (its winding kept) so that its provoking vertex is last,
+// or first under the first-vertex convention (GL 4.6 core table 13.2).
+// False for a mode that is not a triangle mode the replay takes.
+bool appglConservativeTriangleList(GLenum mode, GLint first, GLsizei count,
+                                   const std::uint32_t* indices, bool provokeFirst,
+                                   std::vector<std::uint32_t>& out) {
+    out.clear();
+    auto vertexAt = [&](GLsizei i) -> std::uint32_t {
+        return indices != nullptr ? indices[i]
+                                  : static_cast<std::uint32_t>(first + i);
+    };
+    // a, b, c in the draw's order; p the position (0 to 2) of the
+    // provoking vertex among them.
+    auto push = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, int p) {
+        const std::uint32_t v[3] = {a, b, c};
+        const int want = provokeFirst ? 0 : 2;
+        const int turn = (p - want + 3) % 3;
+        out.push_back(v[turn]);
+        out.push_back(v[(turn + 1) % 3]);
+        out.push_back(v[(turn + 2) % 3]);
+    };
+    switch (mode) {
+        case GL_TRIANGLES:
+            for (GLsizei i = 0; i + 2 < count; i += 3) {
+                push(vertexAt(i), vertexAt(i + 1), vertexAt(i + 2), provokeFirst ? 0 : 2);
+            }
+            return true;
+        case GL_TRIANGLE_STRIP:
+            // Triangle i is (i, i+1, i+2), odd ones (i+1, i, i+2) to keep the
+            // winding; its provoking vertex is i, or i+2 (table 13.2).
+            for (GLsizei i = 0; i + 2 < count; ++i) {
+                if ((i & 1) == 0) {
+                    push(vertexAt(i), vertexAt(i + 1), vertexAt(i + 2), provokeFirst ? 0 : 2);
+                } else {
+                    push(vertexAt(i + 1), vertexAt(i), vertexAt(i + 2), provokeFirst ? 1 : 2);
+                }
+            }
+            return true;
+        case GL_TRIANGLE_FAN:
+            // Triangle i is (0, i+1, i+2); its provoking vertex is i+1, or i+2.
+            for (GLsizei i = 1; i + 1 < count; ++i) {
+                push(vertexAt(0), vertexAt(i), vertexAt(i + 1), provokeFirst ? 1 : 2);
+            }
+            return true;
+        default:
+            return false;
+    }
+}
+
+}  // namespace
+
+bool GLContext::Impl::encodeConservativeVertexReplay(GLProgramObject& program,
+                                                     GLuint programName,
+                                                     GLVertexArrayObject& vao,
+                                                     GLenum mode, GLint first, GLsizei count,
+                                                     const std::uint32_t* indices,
+                                                     GLsizei instanceCount,
+                                                     GLuint baseInstance) {
+    if (!state->isEnabled(0x83FE)) {  // CONSERVATIVE_RASTERIZATION_INTEL
+        return false;
+    }
+    auto decline = [&](const char* why) {
+        if (std::getenv("APPGL_TRACE_CONSERVATIVE") != nullptr) {
+            std::fprintf(stderr, "[APPGL_CONSERVATIVE] vertex-replay program=%u mode=0x%x declined=%s\n",
+                         programName, mode, why);
+        }
+        return false;
+    };
+    // The replay runs the vertex stage once for each vertex of the
+    // triangles; transform feedback, which records the stage's own output,
+    // and rasterizer discard keep the draw's own routes, and so do the
+    // stages the replay does not carry (clip and cull distances). A vertex
+    // stage that writes buffers or images keeps its route too: run on the
+    // CPU first, its writes would be made twice by a draw the replay then
+    // hands back. The stages of a program pipeline keep theirs.
+    if (state->currentProgram() == 0) return decline("program-pipeline");
+    if (program.vertexSpirv.empty() || program.fragmentMSL.empty()) return decline("no-stages");
+    if (program.gsPresent || program.hasTessellation) return decline("geometry-or-tessellation");
+    if (program.needsCullDistancePrepass) return decline("cull-distance");
+    if (program.vertexReflection.writesBuffersOrImages) return decline("vertex-stage-side-effects");
+    if (transformFeedbackActive || state->isEnabled(GL_RASTERIZER_DISCARD)) {
+        return decline("transform-feedback-or-discard");
+    }
+    for (GLuint plane = 0; plane < 8; ++plane) {
+        if (state->isEnabled(GL_CLIP_DISTANCE0 + plane)) return decline("clip-distance");
+    }
+    // The replay reads the generic arrays of the vertex array object; the
+    // fixed-function client arrays of the compatibility profile keep the
+    // draw's own routes.
+    bool clientArrays = legacyVertexArray.enabled || legacyColorArray.enabled ||
+                        legacySecondaryColorArray.enabled || legacyNormalArray.enabled ||
+                        legacyFogCoordArray.enabled || legacyIndexArray.enabled ||
+                        legacyEdgeFlagArray.enabled;
+    for (const auto& texCoordArray : legacyTexCoordArrays) {
+        clientArrays = clientArrays || texCoordArray.enabled;
+    }
+    if (clientArrays) return decline("client-arrays");
+    std::vector<std::uint32_t> list;
+    if (!appglConservativeTriangleList(
+            mode, first, count, indices,
+            state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION, list)) {
+        return decline("mode");
+    }
+    if (list.empty()) {
+        return true;  // fewer vertices than a triangle: nothing to draw
+    }
+    if (pushSynthesizedMatrixUniforms(
+            program, matrixState,
+            state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+            vertexColorClampActive())) {
+        program.markUniformsDirty();
+    }
+    const auto vsTexMap = buildSampledTextureMap(
+        program.vertexSpirv, &program.vertexReflection, program);
+    const auto vsImgMap = buildStorageImageMap(
+        program.vertexSpirv, &program.vertexReflection, program);
+    appgl::EmulatedDraw ed = appgl::emulateVsOnlyDrawForTf(
+        program, vao, *objects, *state,
+        GL_TRIANGLES, static_cast<GLsizei>(list.size()), /*first=*/0,
+        std::max<GLsizei>(1, instanceCount), baseInstance,
+        list.data(),
+        vsTexMap.empty() ? nullptr : &vsTexMap,
+        vsImgMap.empty() ? nullptr : &vsImgMap,
+        /*includeRasterVaryings=*/true,
+        /*storageBlocksOfVertexStageOnly=*/true);
+    if (!ed.ok) {
+        if (std::getenv("APPGL_TRACE_CONSERVATIVE") != nullptr) {
+            std::fprintf(stderr, "[APPGL_CONSERVATIVE] vertex-replay program=%u mode=0x%x "
+                         "declined=vertex-stage-not-run (%s)\n",
+                         programName, mode, ed.diagnostic.c_str());
+        }
+        return false;
+    }
+    if (std::getenv("APPGL_TRACE_CONSERVATIVE") != nullptr) {
+        std::fprintf(stderr, "[APPGL_CONSERVATIVE] vertex-replay program=%u mode=0x%x vertices=%zu\n",
+                     programName, mode, ed.vertexCount);
+    }
+    return encodeEmulatedGsDraw(program, programName, ed);
 }
 
 // Sprint 17 Day 7+ Bank-Group-H Path B Component D-γ — see header
@@ -70478,6 +70769,55 @@ static bool buildPrimitiveRestartExpandedElements(GLenum mode,
     return buildPrimitiveRestartExpandedElementsWithAppender(
         mode, originalIndexType, effectiveIndexType, indices, count, state,
         out, outMode, appendPrimitiveRestartSegment);
+}
+
+// GL_INTEL_conservative_rasterization: the triangles of an indexed draw as
+// the list encodeConservativeVertexReplay takes (appglConservativeTriangleList):
+// the base vertex added to each index, and the stream split where the
+// primitive restart index ends a primitive (GL 4.6 core section 10.3.6).
+// False for a mode the replay does not take.
+static bool appglConservativeElementList(GLenum mode,
+                                         GLenum originalIndexType,
+                                         GLenum effectiveIndexType,
+                                         const void* indices,
+                                         GLsizei count,
+                                         GLint baseVertex,
+                                         const GLStateTracker& state,
+                                         std::vector<std::uint32_t>& out) {
+    out.clear();
+    if (count <= 0) {
+        return mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP || mode == GL_TRIANGLE_FAN;
+    }
+    if (indices == nullptr) {
+        return false;  // no index the CPU can read: the draw keeps its route
+    }
+    std::uint32_t restartValue = 0;
+    const bool restart =
+        primitiveRestartValueForIndexedDraw(state, originalIndexType, restartValue);
+    const bool provokeFirst =
+        state.provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
+    std::vector<std::uint32_t> segment;
+    std::vector<std::uint32_t> triangles;
+    auto flush = [&]() -> bool {
+        if (!appglConservativeTriangleList(mode, 0, static_cast<GLsizei>(segment.size()),
+                                           segment.data(), provokeFirst, triangles)) {
+            return false;
+        }
+        out.insert(out.end(), triangles.begin(), triangles.end());
+        segment.clear();
+        return true;
+    };
+    segment.reserve(static_cast<std::size_t>(count));
+    for (GLsizei i = 0; i < count; ++i) {
+        const std::uint32_t value = readElementIndexU32(indices, effectiveIndexType, i);
+        if (restart && value == restartValue) {
+            if (!flush()) return false;
+            continue;
+        }
+        segment.push_back(static_cast<std::uint32_t>(
+            static_cast<std::int64_t>(value) + static_cast<std::int64_t>(baseVertex)));
+    }
+    return flush();
 }
 
 static bool buildGsPrimitiveRestartExpandedElements(GLenum mode,

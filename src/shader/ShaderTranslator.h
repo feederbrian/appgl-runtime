@@ -367,6 +367,10 @@ struct ShaderReflection {
     // the primitive covers, so such a stage is drawn where each primitive
     // reaches its fragments whole.
     bool readsSampleMaskInput = false;
+    // GL_INTEL_conservative_rasterization: a fragment stage that declares
+    // layout(inner_coverage) in, whose gl_SampleMaskIn holds the result of
+    // the inner coverage test while conservative rasterization is enabled.
+    bool declaresInnerCoverage = false;
     // F74 vertex pulling: number of pulled inputs, and the vertex-stage buffer
     // slots of the descriptor table and of each pulled input's source buffer.
     std::uint8_t vertexPullCount = 0;
