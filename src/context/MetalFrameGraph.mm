@@ -16806,11 +16806,9 @@ struct MetalFrameGraph::Impl {
     }
 
     // Why the layered route cannot draw a draw into emulated images, or
-    // nullptr. A function that reads the depth or stencil buffer (and the
-    // depth bounds test) reads mirrors of one slice; a post-depth coverage
-    // input is tested against a stencil copy of one slice; a vertex stage
-    // that selects a viewport or a view, and a shading rate map, are layer
-    // state the layered pass already uses.
+    // nullptr. A post-depth coverage input is tested against a stencil copy
+    // of one slice; a vertex stage that selects a viewport or a view, and a
+    // shading rate map, are layer state the layered pass already uses.
     static const char* emulatedDrawRefusal(const TranslatedDrawInfo& info,
                                            const EmulatedDrawTargets& targets) {
         if (targets.refusal != nullptr) {
@@ -16833,11 +16831,6 @@ struct MetalFrameGraph::Impl {
         }
         const bool fragmentStage =
             info.fragmentMSL != nullptr && !info.fragmentMSL->empty();
-        if (info.depthBoundsTestEnabled ||
-            (fragmentStage &&
-             fragmentMslReadsDepthOrStencilAttachment(*info.fragmentMSL))) {
-            return "translated draw reading the depth or stencil buffer";
-        }
         if (fragmentStage &&
             fragmentMslHasPostDepthCoverageInput(*info.fragmentMSL)) {
             return "translated draw with post-depth coverage";
@@ -36924,15 +36917,18 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
 
     // A mirror texture of one shape, kept for the draws that follow: every
     // pass that holds it starts it from its buffer, so its contents from an
-    // earlier pass are never read.
+    // earlier pass are never read. A layered pass into images of an emulated
+    // sample count holds a mirror of its `layers` slices.
     id<MTLTexture> depthStencilMirrorTexture(MTLPixelFormat format,
                                              NSUInteger width,
                                              NSUInteger height,
-                                             NSUInteger samples) {
+                                             NSUInteger samples,
+                                             NSUInteger layers = 1) {
         for (std::size_t i = 0; i < depthStencilMirrorTextures.size(); ++i) {
             const DepthStencilMirrorTexture& kept = depthStencilMirrorTextures[i];
             if (kept.format == format && kept.width == width &&
-                kept.height == height && kept.samples == samples) {
+                kept.height == height && kept.samples == samples &&
+                kept.layers == layers) {
                 const DepthStencilMirrorTexture hit = kept;
                 depthStencilMirrorTextures.erase(depthStencilMirrorTextures.begin() +
                                                  static_cast<std::ptrdiff_t>(i));
@@ -36953,6 +36949,11 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 desc.textureType = MTLTextureType2DMultisample;
                 desc.sampleCount = samples;
             }
+            if (layers > 1) {
+                desc.textureType = samples > 1 ? MTLTextureType2DMultisampleArray
+                                               : MTLTextureType2DArray;
+                desc.arrayLength = layers;
+            }
             texture = [device newTextureWithDescriptor:desc];
         }
         if (texture == nil) {
@@ -36963,7 +36964,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             releaseOwnedObjCObject(depthStencilMirrorTextures.front().texture);
             depthStencilMirrorTextures.erase(depthStencilMirrorTextures.begin());
         }
-        depthStencilMirrorTextures.push_back({format, width, height, samples, texture});
+        depthStencilMirrorTextures.push_back(
+            {format, width, height, samples, texture, layers});
         return texture;
     }
 
@@ -37051,6 +37053,11 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         Mirror mirrors[2];
         Mirror& depth = mirrors[0];
         Mirror& stencil = mirrors[1];
+        // A layered pass into images of an emulated sample count holds the
+        // slices of their GL layer: the mirrors have as many, each copied
+        // from its own slice.
+        const NSUInteger mirrorLayers =
+            std::max<NSUInteger>(pass.renderTargetArrayLength, 1u);
         if (layout.depthMirrorIndex >= 0) {
             depth.index = layout.depthMirrorIndex;
             depth.image = pass.depthAttachment.texture;
@@ -37096,7 +37103,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 m == 0 ? MTLPixelFormatR32Float : MTLPixelFormatR8Uint,
                 std::max<NSUInteger>(shape.width >> level, 1u),
                 std::max<NSUInteger>(shape.height >> level, 1u),
-                shape.sampleCount);
+                shape.sampleCount, mirrorLayers);
             if (mirror.texture == nil) {
                 return false;
             }
@@ -37138,15 +37145,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         if (copyStencil && stencilView == nil) {
             return false;
         }
-        @autoreleasepool {
+        for (NSUInteger layer = 0; layer < mirrorLayers; ++layer) @autoreleasepool {
             MTLRenderPassDescriptor* copy = [MTLRenderPassDescriptor renderPassDescriptor];
             if (copyDepth) {
                 copy.colorAttachments[0].texture = depth.texture;
+                copy.colorAttachments[0].slice = layer;
                 copy.colorAttachments[0].loadAction = MTLLoadActionDontCare;
                 copy.colorAttachments[0].storeAction = MTLStoreActionStore;
             }
             if (copyStencil) {
                 copy.colorAttachments[1].texture = stencil.texture;
+                copy.colorAttachments[1].slice = layer;
                 copy.colorAttachments[1].loadAction = MTLLoadActionDontCare;
                 copy.colorAttachments[1].storeAction = MTLStoreActionStore;
             }
@@ -37172,9 +37181,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             }
             const std::uint32_t params[4] = {
                 static_cast<std::uint32_t>(depth.level),
-                static_cast<std::uint32_t>(depth.slice),
+                static_cast<std::uint32_t>(depth.slice + layer),
                 static_cast<std::uint32_t>(stencil.level),
-                static_cast<std::uint32_t>(stencil.slice)
+                static_cast<std::uint32_t>(stencil.slice + layer)
             };
             [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -49162,6 +49171,7 @@ private:
         NSUInteger height;
         NSUInteger samples;
         id<MTLTexture> texture;
+        NSUInteger layers = 1;
     };
     std::vector<DepthStencilMirrorTexture> depthStencilMirrorTextures;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
