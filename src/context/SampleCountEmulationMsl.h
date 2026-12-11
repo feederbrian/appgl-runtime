@@ -47,6 +47,10 @@ struct DrawForm {
     // gl_SampleMaskIn keep the single-sample values the translator's own
     // rewrite gives them (GL 4.6 core sections 14.3.1 and 15.2.2).
     bool multisampleRasterization = true;
+    // True when the draw shades every sample (GL_SAMPLE_SHADING): the build
+    // gives every input of the fragment function the sample qualifier, and
+    // each is evaluated at the slice's sample, the GL sample's own position.
+    bool perSampleShading = false;
 };
 
 // The vertex text of a draw in the layered form: the instance index of the
@@ -83,9 +87,16 @@ std::int32_t freeVertexBufferSlot(const std::string& vertexMsl,
 // core section 15.2.2, GLSL 4.60 section 8.13.2). The function learns its
 // slice from the render target array index in the layered form, and from
 // the value the draw binds at fragment buffer `sliceSlot` in the form of one
-// pass a slice. Empty, with *declined set, for a text whose entry function
-// is not found or whose coverage input asks for the coverage after the early
-// tests.
+// pass a slice. In the layered form with multisample rasterization, every
+// input the function evaluates at the pixel's centre (one without the flat,
+// centroid or sample qualifier) is evaluated at the GL pixel's centre, and
+// an interpolation at an offset at that offset from the GL pixel: slice k's
+// primitive is moved by minus the slice's offset, so the centre of its own
+// pixel lies at the GL pixel's centre plus the offset, which may be outside
+// the GL pixel (GL 4.6 core section 14.3.1). Not while the draw shades every
+// sample (DrawForm::perSampleShading). Empty, with *declined set, for a text
+// whose entry function is not found or whose coverage input asks for the
+// coverage after the early tests.
 std::string fragmentMslWithEmulatedSampleInputs(const std::string& fragmentMsl,
                                                 const DrawForm& form,
                                                 std::int32_t sliceSlot,

@@ -16724,11 +16724,16 @@ struct MetalFrameGraph::Impl {
         // images draws them), else the one layer the attachment has.
         std::uint32_t glLayers = 1;
         bool selectsLayer = false;
+        // GL_SAMPLE_SHADING at a fraction above zero: the build gives every
+        // input of the fragment function the sample qualifier (the
+        // per-sample variant of the serial encoder, forcePerSampleFS).
+        bool perSampleShading = false;
 
         sample_emulation::DrawForm form(bool layered,
                                         bool multisampleRasterization) const {
             sample_emulation::DrawForm drawForm;
             drawForm.selectsLayer = selectsLayer;
+            drawForm.perSampleShading = perSampleShading;
             drawForm.samples = layout.samples;
             drawForm.hostSamples = layout.hostSamples;
             drawForm.layers = layout.layers;
@@ -16786,6 +16791,10 @@ struct MetalFrameGraph::Impl {
             return targets;
         }
         targets.pattern = sample_emulation::samplePatternById(targets.layout.pattern);
+        // The condition of forcePerSampleFS: an emulated image is stored with
+        // the device's count of two or more samples.
+        targets.perSampleShading =
+            info.sampleShadingEnabled && info.minSampleShading > 0.0f;
         if (info.fboColorArrayLength > 0 && info.vertexMSL != nullptr &&
             info.vertexMSL->find("[[render_target_array_index]]") !=
                 std::string::npos) {

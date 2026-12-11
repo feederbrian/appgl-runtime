@@ -24,6 +24,7 @@ constexpr const char kTargetIndexInput[] = "_ap_emu_target_index";
 constexpr const char kSliceInput[] = "_ap_emu_slice";
 constexpr const char kSampleInput[] = "_ap_emu_sample";
 constexpr const char kMaskInput[] = "_ap_emu_mask_in";
+constexpr const char kCentre[] = "_ap_emu_centre";
 constexpr const char kOffsets[] = "_appgl_SampleEmulationOffsets";
 constexpr const char kScale[] = "_appgl_SampleEmulationScale";
 constexpr const char kPositions[] = "_appgl_SampleEmulationPositions";
@@ -344,6 +345,72 @@ bool renameParameter(std::string& text, const Entry& entry,
     return true;
 }
 
+// A member of a structure: where its declaration lies, its type, name and
+// attribute, and whether it is an array.
+struct Member {
+    std::size_t begin = kNone;  // the declaration's first character
+    std::size_t end = kNone;    // the ';' that ends it
+    std::string type;
+    std::string name;
+    std::string attribute;
+    bool array = false;
+};
+
+std::vector<Member> membersOf(const std::string& text, std::size_t open,
+                              std::size_t close) {
+    std::vector<Member> members;
+    std::size_t start = open + 1;
+    for (std::size_t at = start; at < close; ++at) {
+        if (text[at] != ';') {
+            continue;
+        }
+        const std::string declaration = text.substr(start, at - start);
+        const std::size_t first = declaration.find_first_not_of(" \t\r\n");
+        if (first != kNone) {
+            Member member;
+            member.begin = start + first;
+            member.end = at;
+            const std::size_t attributeAt = declaration.find("[[");
+            if (attributeAt != kNone) {
+                const std::size_t attributeEnd = declaration.find("]]", attributeAt);
+                member.attribute = declaration.substr(
+                    attributeAt, attributeEnd == kNone ? kNone : attributeEnd + 2 - attributeAt);
+            }
+            std::string head = trimmed(declaration.substr(0, attributeAt));
+            const std::size_t bracket = head.find('[');
+            if (bracket != kNone) {
+                member.array = true;
+                head = trimmed(head.substr(0, bracket));
+            }
+            std::size_t nameBegin = head.size();
+            while (nameBegin > 0 && identifierChar(head[nameBegin - 1])) {
+                --nameBegin;
+            }
+            member.name = head.substr(nameBegin);
+            member.type = trimmed(head.substr(0, nameBegin));
+            members.push_back(member);
+        }
+        start = at + 1;
+    }
+    return members;
+}
+
+// An input the fragment function evaluates at the pixel's centre: a user
+// input of a floating-point scalar or vector type without the flat,
+// centroid or sample qualifier.
+bool centreInput(const Member& member) {
+    static constexpr const char* kTypes[] = {"float",  "float2", "float3", "float4",
+                                             "half",   "half2",  "half3",  "half4"};
+    bool floating = false;
+    for (const char* type : kTypes) {
+        floating = floating || member.type == type;
+    }
+    return floating && !member.array && member.attribute.compare(0, 7, "[[user(") == 0 &&
+           member.attribute.find("flat") == kNone &&
+           member.attribute.find("centroid") == kNone &&
+           member.attribute.find("sample") == kNone;
+}
+
 bool namesInUse(const std::string& text) {
     return text.find("_ap_emu_") != kNone ||
            text.find("_appgl_SampleEmulation") != kNone;
@@ -595,6 +662,54 @@ std::string fragmentMslWithEmulatedSampleInputs(const std::string& fragmentMsl,
             return decline("parameter");
         }
     }
+
+    // The inputs evaluated at the pixel's centre. In the layered form slice
+    // k's primitive is moved by minus the slice's offset, so the centre of
+    // the pixel it rasterizes lies at the GL pixel's centre plus the offset;
+    // GL 4.6 core section 14.3.1 asks for a point inside the pixel. Each such
+    // input is read at the GL pixel's centre instead: the function starts by
+    // taking from the value the rasterizer gave it the offset times the
+    // input's derivatives, which is the value at the GL pixel's centre for an
+    // input that varies linearly across the window, and to the second order
+    // in the offset for one interpolated with perspective. Two inputs the
+    // rasterizer gives equal values keep equal values, as GL draws them: each
+    // is corrected by the same arithmetic of equal operands (an interpolant
+    // evaluated at an offset is not: two of equal values can differ in their
+    // last bits). The input structure, every read of it and an input bound to
+    // a reference parameter stay as they are. An interpolation the function
+    // makes at the centre (interpolate_at_center) is made at 0.5 - offset[k]
+    // from the pixel's top-left corner, where Metal measures the offsets of
+    // interpolate_at_offset from. Inputs with the flat, centroid or sample
+    // qualifier need nothing: a centroid is a covered sample of the slice, a
+    // point of the primitive inside the pixel, and a sample is the GL
+    // sample's own position. Nor does a draw that shades every sample, whose
+    // inputs the build gives the sample qualifier.
+    const bool centreRead = form.layered && form.multisampleRasterization &&
+                            !form.perSampleShading;
+    std::string stageInName;
+    std::vector<Member> centreMembers;
+    if (centreRead) {
+        Entry current;
+        const Parameter* stageIn = nullptr;
+        std::size_t structOpen = kNone;
+        std::size_t structClose = kNone;
+        if (findEntry(text, "fragment", &current) &&
+            (stageIn = parameterWith(current, "[[stage_in]]")) != nullptr) {
+            const std::size_t nameAt = stageIn->text.rfind(
+                stageIn->name, stageIn->text.find("[["));
+            const std::string stageInType =
+                nameAt == kNone ? std::string() : trimmed(stageIn->text.substr(0, nameAt));
+            if (!stageInType.empty() &&
+                findStruct(text, stageInType, &structOpen, &structClose)) {
+                stageInName = stageIn->name;
+                for (const Member& member : membersOf(text, structOpen, structClose)) {
+                    if (centreInput(member)) {
+                        centreMembers.push_back(member);
+                    }
+                }
+            }
+        }
+    }
     // The renames changed the lengths before the body: find it again.
     Entry renamed;
     if (!findEntry(text, "fragment", &renamed)) {
@@ -602,53 +717,96 @@ std::string fragmentMslWithEmulatedSampleInputs(const std::string& fragmentMsl,
     }
 
     // Calls inside main0's body: gl_SamplePosition (the translator's
-    // get_sample_position(id)), interpolation at a sample, and the raster
-    // sample count. Applied last first, so that each position stays valid.
+    // get_sample_position(id)), interpolation at a sample, at the centre and
+    // at an offset, and the raster sample count. Each edit replaces a callee's name
+    // or a whole call without arguments, or inserts text at an argument
+    // list's two ends, so that the edits of calls nested in an argument stay
+    // apart. Applied last first, so that each position stays valid; of two
+    // insertions at one position the closing one is applied first, so that
+    // it lands after the other.
     struct Edit {
         std::size_t at;
         std::size_t length;
         std::string replacement;
+        int closing;
     };
     std::vector<Edit> edits;
     const std::string body = text.substr(0, renamed.bodyClose);
+    const bool layeredRaster = form.layered && form.multisampleRasterization;
     if (form.multisampleRasterization) {
         for (const Call& call : callsOf(body, "get_sample_position", false,
                                         renamed.bodyOpen)) {
-            const std::string argument =
-                text.substr(call.open + 1, call.close - call.open - 1);
             const std::size_t nameAt = call.open - std::strlen("get_sample_position");
             if (form.layered) {
-                edits.push_back({nameAt, call.close + 1 - nameAt,
-                                 std::string(kPosition) + "(" + argument + ")"});
+                edits.push_back({nameAt, call.open - nameAt, kPosition, 0});
             } else {
-                edits.push_back({nameAt, call.close + 1 - nameAt,
-                                 "get_sample_position((" + argument + ") % " + h + ")"});
+                edits.push_back({call.open + 1, 0, "(", 0});
+                edits.push_back({call.close, 0, ") % " + h, 1});
             }
         }
     }
     for (const Call& call : callsOf(body, "interpolate_at_sample", true,
                                     renamed.bodyOpen)) {
-        const std::string argument =
-            text.substr(call.open + 1, call.close - call.open - 1);
         const std::size_t nameAt = call.open - std::strlen("interpolate_at_sample");
-        if (form.layered && form.multisampleRasterization) {
-            edits.push_back({nameAt, call.close + 1 - nameAt,
-                             "interpolate_at_offset(" + std::string(kSampleOffset) + "(" +
-                                 argument + ", " + kLayer + "))"});
+        if (layeredRaster) {
+            edits.push_back({nameAt, call.open - nameAt, "interpolate_at_offset", 0});
+            edits.push_back({call.open + 1, 0, std::string(kSampleOffset) + "(", 0});
+            edits.push_back({call.close, 0, std::string(", ") + kLayer + ")", 1});
         } else {
-            edits.push_back({call.open + 1, call.close - call.open - 1,
-                             "(" + argument + ") % " + h});
+            edits.push_back({call.open + 1, 0, "(", 0});
+            edits.push_back({call.close, 0, ") % " + h, 1});
+        }
+    }
+    bool centreUsed = false;
+    if (centreRead) {
+        for (const Call& call : callsOf(body, "interpolate_at_center", true,
+                                        renamed.bodyOpen)) {
+            if (call.close != call.open + 1) {
+                continue;
+            }
+            const std::size_t nameAt = call.open - std::strlen("interpolate_at_center");
+            edits.push_back({nameAt, call.close + 1 - nameAt,
+                             std::string("interpolate_at_offset(") + kCentre + ")", 0});
+            centreUsed = true;
+        }
+    }
+    if (layeredRaster) {
+        // An offset from the pixel's corner (interpolateAtOffset) is one from
+        // the GL pixel's corner: in the slice's moved raster it lies at minus
+        // the slice's offset.
+        for (const Call& call : callsOf(body, "interpolate_at_offset", true,
+                                        renamed.bodyOpen)) {
+            edits.push_back({call.open + 1, 0, "(", 0});
+            edits.push_back({call.close, 0,
+                             std::string(") - ") + kOffsets + "[" + kLayer + "]", 1});
         }
     }
     for (const Call& call : callsOf(body, "get_num_samples", false, renamed.bodyOpen)) {
         const std::size_t nameAt = call.open - std::strlen("get_num_samples");
         if (call.close == call.open + 1) {
             edits.push_back({nameAt, call.close + 1 - nameAt,
-                             unsignedLiteral(form.samples)});
+                             unsignedLiteral(form.samples), 0});
         }
     }
-    std::sort(edits.begin(), edits.end(),
-              [](const Edit& a, const Edit& b) { return a.at > b.at; });
+    if (centreUsed) {
+        prologue += "\n    const float2 " + std::string(kCentre) + " = float2(0.5) - " + kOffsets +
+                    "[" + kLayer + "];";
+    }
+    // Each centre input at the GL pixel's centre: v - (o.x dv/dx + o.y dv/dy)
+    // with o the slice's offset, in the window's x to the right and y down,
+    // as the rasterizer's derivatives are. Two fused multiply-adds in a fixed
+    // order, which the compiler cannot round otherwise for one input than for
+    // another.
+    for (const Member& member : centreMembers) {
+        const std::string input = stageInName + "." + member.name;
+        const std::string offset = std::string(kOffsets) + "[" + kLayer + "]";
+        prologue += "\n    " + input + " = fma(" + member.type + "(-" + offset + ".x), dfdx(" +
+                    input + "), fma(" + member.type + "(-" + offset + ".y), dfdy(" + input +
+                    "), " + input + "));";
+    }
+    std::sort(edits.begin(), edits.end(), [](const Edit& a, const Edit& b) {
+        return a.at != b.at ? a.at > b.at : a.closing > b.closing;
+    });
     std::size_t limit = kNone;
     for (const Edit& edit : edits) {
         if (limit != kNone && edit.at + edit.length > limit) {
