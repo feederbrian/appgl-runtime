@@ -11044,6 +11044,10 @@ struct GLContext::Impl {
         scaledResolvePipeline = nil;
         releaseOwnedMetalObject(scaledResolveArrayPipeline);
         scaledResolveArrayPipeline = nil;
+        releaseOwnedMetalObject(scaledResolveEmulatedFragmentFn);
+        scaledResolveEmulatedFragmentFn = nil;
+        releaseOwnedMetalObject(scaledResolveEmulatedPipeline);
+        scaledResolveEmulatedPipeline = nil;
         for (auto& entry : incompleteSampledColorTextures) {
             releaseRetainedMetalObject(entry.second);
         }
@@ -34597,7 +34601,25 @@ struct GLContext::Impl {
                 tempDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
                 resolvedTex = [device newTextureWithDescriptor:tempDesc];
             }
-            if (resolvedTex != nil) {
+            if (resolvedTex != nil &&
+                sample_emulation::imageLayout((__bridge void*)metalTex,
+                                              nullptr)) {
+                // An emulated image: the mean of every sample of GL layer
+                // metalSlice, over all its slices.
+                auto resolveLease = makeCommandBuffer(AppGLCommandReason::FlushForReadback);
+                id<MTLCommandBuffer> cb = resolveLease.get();
+                if (frameGraph == nullptr || cb == nil ||
+                    !frameGraph->encodeEmulatedColorResolve(
+                        (__bridge void*)cb, (__bridge void*)metalTex,
+                        static_cast<std::uint32_t>(metalSlice),
+                        (__bridge void*)resolvedTex, 0u, 0u)) {
+                    [resolvedTex release];
+                    return false;
+                }
+                resolveLease.commitAndWait(AppGLCommandReason::FlushForReadback);
+                readTex = resolvedTex;
+                metalSlice = 0;
+            } else if (resolvedTex != nil) {
                 MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
                 rpd.colorAttachments[0].texture = metalTex;
                 // For 2DMSArray sources, read the caller's requested
@@ -34878,6 +34900,21 @@ struct GLContext::Impl {
         if (srcTex == nil || srcTex.sampleCount <= 1 || device == nil ||
             commandQueue == nil) {
             return nil;
+        }
+        // `slice` is the GL layer: sample 0 of an emulated image's layer is
+        // sample 0 of the layer's first slice.
+        {
+            std::uint32_t firstSlice = static_cast<std::uint32_t>(slice);
+            std::uint32_t sliceCount = 1;
+            sample_emulation::glLayerSlices((__bridge void*)srcTex,
+                                            static_cast<std::uint32_t>(slice),
+                                            &firstSlice, &sliceCount);
+            slice = firstSlice;
+            if (sliceCount > 1) {
+                sample_emulation::traceRoute("depth-stencil-sample0",
+                                             (__bridge void*)srcTex,
+                                             firstSlice, 1);
+            }
         }
         const MTLPixelFormat fmt = srcTex.pixelFormat;
         bool hasDepth = false, hasStencil = false;
@@ -37774,6 +37811,31 @@ fragment float4 appgl_scaled_resolve_array_fs(
         src.read(t.texel[3], p.slice, t.sampleIndex[3]),
         t.weight);
 }
+
+// An image kept as slices of pad0 samples for each layer: sample i of the
+// layer is sample i % pad0 of slice slice + i / pad0.
+static float4 appgl_scaled_resolve_slice_read(
+    texture2d_ms_array<float, access::read> src, uint2 texel, uint sample,
+    constant AppGLScaledResolveParams& p)
+{
+    const uint perSlice = max(p.pad0, 1u);
+    return src.read(texel, p.slice + sample / perSlice, sample % perSlice);
+}
+
+fragment float4 appgl_scaled_resolve_sliced_fs(
+    AppGLScaledResolveVSOut in [[stage_in]],
+    texture2d_ms_array<float, access::read> src [[texture(0)]],
+    constant AppGLScaledResolveParams& p [[buffer(0)]])
+{
+    const AppGLScaledResolveTaps t =
+        appgl_scaled_resolve_taps(in.position.xy, p);
+    return appgl_scaled_resolve_filter(
+        appgl_scaled_resolve_slice_read(src, t.texel[0], t.sampleIndex[0], p),
+        appgl_scaled_resolve_slice_read(src, t.texel[1], t.sampleIndex[1], p),
+        appgl_scaled_resolve_slice_read(src, t.texel[2], t.sampleIndex[2], p),
+        appgl_scaled_resolve_slice_read(src, t.texel[3], t.sampleIndex[3], p),
+        t.weight);
+}
 )MSL";
         NSError* error = nil;
         scaledResolveLibrary =
@@ -37788,6 +37850,8 @@ fragment float4 appgl_scaled_resolve_array_fs(
             [scaledResolveLibrary newFunctionWithName:@"appgl_scaled_resolve_fs"];
         scaledResolveArrayFragmentFn =
             [scaledResolveLibrary newFunctionWithName:@"appgl_scaled_resolve_array_fs"];
+        scaledResolveEmulatedFragmentFn =
+            [scaledResolveLibrary newFunctionWithName:@"appgl_scaled_resolve_sliced_fs"];
         return scaledResolveVertexFn != nil && scaledResolveFragmentFn != nil &&
                scaledResolveArrayFragmentFn != nil;
     }
@@ -37818,6 +37882,31 @@ fragment float4 appgl_scaled_resolve_array_fs(
         return cached;
     }
 
+    // The scaled resolve's pipeline for an emulated image (sliced form).
+    id<MTLRenderPipelineState> scaledResolveEmulatedPipelineState() {
+        if (scaledResolveEmulatedPipeline != nil) {
+            return scaledResolveEmulatedPipeline;
+        }
+        if (!ensureScaledResolveLibrary() ||
+            scaledResolveEmulatedFragmentFn == nil) {
+            return nil;
+        }
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedMetalObject descRelease(desc);
+        desc.vertexFunction = scaledResolveVertexFn;
+        desc.fragmentFunction = scaledResolveEmulatedFragmentFn;
+        desc.rasterSampleCount = 1;
+        desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        NSError* error = nil;
+        scaledResolveEmulatedPipeline =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (scaledResolveEmulatedPipeline == nil) {
+            NSLog(@"[AppGL] scaled resolve PSO build failed: %@", error);
+        }
+        return scaledResolveEmulatedPipeline;
+    }
+
     // The scaled resolve above of the window (windowX, windowY, windowWidth,
     // windowHeight) of the destination, from multisample image `src` (layer
     // `slice` of an array) of imageWidth x imageHeight pixels, for the
@@ -37844,8 +37933,20 @@ fragment float4 appgl_scaled_resolve_array_fs(
         }
         const bool arraySource =
             src.textureType == MTLTextureType2DMultisampleArray;
-        if ((!arraySource && src.textureType != MTLTextureType2DMultisample) ||
-            (arraySource ? slice >= src.arrayLength : slice != 0)) {
+        // An emulated image: `slice` is the GL layer, and the cells hold
+        // its samples as the image counts them, sample i in slice
+        // slice * K + i / H.
+        sample_emulation::ImageLayout emulated;
+        const bool emulatedSource =
+            sample_emulation::imageLayout((__bridge void*)src, &emulated);
+        if (emulatedSource) {
+            if (static_cast<NSUInteger>(slice + 1) * emulated.layers >
+                src.arrayLength) {
+                return false;
+            }
+        } else if ((!arraySource &&
+                    src.textureType != MTLTextureType2DMultisample) ||
+                   (arraySource ? slice >= src.arrayLength : slice != 0)) {
             return false;
         }
         struct ScaledResolveParams {
@@ -37868,7 +37969,8 @@ fragment float4 appgl_scaled_resolve_array_fs(
             3, 7, 5, 0, 1, 2, 4, 6};
         static constexpr std::uint32_t kSixteenSampleCells[16] = {
             15, 10, 9, 7, 4, 1, 3, 13, 12, 2, 0, 6, 11, 8, 5, 14};
-        const NSUInteger samples = src.sampleCount;
+        const NSUInteger samples =
+            emulatedSource ? emulated.samples : src.sampleCount;
         if (samples == 2 || samples == 4) {
             params.cells[0] = 2;
             params.cells[1] = static_cast<std::uint32_t>(samples / 2);
@@ -37888,7 +37990,9 @@ fragment float4 appgl_scaled_resolve_array_fs(
         } else {
             return false;
         }
-        id<MTLRenderPipelineState> pso = scaledResolvePipelineState(arraySource);
+        id<MTLRenderPipelineState> pso = emulatedSource
+            ? scaledResolveEmulatedPipelineState()
+            : scaledResolvePipelineState(arraySource);
         if (pso == nil) {
             return false;
         }
@@ -37908,6 +38012,12 @@ fragment float4 appgl_scaled_resolve_array_fs(
         params.imageSize[1] = static_cast<std::uint32_t>(imageHeight);
         params.flipY = flipY ? 1u : 0u;
         params.slice = static_cast<std::uint32_t>(slice);
+        if (emulatedSource) {
+            params.slice = static_cast<std::uint32_t>(slice) * emulated.layers;
+            params.pad0 = emulated.hostSamples;
+            sample_emulation::traceRoute("scaled-resolve", (__bridge void*)src,
+                                         params.slice, emulated.layers);
+        }
 
         const NSUInteger width = static_cast<NSUInteger>(windowWidth);
         const NSUInteger height = static_cast<NSUInteger>(windowHeight);
@@ -39426,6 +39536,12 @@ fragment float4 appgl_scaled_resolve_array_fs(
                 resolveMetalAttachmentBlitView(srcAttachment);
             const MetalAttachmentBlitView dstView =
                 resolveMetalAttachmentBlitView(dstAttachment, true);
+            // An emulated source is resolved over all its slices by the
+            // window route below.
+            if (sample_emulation::imageLayout(
+                    (__bridge void*)srcView.texture, nullptr)) {
+                return false;
+            }
             // The resolve copies the source's rows as they are stored and
             // replaces the whole destination image, which then records the
             // order of its rows: a renderbuffer takes the source's order (set
@@ -39586,11 +39702,15 @@ fragment float4 appgl_scaled_resolve_array_fs(
             const bool integerWindow =
                 srcView.texture != nil &&
                 metalPixelFormatIsIntegerColor(srcView.texture.pixelFormat);
+            // An emulated source (its GL layer srcView.slice) is resolved
+            // over all its slices, an integer format by its sample 0.
+            const bool emulatedSource = sample_emulation::imageLayout(
+                (__bridge void*)srcView.texture, nullptr);
             if (srcView.texture == nil || dstView.texture == nil ||
                 srcView.texture.sampleCount <= 1 ||
                 dstView.texture.sampleCount != 1 ||
                 srcView.texture.pixelFormat != dstView.texture.pixelFormat ||
-                (integerWindow &&
+                (integerWindow && !emulatedSource &&
                  srcView.texture.textureType != MTLTextureType2DMultisample)) {
                 return false;
             }
@@ -39731,7 +39851,15 @@ fragment float4 appgl_scaled_resolve_array_fs(
             if (cmd == nil) {
                 return false;
             }
-            if (integerWindow) {
+            if (emulatedSource) {
+                if (frameGraph == nullptr ||
+                    !frameGraph->encodeEmulatedColorResolve(
+                        (__bridge void*)cmd, (__bridge void*)srcView.texture,
+                        static_cast<std::uint32_t>(srcView.slice),
+                        (__bridge void*)resolved, 0u, 0u)) {
+                    return false;
+                }
+            } else if (integerWindow) {
                 // Sample 0 of each pixel, row for row: the single-sample
                 // image keeps the source's rows in their stored order, as the
                 // resolve below does.
@@ -39877,6 +40005,23 @@ fragment float4 appgl_scaled_resolve_array_fs(
                 srcView.slice == dstView.slice) {
                 return false;
             }
+            // Two emulated images of one layout copy each slice of the GL
+            // layer to the same slice of the other's layer.
+            std::uint32_t srcFirstSlice = static_cast<std::uint32_t>(srcView.slice);
+            std::uint32_t srcSliceCount = 1;
+            std::uint32_t dstFirstSlice = static_cast<std::uint32_t>(dstView.slice);
+            std::uint32_t dstSliceCount = 1;
+            sample_emulation::glLayerSlices(
+                (__bridge void*)srcView.texture,
+                static_cast<std::uint32_t>(srcView.slice), &srcFirstSlice,
+                &srcSliceCount);
+            sample_emulation::glLayerSlices(
+                (__bridge void*)dstView.texture,
+                static_cast<std::uint32_t>(dstView.slice), &dstFirstSlice,
+                &dstSliceCount);
+            if (srcSliceCount != dstSliceCount) {
+                return false;
+            }
             // The rows below are counted over each image's own height, which
             // is its framebuffer's height only when every attachment of that
             // framebuffer has the image's size.
@@ -39971,46 +40116,48 @@ fragment float4 appgl_scaled_resolve_array_fs(
             const NSUInteger copyX = static_cast<NSUInteger>(srcCopyX);
             const NSUInteger copyPixels =
                 static_cast<NSUInteger>(writeWindow.width);
-            if (oneRegion) {
-                [blit copyFromTexture:srcView.texture
-                          sourceSlice:srcView.slice
-                          sourceLevel:0
-                         sourceOrigin:MTLOriginMake(
-                             copyX,
-                             static_cast<NSUInteger>(
-                                 std::min(srcMetalFirst, srcMetalLast)),
-                             0)
-                           sourceSize:MTLSizeMake(
-                             copyPixels,
-                             static_cast<NSUInteger>(writeWindow.height),
-                             1)
-                            toTexture:dstView.texture
-                     destinationSlice:dstView.slice
-                     destinationLevel:0
-                    destinationOrigin:MTLOriginMake(
-                             static_cast<NSUInteger>(writeWindow.x),
-                             static_cast<NSUInteger>(
-                                 std::min(dstMetalFirst, dstMetalLast)),
-                             0)];
-            } else {
-                for (GLsizei r = 0; r < writeWindow.height; ++r) {
+            for (std::uint32_t k = 0; k < srcSliceCount; ++k) {
+                if (oneRegion) {
                     [blit copyFromTexture:srcView.texture
-                              sourceSlice:srcView.slice
+                              sourceSlice:srcFirstSlice + k
                               sourceLevel:0
                              sourceOrigin:MTLOriginMake(
                                  copyX,
                                  static_cast<NSUInteger>(
-                                     sourceMetalRow(srcCopyY + r)),
+                                     std::min(srcMetalFirst, srcMetalLast)),
                                  0)
-                               sourceSize:MTLSizeMake(copyPixels, 1, 1)
+                               sourceSize:MTLSizeMake(
+                                 copyPixels,
+                                 static_cast<NSUInteger>(writeWindow.height),
+                                 1)
                                 toTexture:dstView.texture
-                         destinationSlice:dstView.slice
+                         destinationSlice:dstFirstSlice + k
                          destinationLevel:0
                         destinationOrigin:MTLOriginMake(
                                  static_cast<NSUInteger>(writeWindow.x),
                                  static_cast<NSUInteger>(
-                                     destinationMetalRow(writeWindow.y + r)),
+                                     std::min(dstMetalFirst, dstMetalLast)),
                                  0)];
+                } else {
+                    for (GLsizei r = 0; r < writeWindow.height; ++r) {
+                        [blit copyFromTexture:srcView.texture
+                                  sourceSlice:srcFirstSlice + k
+                                  sourceLevel:0
+                                 sourceOrigin:MTLOriginMake(
+                                     copyX,
+                                     static_cast<NSUInteger>(
+                                         sourceMetalRow(srcCopyY + r)),
+                                     0)
+                                   sourceSize:MTLSizeMake(copyPixels, 1, 1)
+                                    toTexture:dstView.texture
+                             destinationSlice:dstFirstSlice + k
+                             destinationLevel:0
+                            destinationOrigin:MTLOriginMake(
+                                     static_cast<NSUInteger>(writeWindow.x),
+                                     static_cast<NSUInteger>(
+                                         destinationMetalRow(writeWindow.y + r)),
+                                     0)];
+                    }
                 }
             }
             [blit endEncoding];
@@ -40020,6 +40167,13 @@ fragment float4 appgl_scaled_resolve_array_fs(
             if (dstView.renderbufferObject != nullptr && wholeDestination) {
                 dstView.renderbufferObject->framebufferReadbackYFlip =
                     dstRowsFlipped;
+            }
+            if (dstSliceCount > 1) {
+                sample_emulation::noteImageWritten(
+                    (__bridge void*)dstView.texture);
+                sample_emulation::traceRoute(
+                    "color-copy", (__bridge void*)dstView.texture,
+                    dstFirstSlice, dstSliceCount);
             }
             markMetalAttachmentBlitDestination(
                 dstAttachment, GL_COLOR_BUFFER_BIT, dstView);
@@ -40266,6 +40420,14 @@ fragment float4 appgl_scaled_resolve_array_fs(
                 resolveMetalAttachmentBlitView(srcAttachment);
             const MetalAttachmentBlitView dstView =
                 resolveMetalAttachmentBlitView(dstAttachment, true);
+            // An emulated image (GL layer 0 of a renderbuffer or texture) is
+            // copied and resolved sample by sample over its slices, by the
+            // shader routes below whatever the two formats.
+            const bool emulatedDepthStencil =
+                sample_emulation::imageLayout(
+                    (__bridge void*)srcView.texture, nullptr) ||
+                sample_emulation::imageLayout(
+                    (__bridge void*)dstView.texture, nullptr);
             // ROOT-3 follow-up: DEPTH-only blit between two multisample
             // attachments of the SAME sample count. Metal offers no primitive
             // for it, so both routes below decline and the CPU fallback then
@@ -40298,9 +40460,10 @@ fragment float4 appgl_scaled_resolve_array_fs(
                 // the stored bits, while this path round-trips them through a
                 // float32 shader output, which is exact for Depth32Float and
                 // needs re-proving for anything narrower.
-                !(srcView.texture.pixelFormat == dstView.texture.pixelFormat &&
-                  metalFormatCoversAspects(srcView.texture.pixelFormat,
-                                           aspects))) {
+                (emulatedDepthStencil ||
+                 !(srcView.texture.pixelFormat == dstView.texture.pixelFormat &&
+                   metalFormatCoversAspects(srcView.texture.pixelFormat,
+                                            aspects)))) {
                 const GLint msSrcX =
                     srcX + static_cast<GLint>(writeWindow.srcOffsetX);
                 const GLint msSrcY =
@@ -40522,10 +40685,19 @@ fragment float4 appgl_scaled_resolve_array_fs(
                     [MTLRenderPassDescriptor renderPassDescriptor];
                 resolvePass.renderTargetWidth = srcView.texture.width;
                 resolvePass.renderTargetHeight = srcView.texture.height;
+                // Sample 0 of an emulated image's GL layer is sample 0 of
+                // the layer's first slice.
+                std::uint32_t resolveSlice =
+                    static_cast<std::uint32_t>(srcView.slice);
+                std::uint32_t resolveSliceCount = 1;
+                sample_emulation::glLayerSlices(
+                    (__bridge void*)srcView.texture,
+                    static_cast<std::uint32_t>(srcView.slice), &resolveSlice,
+                    &resolveSliceCount);
                 if ((aspects & GL_DEPTH_BUFFER_BIT) != 0) {
                     resolvePass.depthAttachment.texture = srcView.texture;
                     resolvePass.depthAttachment.level = srcView.level;
-                    resolvePass.depthAttachment.slice = srcView.slice;
+                    resolvePass.depthAttachment.slice = resolveSlice;
                     resolvePass.depthAttachment.loadAction = MTLLoadActionLoad;
                     resolvePass.depthAttachment.storeAction =
                         MTLStoreActionMultisampleResolve;
@@ -40539,7 +40711,7 @@ fragment float4 appgl_scaled_resolve_array_fs(
                 if ((aspects & GL_STENCIL_BUFFER_BIT) != 0) {
                     resolvePass.stencilAttachment.texture = srcView.texture;
                     resolvePass.stencilAttachment.level = srcView.level;
-                    resolvePass.stencilAttachment.slice = srcView.slice;
+                    resolvePass.stencilAttachment.slice = resolveSlice;
                     resolvePass.stencilAttachment.loadAction =
                         MTLLoadActionLoad;
                     resolvePass.stencilAttachment.storeAction =
@@ -40578,6 +40750,25 @@ fragment float4 appgl_scaled_resolve_array_fs(
                 srcView.level == dstView.level &&
                 srcView.slice == dstView.slice) {
                 return dsBlitBail("copy:same-image");
+            }
+            // Two emulated images of one layout copy each slice of the GL
+            // layer to the same slice of the other's.
+            std::uint32_t srcCopySlice =
+                static_cast<std::uint32_t>(srcView.slice);
+            std::uint32_t srcCopySlices = 1;
+            std::uint32_t dstCopySlice =
+                static_cast<std::uint32_t>(dstView.slice);
+            std::uint32_t dstCopySlices = 1;
+            sample_emulation::glLayerSlices(
+                (__bridge void*)srcView.texture,
+                static_cast<std::uint32_t>(srcView.slice), &srcCopySlice,
+                &srcCopySlices);
+            sample_emulation::glLayerSlices(
+                (__bridge void*)dstView.texture,
+                static_cast<std::uint32_t>(dstView.slice), &dstCopySlice,
+                &dstCopySlices);
+            if (srcCopySlices != dstCopySlices) {
+                return dsBlitBail("copy:slice-layout-mismatch");
             }
             const GLint srcCopyX =
                 srcX + static_cast<GLint>(writeWindow.srcOffsetX);
@@ -40637,51 +40828,60 @@ fragment float4 appgl_scaled_resolve_array_fs(
             if (blit == nil) {
                 return dsBlitBail("copy:encoder-nil");
             }
-            if (reverseRows) {
-                for (GLsizei row = 0; row < writeWindow.height; ++row) {
+            for (std::uint32_t k = 0; k < srcCopySlices; ++k) {
+                if (reverseRows) {
+                    for (GLsizei row = 0; row < writeWindow.height; ++row) {
+                        [blit copyFromTexture:srcView.texture
+                                  sourceSlice:srcCopySlice + k
+                                  sourceLevel:srcView.level
+                                 sourceOrigin:MTLOriginMake(
+                                     static_cast<NSUInteger>(srcCopyX),
+                                     srcMetalY + static_cast<NSUInteger>(row),
+                                     0)
+                                   sourceSize:MTLSizeMake(
+                                     static_cast<NSUInteger>(writeWindow.width),
+                                     1,
+                                     1)
+                                    toTexture:dstView.texture
+                             destinationSlice:dstCopySlice + k
+                             destinationLevel:dstView.level
+                            destinationOrigin:MTLOriginMake(
+                                     static_cast<NSUInteger>(dstCopyX),
+                                     dstMetalY + static_cast<NSUInteger>(
+                                         writeWindow.height - 1 - row),
+                                     0)];
+                    }
+                } else {
                     [blit copyFromTexture:srcView.texture
-                              sourceSlice:srcView.slice
+                              sourceSlice:srcCopySlice + k
                               sourceLevel:srcView.level
                              sourceOrigin:MTLOriginMake(
                                  static_cast<NSUInteger>(srcCopyX),
-                                 srcMetalY + static_cast<NSUInteger>(row),
+                                 srcMetalY,
                                  0)
                                sourceSize:MTLSizeMake(
                                  static_cast<NSUInteger>(writeWindow.width),
-                                 1,
+                                 static_cast<NSUInteger>(writeWindow.height),
                                  1)
                                 toTexture:dstView.texture
-                         destinationSlice:dstView.slice
+                         destinationSlice:dstCopySlice + k
                          destinationLevel:dstView.level
                         destinationOrigin:MTLOriginMake(
                                  static_cast<NSUInteger>(dstCopyX),
-                                 dstMetalY + static_cast<NSUInteger>(
-                                     writeWindow.height - 1 - row),
+                                 dstMetalY,
                                  0)];
                 }
-            } else {
-                [blit copyFromTexture:srcView.texture
-                          sourceSlice:srcView.slice
-                          sourceLevel:srcView.level
-                         sourceOrigin:MTLOriginMake(
-                             static_cast<NSUInteger>(srcCopyX),
-                             srcMetalY,
-                             0)
-                           sourceSize:MTLSizeMake(
-                             static_cast<NSUInteger>(writeWindow.width),
-                             static_cast<NSUInteger>(writeWindow.height),
-                             1)
-                            toTexture:dstView.texture
-                     destinationSlice:dstView.slice
-                     destinationLevel:dstView.level
-                    destinationOrigin:MTLOriginMake(
-                             static_cast<NSUInteger>(dstCopyX),
-                             dstMetalY,
-                             0)];
             }
             [blit endEncoding];
             if (!lease.commitAndWait(AppGLCommandReason::CopyImageBlit)) {
                 return dsBlitBail("copy:commit-failed");
+            }
+            if (dstCopySlices > 1) {
+                sample_emulation::noteImageWritten(
+                    (__bridge void*)dstView.texture);
+                sample_emulation::traceRoute(
+                    "depth-stencil-copy", (__bridge void*)dstView.texture,
+                    dstCopySlice, dstCopySlices);
             }
             markMetalAttachmentBlitDestination(dstAttachment, aspects, dstView);
             dsBlitLog("TOOK copy aspects=0x%x rowsReversed=%d", aspects,
@@ -43680,8 +43880,10 @@ fragment float4 appgl_scaled_resolve_array_fs(
     id<MTLFunction> scaledResolveVertexFn = nil;
     id<MTLFunction> scaledResolveFragmentFn = nil;
     id<MTLFunction> scaledResolveArrayFragmentFn = nil;
+    id<MTLFunction> scaledResolveEmulatedFragmentFn = nil;
     id<MTLRenderPipelineState> scaledResolvePipeline = nil;
     id<MTLRenderPipelineState> scaledResolveArrayPipeline = nil;
+    id<MTLRenderPipelineState> scaledResolveEmulatedPipeline = nil;
     std::unique_ptr<MetalCommandSubmission> commandSubmission;
     std::unique_ptr<MetalFrameGraph> frameGraph;
     std::unique_ptr<GLCapabilities> capabilities;

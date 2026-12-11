@@ -495,13 +495,26 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                     return 0;
             }
         };
+        // An emulated image keeps each layer as K slices of the device's
+        // count; a copy between two of one layout moves every slice of each
+        // layer it copies.
+        sample_emulation::ImageLayout srcEmulated;
+        sample_emulation::ImageLayout dstEmulated;
+        const bool srcIsEmulated = sample_emulation::imageLayout(
+            (__bridge void*)srcMs, &srcEmulated);
+        const bool dstIsEmulated = sample_emulation::imageLayout(
+            (__bridge void*)dstMs, &dstEmulated);
+        const NSUInteger slicesPerLayer =
+            srcIsEmulated ? srcEmulated.layers : 1u;
         const bool gpuCopy =
             srcMs != nil && dstMs != nil && impl_->device != nil &&
             srcMs.sampleCount > 1 && srcMs.sampleCount == dstMs.sampleCount &&
             srcMs.textureType == dstMs.textureType &&
             !srcMs.framebufferOnly && !dstMs.framebufferOnly &&
             texelBytes(srcMs.pixelFormat) != 0 &&
-            texelBytes(srcMs.pixelFormat) == texelBytes(dstMs.pixelFormat);
+            texelBytes(srcMs.pixelFormat) == texelBytes(dstMs.pixelFormat) &&
+            srcIsEmulated == dstIsEmulated &&
+            (!srcIsEmulated || srcEmulated.layers == dstEmulated.layers);
         if (gpuCopy) {
             auto levelShape = [](const GLTextureObject& texture, GLsizei& width,
                                  GLsizei& height, GLsizei& layers,
@@ -609,7 +622,7 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
             if (srcMs.pixelFormat != dstMs.pixelFormat) {
                 MTLTextureDescriptor* stagingDesc = [[MTLTextureDescriptor alloc] init];
                 ScopedOwnedMetalObject stagingDescRelease(stagingDesc);
-                stagingDesc.textureType = srcDepth > 1
+                stagingDesc.textureType = srcDepth > 1 || slicesPerLayer > 1
                     ? MTLTextureType2DMultisampleArray
                     : MTLTextureType2DMultisample;
                 stagingDesc.pixelFormat = srcMs.pixelFormat;
@@ -617,7 +630,8 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                 stagingDesc.height = static_cast<NSUInteger>(srcHeight);
                 stagingDesc.depth = 1;
                 stagingDesc.arrayLength =
-                    static_cast<NSUInteger>(std::max<GLsizei>(srcDepth, 1));
+                    static_cast<NSUInteger>(std::max<GLsizei>(srcDepth, 1)) *
+                    slicesPerLayer;
                 stagingDesc.mipmapLevelCount = 1;
                 stagingDesc.sampleCount = srcMs.sampleCount;
                 stagingDesc.storageMode = MTLStorageModePrivate;
@@ -636,33 +650,52 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                 pushError(GL_OUT_OF_MEMORY);
                 return false;
             }
+            // Slice k of layer z of the region, a layer of K slices for an
+            // emulated image (one otherwise).
+            auto regionSlice = [&](GLint layer, NSUInteger k) {
+                return static_cast<NSUInteger>(layer) * slicesPerLayer + k;
+            };
             if (stagingView == nil) {
                 id<MTLBlitCommandEncoder> blit = [copyCommands blitCommandEncoder];
                 for (GLsizei z = 0; z < srcDepth; ++z) {
-                    copyRows(blit, srcMs, srcRowsFlipped, srcH, srcX, srcY,
-                             static_cast<NSUInteger>(srcZ + z), dstMs,
-                             dstRowsFlipped, dstH, dstX, dstY,
-                             static_cast<NSUInteger>(dstZ + z));
+                    for (NSUInteger k = 0; k < slicesPerLayer; ++k) {
+                        copyRows(blit, srcMs, srcRowsFlipped, srcH, srcX, srcY,
+                                 regionSlice(srcZ + z, k), dstMs,
+                                 dstRowsFlipped, dstH, dstX, dstY,
+                                 regionSlice(dstZ + z, k));
+                    }
                 }
                 [blit endEncoding];
             } else {
                 // The staging texture keeps the region's rows in GL order.
                 id<MTLBlitCommandEncoder> into = [copyCommands blitCommandEncoder];
                 for (GLsizei z = 0; z < srcDepth; ++z) {
-                    copyRows(into, srcMs, srcRowsFlipped, srcH, srcX, srcY,
-                             static_cast<NSUInteger>(srcZ + z), staging,
-                             false, srcHeight, 0, 0,
-                             static_cast<NSUInteger>(z));
+                    for (NSUInteger k = 0; k < slicesPerLayer; ++k) {
+                        copyRows(into, srcMs, srcRowsFlipped, srcH, srcX, srcY,
+                                 regionSlice(srcZ + z, k), staging,
+                                 false, srcHeight, 0, 0,
+                                 regionSlice(z, k));
+                    }
                 }
                 [into endEncoding];
                 id<MTLBlitCommandEncoder> out = [copyCommands blitCommandEncoder];
                 for (GLsizei z = 0; z < srcDepth; ++z) {
-                    copyRows(out, stagingView, false, srcHeight, 0, 0,
-                             static_cast<NSUInteger>(z), dstMs, dstRowsFlipped,
-                             dstH, dstX, dstY,
-                             static_cast<NSUInteger>(dstZ + z));
+                    for (NSUInteger k = 0; k < slicesPerLayer; ++k) {
+                        copyRows(out, stagingView, false, srcHeight, 0, 0,
+                                 regionSlice(z, k), dstMs, dstRowsFlipped,
+                                 dstH, dstX, dstY,
+                                 regionSlice(dstZ + z, k));
+                    }
                 }
                 [out endEncoding];
+            }
+            if (dstIsEmulated) {
+                sample_emulation::noteImageWritten((__bridge void*)dstMs);
+                sample_emulation::traceRoute(
+                    "copy-image", (__bridge void*)dstMs,
+                    static_cast<std::uint32_t>(regionSlice(dstZ, 0)),
+                    static_cast<std::uint32_t>(srcDepth) *
+                        static_cast<std::uint32_t>(slicesPerLayer));
             }
             lease.commitAndWait(AppGLCommandReason::CopyImageBlit);
             impl_->finishLazyFboCanonicalClearTextureGpuWrite(

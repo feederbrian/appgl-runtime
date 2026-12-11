@@ -3,6 +3,7 @@
 #include "Fxt1Decode.h"
 #include "MetalCommandSubmission.h"
 #include "MetalShaderLanguage.h"
+#include "SampleCountEmulation.h"
 
 #include "../extensions/ExtensionContext.h"
 #include "../extensions/ExtensionRegistry.h"
@@ -14485,6 +14486,15 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(entry.second);
         }
         msaaDsShaderBlitPSOCache.clear();
+        for (auto& entry : emulatedSamplePSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        emulatedSamplePSOCache.clear();
+        for (id<MTLFunction>& function : emulatedSampleFunctions) {
+            releaseOwnedObjCObject(function);
+            function = nil;
+        }
+        releaseOwnedObjCObject(emulatedSampleLibrary);
         for (auto& mirror : depthStencilMirrorTextures) {
             releaseOwnedObjCObject(mirror.texture);
         }
@@ -30289,6 +30299,11 @@ fragment float4 appgl_msaa_color_resolve_copy_fs(
             src.pixelFormat != dst.pixelFormat) {
             return false;
         }
+        // An emulated image: `srcSlice` is the GL layer, resolved over the
+        // samples of all its slices.
+        if (sample_emulation::imageLayout((__bridge void*)src, nullptr)) {
+            return encodeEmulatedColorResolve(cmd, src, srcSlice, dst, 0, 0);
+        }
         const bool sourceIsArray =
             src.textureType == MTLTextureType2DMultisampleArray;
         if (!sourceIsArray && srcSlice != 0) {
@@ -33838,6 +33853,21 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
                                  const float rgba[4], float depth, std::uint32_t stencil,
                                  bool materializing = false) {
         if (texVoid == nullptr || device == nil || commandQueue == nil) return false;
+        // An emulated image: `slice` and `arrayLength` count GL layers, each
+        // K slices of the texture, and the clear covers every slice of each
+        // (a load action clears the whole layered range of a pass).
+        {
+            sample_emulation::ImageLayout emulated;
+            if (sample_emulation::imageLayout(texVoid, &emulated) &&
+                emulated.layers > 0) {
+                slice *= emulated.layers;
+                arrayLength =
+                    (arrayLength > 0 ? arrayLength : 1u) * emulated.layers;
+                sample_emulation::noteImageWritten(texVoid);
+                sample_emulation::traceRoute("clear", texVoid, slice,
+                                             arrayLength);
+            }
+        }
         // C48: defer the clear into the pending-fold registry instead of
         // issuing drain + standalone clear CBs. MS attachments keep the
         // eager path (their clears are the only legal way to seed every
@@ -34246,7 +34276,14 @@ fragment float4 appgl_color_region_fs(
         }
         const bool arrayed =
             tex.textureType == MTLTextureType2DMultisampleArray;
-        if (slice >= (arrayed ? tex.arrayLength : 1u)) {
+        // `slice` is the GL layer; an emulated image writes every slice of
+        // it, so that every sample takes the pixel's value.
+        std::uint32_t firstSlice = slice;
+        std::uint32_t sliceCount = 1;
+        sample_emulation::glLayerSlices(texVoid, slice, &firstSlice,
+                                        &sliceCount);
+        if (static_cast<NSUInteger>(firstSlice) + sliceCount >
+            (arrayed ? tex.arrayLength : 1u)) {
             return false;
         }
         if (!ensureMultisampleColorRegionWriteLibrary()) {
@@ -34314,42 +34351,49 @@ fragment float4 appgl_color_region_fs(
         }
         attachErrorHandler(cmd, @"msColorRegionWrite");
 
-        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
-        pass.colorAttachments[0].texture = tex;
-        pass.colorAttachments[0].level = 0;
-        pass.colorAttachments[0].slice = slice;
-        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        for (std::uint32_t s = firstSlice; s < firstSlice + sliceCount; ++s) {
+            MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+            pass.colorAttachments[0].texture = tex;
+            pass.colorAttachments[0].level = 0;
+            pass.colorAttachments[0].slice = s;
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
 
-        id<MTLRenderCommandEncoder> enc =
-            [cmd renderCommandEncoderWithDescriptor:pass];
-        if (enc == nil) {
-            return false;
+            id<MTLRenderCommandEncoder> enc =
+                [cmd renderCommandEncoderWithDescriptor:pass];
+            if (enc == nil) {
+                return false;
+            }
+            [enc setRenderPipelineState:pso];
+            [enc setViewport:(MTLViewport){
+                0.0, 0.0,
+                static_cast<double>(tex.width),
+                static_cast<double>(tex.height),
+                0.0, 1.0
+            }];
+            [enc setScissorRect:(MTLScissorRect){
+                static_cast<NSUInteger>(x),
+                metalY,
+                static_cast<NSUInteger>(width),
+                static_cast<NSUInteger>(height)
+            }];
+            [enc setFragmentBuffer:pixelBuffer offset:0 atIndex:0];
+            [enc setFragmentBytes:&params length:sizeof(params) atIndex:1];
+            [enc setCullMode:MTLCullModeNone];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0
+                    vertexCount:3];
+            [enc endEncoding];
         }
-        [enc setRenderPipelineState:pso];
-        [enc setViewport:(MTLViewport){
-            0.0, 0.0,
-            static_cast<double>(tex.width),
-            static_cast<double>(tex.height),
-            0.0, 1.0
-        }];
-        [enc setScissorRect:(MTLScissorRect){
-            static_cast<NSUInteger>(x),
-            metalY,
-            static_cast<NSUInteger>(width),
-            static_cast<NSUInteger>(height)
-        }];
-        [enc setFragmentBuffer:pixelBuffer offset:0 atIndex:0];
-        [enc setFragmentBytes:&params length:sizeof(params) atIndex:1];
-        [enc setCullMode:MTLCullModeNone];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                vertexStart:0
-                vertexCount:3];
-        [enc endEncoding];
 
         const bool completed =
             lease.commitAndWait(AppGLCommandReason::RenderbufferMirror);
         resetCachedEncoderState();
+        if (completed && sliceCount > 1) {
+            sample_emulation::noteImageWritten(texVoid);
+            sample_emulation::traceRoute("color-write", texVoid, firstSlice,
+                                         sliceCount);
+        }
         return completed;
     }
 
@@ -34367,9 +34411,16 @@ fragment float4 appgl_color_region_fs(
             return false;
         }
         id<MTLTexture> tex = (__bridge id<MTLTexture>)texVoid;
+        // `slice` is the GL layer; an emulated image clears every slice of
+        // it.
+        std::uint32_t firstSlice = slice;
+        std::uint32_t sliceCount = 1;
+        sample_emulation::glLayerSlices(texVoid, slice, &firstSlice,
+                                        &sliceCount);
         if (tex == nil || tex.sampleCount <= 1 ||
             level >= tex.mipmapLevelCount ||
-            slice >= std::max<NSUInteger>(tex.arrayLength, 1u) ||
+            static_cast<NSUInteger>(firstSlice) + sliceCount >
+                std::max<NSUInteger>(tex.arrayLength, 1u) ||
             x + width > static_cast<GLint>(tex.width) ||
             y + height > static_cast<GLint>(tex.height)) {
             return false;
@@ -34392,41 +34443,48 @@ fragment float4 appgl_color_region_fs(
         }
         attachErrorHandler(cmd, @"msColorRegionClear");
 
-        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();  // ADV-4
-        pass.colorAttachments[0].texture = tex;
-        pass.colorAttachments[0].level = static_cast<NSUInteger>(level);
-        pass.colorAttachments[0].slice = static_cast<NSUInteger>(slice);
-        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        for (std::uint32_t s = firstSlice; s < firstSlice + sliceCount; ++s) {
+            MTLRenderPassDescriptor* pass = getReusablePassDescriptor();  // ADV-4
+            pass.colorAttachments[0].texture = tex;
+            pass.colorAttachments[0].level = static_cast<NSUInteger>(level);
+            pass.colorAttachments[0].slice = static_cast<NSUInteger>(s);
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
 
-        id<MTLRenderCommandEncoder> enc =
-            [cmd renderCommandEncoderWithDescriptor:pass];
-        if (enc == nil) {
-            return false;
+            id<MTLRenderCommandEncoder> enc =
+                [cmd renderCommandEncoderWithDescriptor:pass];
+            if (enc == nil) {
+                return false;
+            }
+            [enc setRenderPipelineState:pso];
+            [enc setViewport:(MTLViewport){
+                0.0, 0.0,
+                static_cast<double>(tex.width),
+                static_cast<double>(tex.height),
+                0.0, 1.0
+            }];
+            [enc setScissorRect:(MTLScissorRect){
+                static_cast<NSUInteger>(x),
+                static_cast<NSUInteger>(y),
+                static_cast<NSUInteger>(width),
+                static_cast<NSUInteger>(height)
+            }];
+            [enc setFragmentBytes:rgba length:sizeof(float) * 4u atIndex:0];
+            [enc setCullMode:MTLCullModeNone];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0
+                    vertexCount:3];
+            [enc endEncoding];
         }
-        [enc setRenderPipelineState:pso];
-        [enc setViewport:(MTLViewport){
-            0.0, 0.0,
-            static_cast<double>(tex.width),
-            static_cast<double>(tex.height),
-            0.0, 1.0
-        }];
-        [enc setScissorRect:(MTLScissorRect){
-            static_cast<NSUInteger>(x),
-            static_cast<NSUInteger>(y),
-            static_cast<NSUInteger>(width),
-            static_cast<NSUInteger>(height)
-        }];
-        [enc setFragmentBytes:rgba length:sizeof(float) * 4u atIndex:0];
-        [enc setCullMode:MTLCullModeNone];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                vertexStart:0
-                vertexCount:3];
-        [enc endEncoding];
 
         const bool completed =
             lease.commitAndWait(AppGLCommandReason::RenderbufferMirror);
         resetCachedEncoderState();
+        if (completed && sliceCount > 1) {
+            sample_emulation::noteImageWritten(texVoid);
+            sample_emulation::traceRoute("color-region-clear", texVoid, firstSlice,
+                                         sliceCount);
+        }
         return completed;
     }
 
@@ -34571,7 +34629,15 @@ fragment uint4 appgl_attachment_color_clear_uint(
         const NSUInteger slices = volume
             ? std::max<NSUInteger>(tex.depth >> level, 1u)
             : std::max<NSUInteger>(tex.arrayLength, 1u);
-        if (slice >= slices ||
+        // `slice` is the GL layer; an emulated image is drawn into every
+        // slice of it.
+        std::uint32_t firstSlice = slice;
+        std::uint32_t sliceCount = 1;
+        if (!volume) {
+            sample_emulation::glLayerSlices(texVoid, slice, &firstSlice,
+                                            &sliceCount);
+        }
+        if (static_cast<NSUInteger>(firstSlice) + sliceCount > slices ||
             static_cast<NSUInteger>(x) + static_cast<NSUInteger>(width) >
                 levelWidth ||
             static_cast<NSUInteger>(y) + static_cast<NSUInteger>(height) >
@@ -34637,46 +34703,53 @@ fragment uint4 appgl_attachment_color_clear_uint(
         }
         attachErrorHandler(cmd, @"colorClearDraw");
 
-        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
-        pass.colorAttachments[0].texture = tex;
-        pass.colorAttachments[0].level = static_cast<NSUInteger>(level);
-        if (volume) {
-            pass.colorAttachments[0].depthPlane =
-                static_cast<NSUInteger>(slice);
-        } else {
-            pass.colorAttachments[0].slice = static_cast<NSUInteger>(slice);
-        }
-        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        for (std::uint32_t s = firstSlice; s < firstSlice + sliceCount; ++s) {
+            MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+            pass.colorAttachments[0].texture = tex;
+            pass.colorAttachments[0].level = static_cast<NSUInteger>(level);
+            if (volume) {
+                pass.colorAttachments[0].depthPlane =
+                    static_cast<NSUInteger>(s);
+            } else {
+                pass.colorAttachments[0].slice = static_cast<NSUInteger>(s);
+            }
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
 
-        id<MTLRenderCommandEncoder> enc =
-            [cmd renderCommandEncoderWithDescriptor:pass];
-        if (enc == nil) {
-            return false;
+            id<MTLRenderCommandEncoder> enc =
+                [cmd renderCommandEncoderWithDescriptor:pass];
+            if (enc == nil) {
+                return false;
+            }
+            [enc setRenderPipelineState:pso];
+            [enc setViewport:(MTLViewport){
+                0.0, 0.0,
+                static_cast<double>(levelWidth),
+                static_cast<double>(levelHeight),
+                0.0, 1.0
+            }];
+            [enc setScissorRect:(MTLScissorRect){
+                static_cast<NSUInteger>(x),
+                static_cast<NSUInteger>(y),
+                static_cast<NSUInteger>(width),
+                static_cast<NSUInteger>(height)
+            }];
+            [enc setFragmentBytes:words length:sizeof(words) atIndex:0];
+            [enc setCullMode:MTLCullModeNone];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0
+                    vertexCount:3];
+            [enc endEncoding];
         }
-        [enc setRenderPipelineState:pso];
-        [enc setViewport:(MTLViewport){
-            0.0, 0.0,
-            static_cast<double>(levelWidth),
-            static_cast<double>(levelHeight),
-            0.0, 1.0
-        }];
-        [enc setScissorRect:(MTLScissorRect){
-            static_cast<NSUInteger>(x),
-            static_cast<NSUInteger>(y),
-            static_cast<NSUInteger>(width),
-            static_cast<NSUInteger>(height)
-        }];
-        [enc setFragmentBytes:words length:sizeof(words) atIndex:0];
-        [enc setCullMode:MTLCullModeNone];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                vertexStart:0
-                vertexCount:3];
-        [enc endEncoding];
 
         const bool completed =
             lease.commitAndWait(AppGLCommandReason::LayeredClear);
         resetCachedEncoderState();
+        if (completed && sliceCount > 1) {
+            sample_emulation::noteImageWritten(texVoid);
+            sample_emulation::traceRoute("drawn-clear", texVoid, firstSlice,
+                                         sliceCount);
+        }
         return completed;
     }
 
@@ -34772,6 +34845,580 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
     // through `depth2d_ms`, and write it as `[[depth(any)]]`. Depth compare is
     // Always and no stencil descriptor is attached, so the stencil aspect is
     // loaded and stored back untouched.
+    // ── Emulated multisample images (SampleCountEmulation.h). An image of N
+    //    samples kept as K slices of H samples for each GL layer is resolved
+    //    over all N samples, and its depth and stencil samples are copied
+    //    slice by slice. ──────────────────────────────────────────────────
+    bool ensureEmulatedSampleLibrary() {
+        if (emulatedSampleLibrary != nil) {
+            return true;
+        }
+        NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLEmulatedSampleParams {
+    uint srcOriginX;
+    uint srcOriginY;
+    uint dstOriginX;
+    uint dstOriginY;
+    uint width;
+    uint height;
+    uint flipV;
+    uint firstSlice;
+    uint slices;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+struct AppGLEmulatedSampleVSOut {
+    float4 position [[position]];
+};
+
+struct AppGLEmulatedDepthOut {
+    float depth [[depth(any)]];
+};
+
+struct AppGLEmulatedStencilOut {
+    uint stencil [[stencil]];
+};
+
+vertex AppGLEmulatedSampleVSOut appgl_emulated_sample_vs(
+    uint vertexID [[vertex_id]])
+{
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLEmulatedSampleVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+// The source texel of the destination pixel at `position`; false outside
+// the window, which the scissor also bounds.
+static bool appgl_emulated_source_texel(float4 position,
+                                        constant AppGLEmulatedSampleParams& p,
+                                        thread uint2& texel)
+{
+    const uint localX = uint(position.x) - p.dstOriginX;
+    const uint localY = uint(position.y) - p.dstOriginY;
+    if (localX >= p.width || localY >= p.height) {
+        return false;
+    }
+    const uint sourceY = p.flipV != 0u ? (p.height - 1u - localY) : localY;
+    texel = uint2(p.srcOriginX + localX, p.srcOriginY + sourceY);
+    return true;
+}
+
+// The resolve of a GL layer: the mean of the samples of its slices.
+fragment float4 appgl_emulated_resolve_float_fs(
+    AppGLEmulatedSampleVSOut in [[stage_in]],
+    texture2d_ms_array<float, access::read> src [[texture(0)]],
+    constant AppGLEmulatedSampleParams& p [[buffer(0)]])
+{
+    uint2 texel = uint2(0u);
+    if (!appgl_emulated_source_texel(in.position, p, texel)) {
+        discard_fragment();
+        return float4(0.0);
+    }
+    const uint samples = src.get_num_samples();
+    float4 sum = float4(0.0);
+    for (uint k = 0u; k < p.slices; ++k) {
+        for (uint j = 0u; j < samples; ++j) {
+            sum += src.read(texel, p.firstSlice + k, j);
+        }
+    }
+    return sum / float(p.slices * samples);
+}
+
+// An integer format is not averaged: the value of sample 0.
+fragment int4 appgl_emulated_resolve_int_fs(
+    AppGLEmulatedSampleVSOut in [[stage_in]],
+    texture2d_ms_array<int, access::read> src [[texture(0)]],
+    constant AppGLEmulatedSampleParams& p [[buffer(0)]])
+{
+    uint2 texel = uint2(0u);
+    if (!appgl_emulated_source_texel(in.position, p, texel)) {
+        discard_fragment();
+        return int4(0);
+    }
+    return src.read(texel, p.firstSlice, 0u);
+}
+
+fragment uint4 appgl_emulated_resolve_uint_fs(
+    AppGLEmulatedSampleVSOut in [[stage_in]],
+    texture2d_ms_array<uint, access::read> src [[texture(0)]],
+    constant AppGLEmulatedSampleParams& p [[buffer(0)]])
+{
+    uint2 texel = uint2(0u);
+    if (!appgl_emulated_source_texel(in.position, p, texel)) {
+        discard_fragment();
+        return uint4(0u);
+    }
+    return src.read(texel, p.firstSlice, 0u);
+}
+
+// The depth resolve: the value most samples of the GL layer hold, the first
+// such value in sample order on a tie (sample 0's where all differ).
+fragment AppGLEmulatedDepthOut appgl_emulated_depth_resolve_fs(
+    AppGLEmulatedSampleVSOut in [[stage_in]],
+    depth2d_ms_array<float, access::read> src [[texture(0)]],
+    constant AppGLEmulatedSampleParams& p [[buffer(0)]])
+{
+    AppGLEmulatedDepthOut out;
+    out.depth = 0.0;
+    uint2 texel = uint2(0u);
+    if (!appgl_emulated_source_texel(in.position, p, texel)) {
+        discard_fragment();
+        return out;
+    }
+    const uint samples = src.get_num_samples();
+    const uint count = p.slices * samples;
+    float best = src.read(texel, p.firstSlice, 0u);
+    uint bestCount = 0u;
+    for (uint i = 0u; i < count; ++i) {
+        const float value =
+            src.read(texel, p.firstSlice + i / samples, i % samples);
+        uint matches = 0u;
+        for (uint m = 0u; m < count; ++m) {
+            matches += src.read(texel, p.firstSlice + m / samples,
+                                m % samples) == value ? 1u : 0u;
+        }
+        if (matches > bestCount) {
+            bestCount = matches;
+            best = value;
+        }
+    }
+    out.depth = best;
+    return out;
+}
+
+// One slice's depth samples, sample for sample.
+fragment AppGLEmulatedDepthOut appgl_emulated_depth_copy_fs(
+    AppGLEmulatedSampleVSOut in [[stage_in]],
+    depth2d_ms_array<float, access::read> src [[texture(0)]],
+    constant AppGLEmulatedSampleParams& p [[buffer(0)]],
+    uint sampleID [[sample_id]])
+{
+    AppGLEmulatedDepthOut out;
+    out.depth = 0.0;
+    uint2 texel = uint2(0u);
+    if (!appgl_emulated_source_texel(in.position, p, texel)) {
+        discard_fragment();
+        return out;
+    }
+    out.depth = src.read(texel, p.firstSlice, sampleID);
+    return out;
+}
+
+// The stencil resolve, as the depth one.
+fragment AppGLEmulatedStencilOut appgl_emulated_stencil_resolve_fs(
+    AppGLEmulatedSampleVSOut in [[stage_in]],
+    texture2d_ms_array<uint, access::read> src [[texture(0)]],
+    constant AppGLEmulatedSampleParams& p [[buffer(0)]])
+{
+    AppGLEmulatedStencilOut out;
+    out.stencil = 0u;
+    uint2 texel = uint2(0u);
+    if (!appgl_emulated_source_texel(in.position, p, texel)) {
+        discard_fragment();
+        return out;
+    }
+    const uint samples = src.get_num_samples();
+    const uint count = p.slices * samples;
+    uint best = src.read(texel, p.firstSlice, 0u).r;
+    uint bestCount = 0u;
+    for (uint i = 0u; i < count; ++i) {
+        const uint value =
+            src.read(texel, p.firstSlice + i / samples, i % samples).r;
+        uint matches = 0u;
+        for (uint m = 0u; m < count; ++m) {
+            matches += src.read(texel, p.firstSlice + m / samples,
+                                m % samples).r == value ? 1u : 0u;
+        }
+        if (matches > bestCount) {
+            bestCount = matches;
+            best = value;
+        }
+    }
+    out.stencil = best;
+    return out;
+}
+
+// One slice's stencil samples, sample for sample.
+fragment AppGLEmulatedStencilOut appgl_emulated_stencil_copy_fs(
+    AppGLEmulatedSampleVSOut in [[stage_in]],
+    texture2d_ms_array<uint, access::read> src [[texture(0)]],
+    constant AppGLEmulatedSampleParams& p [[buffer(0)]],
+    uint sampleID [[sample_id]])
+{
+    AppGLEmulatedStencilOut out;
+    out.stencil = 0u;
+    uint2 texel = uint2(0u);
+    if (!appgl_emulated_source_texel(in.position, p, texel)) {
+        discard_fragment();
+        return out;
+    }
+    out.stencil = src.read(texel, p.firstSlice, sampleID).r;
+    return out;
+}
+)MSL";
+        NSError* error = nil;
+        emulatedSampleLibrary =
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
+        if (emulatedSampleLibrary == nil) {
+            NSLog(@"[AppGL] emulated sample library build failed: %@", error);
+            return false;
+        }
+        static NSString* const kFunctionNames[kEmulatedSampleFunctionCount] = {
+            @"appgl_emulated_sample_vs",
+            @"appgl_emulated_resolve_float_fs",
+            @"appgl_emulated_resolve_int_fs",
+            @"appgl_emulated_resolve_uint_fs",
+            @"appgl_emulated_depth_resolve_fs",
+            @"appgl_emulated_depth_copy_fs",
+            @"appgl_emulated_stencil_resolve_fs",
+            @"appgl_emulated_stencil_copy_fs",
+        };
+        for (int i = 0; i < kEmulatedSampleFunctionCount; ++i) {
+            emulatedSampleFunctions[i] =
+                [emulatedSampleLibrary newFunctionWithName:kFunctionNames[i]];
+            if (emulatedSampleFunctions[i] == nil) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // `kind` is the fragment function: kEmulatedResolveFloat to
+    // kEmulatedStencilCopy. A colour kind draws into `format`; a depth kind
+    // into the depth attachment of `format` and a stencil kind into its
+    // stencil attachment, a packed format attaching both.
+    id<MTLRenderPipelineState> emulatedSamplePipelineState(
+        int kind, MTLPixelFormat format, NSUInteger rasterSamples) {
+        if (kind <= kEmulatedSampleVertex || kind >= kEmulatedSampleFunctionCount ||
+            !ensureEmulatedSampleLibrary()) {
+            return nil;
+        }
+        const std::uint64_t key =
+            static_cast<std::uint64_t>(format) |
+            (static_cast<std::uint64_t>(rasterSamples & 0xFFu) << 32) |
+            (static_cast<std::uint64_t>(kind) << 40);
+        auto it = emulatedSamplePSOCache.find(key);
+        if (it != emulatedSamplePSOCache.end()) {
+            return it->second;
+        }
+        const bool packed = format == MTLPixelFormatDepth32Float_Stencil8;
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.vertexFunction = emulatedSampleFunctions[kEmulatedSampleVertex];
+        desc.fragmentFunction = emulatedSampleFunctions[kind];
+        desc.rasterSampleCount = std::max<NSUInteger>(rasterSamples, 1u);
+        switch (kind) {
+            case kEmulatedResolveFloat:
+            case kEmulatedResolveInt:
+            case kEmulatedResolveUint:
+                desc.colorAttachments[0].pixelFormat = format;
+                break;
+            case kEmulatedDepthResolve:
+            case kEmulatedDepthCopy:
+                desc.depthAttachmentPixelFormat = format;
+                desc.stencilAttachmentPixelFormat =
+                    packed ? format : MTLPixelFormatInvalid;
+                break;
+            default:
+                desc.stencilAttachmentPixelFormat = format;
+                desc.depthAttachmentPixelFormat =
+                    packed ? format : MTLPixelFormatInvalid;
+                break;
+        }
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] emulated sample pipeline build failed (kind=%d): %@",
+                  kind, error);
+            return nil;
+        }
+        emulatedSamplePSOCache[key] = state;
+        return state;
+    }
+
+    struct EmulatedSampleParams {
+        std::uint32_t srcOriginX = 0;
+        std::uint32_t srcOriginY = 0;
+        std::uint32_t dstOriginX = 0;
+        std::uint32_t dstOriginY = 0;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        std::uint32_t flipV = 0;
+        std::uint32_t firstSlice = 0;
+        std::uint32_t slices = 0;
+        std::uint32_t pad[3] = {0, 0, 0};
+    };
+
+    // The resolve of GL layer `glLayer` of the emulated image `src` into
+    // level `dstLevel`, slice `dstSlice` of `dst`, a single-sample image of
+    // src's size and pixel format: each pixel the mean of the layer's N
+    // samples (an sRGB format averaged as linear values, as Metal's resolve
+    // does), or sample 0 of an integer format (GL 4.6 core section 18.3.1).
+    // The rows keep their order. Encoded on `cmd`; false, with nothing
+    // encoded, for an image with no record or a pair this cannot resolve.
+    bool encodeEmulatedColorResolve(id<MTLCommandBuffer> cmd,
+                                    id<MTLTexture> src,
+                                    NSUInteger glLayer,
+                                    id<MTLTexture> dst,
+                                    NSUInteger dstLevel,
+                                    NSUInteger dstSlice) {
+        sample_emulation::ImageLayout layout;
+        if (cmd == nil || src == nil || dst == nil ||
+            !sample_emulation::imageLayout((__bridge void*)src, &layout) ||
+            src.textureType != MTLTextureType2DMultisampleArray ||
+            dst.sampleCount != 1 || src.pixelFormat != dst.pixelFormat ||
+            (src.usage & MTLTextureUsageShaderRead) == 0 ||
+            dstLevel >= std::max<NSUInteger>(dst.mipmapLevelCount, 1u) ||
+            dstSlice >= std::max<NSUInteger>(dst.arrayLength, 1u)) {
+            return false;
+        }
+        const NSUInteger width = std::max<NSUInteger>(dst.width >> dstLevel, 1u);
+        const NSUInteger height = std::max<NSUInteger>(dst.height >> dstLevel, 1u);
+        const NSUInteger firstSlice = glLayer * layout.layers;
+        if (width != src.width || height != src.height ||
+            firstSlice + layout.layers > src.arrayLength) {
+            return false;
+        }
+        int kind = kEmulatedResolveFloat;
+        if (isIntegerColorFormat(src.pixelFormat)) {
+            kind = isUnsignedIntegerColorFormat(src.pixelFormat)
+                ? kEmulatedResolveUint : kEmulatedResolveInt;
+        }
+        id<MTLRenderPipelineState> pso =
+            emulatedSamplePipelineState(kind, dst.pixelFormat, 1u);
+        if (pso == nil) {
+            return false;
+        }
+        EmulatedSampleParams params;
+        params.width = static_cast<std::uint32_t>(width);
+        params.height = static_cast<std::uint32_t>(height);
+        params.firstSlice = static_cast<std::uint32_t>(firstSlice);
+        params.slices = layout.layers;
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor new];
+        ScopedOwnedObjCObject passRelease(pass);
+        pass.colorAttachments[0].texture = dst;
+        pass.colorAttachments[0].level = dstLevel;
+        if (dst.textureType == MTLTextureType3D) {
+            pass.colorAttachments[0].depthPlane = dstSlice;
+        } else {
+            pass.colorAttachments[0].slice = dstSlice;
+        }
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        [enc setRenderPipelineState:pso];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0, static_cast<double>(width), static_cast<double>(height),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){0, 0, width, height}];
+        [enc setFragmentTexture:src atIndex:0];
+        [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding];
+        sample_emulation::traceRoute("color-resolve", (__bridge void*)src,
+                                     static_cast<std::uint32_t>(firstSlice),
+                                     layout.layers);
+        return true;
+    }
+
+    // A depth or stencil resolve (kEmulatedDepthResolve,
+    // kEmulatedStencilResolve) of GL layer 0 of an emulated image into the
+    // single-sample `dstTex`, or a per-sample copy (kEmulatedDepthCopy,
+    // kEmulatedStencilCopy) of GL layer 0 of one emulated image into GL
+    // layer 0 of another of the same layout, slice by slice. The region and
+    // flipV are as copyMultisampleDepthRegion takes them (Metal space).
+    // `srcRead` is the image a stencil kind reads through (its stencil
+    // aspect view). Submitted and complete on return.
+    bool emulatedDepthStencilBlit(int kind,
+                                  id<MTLTexture> srcRead,
+                                  const sample_emulation::ImageLayout& srcLayout,
+                                  id<MTLTexture> dstTex,
+                                  GLint srcX, GLint srcY,
+                                  GLint dstX, GLint dstY,
+                                  GLsizei width, GLsizei height,
+                                  bool flipV) {
+        const bool copy = kind == kEmulatedDepthCopy ||
+                          kind == kEmulatedStencilCopy;
+        const bool depthKind = kind == kEmulatedDepthCopy ||
+                               kind == kEmulatedDepthResolve;
+        const NSUInteger passes = copy ? srcLayout.layers : 1u;
+        const NSUInteger rasterSamples = copy ? dstTex.sampleCount : 1u;
+        id<MTLRenderPipelineState> pso =
+            emulatedSamplePipelineState(kind, dstTex.pixelFormat, rasterSamples);
+        if (pso == nil) {
+            return false;
+        }
+        const bool dstPacked =
+            dstTex.pixelFormat == MTLPixelFormatDepth32Float_Stencil8;
+        MTLDepthStencilDescriptor* dsDesc =
+            [[MTLDepthStencilDescriptor alloc] init];
+        ScopedOwnedObjCObject dsDescRelease(dsDesc);
+        dsDesc.depthCompareFunction = MTLCompareFunctionAlways;
+        if (depthKind) {
+            dsDesc.depthWriteEnabled = YES;
+        } else {
+            dsDesc.depthWriteEnabled = NO;
+            MTLStencilDescriptor* st = [[MTLStencilDescriptor alloc] init];
+            ScopedOwnedObjCObject stRelease(st);
+            st.stencilCompareFunction = MTLCompareFunctionAlways;
+            st.stencilFailureOperation = MTLStencilOperationReplace;
+            st.depthFailureOperation = MTLStencilOperationReplace;
+            st.depthStencilPassOperation = MTLStencilOperationReplace;
+            st.writeMask = 0xFF;
+            st.readMask = 0xFF;
+            dsDesc.frontFaceStencil = st;
+            dsDesc.backFaceStencil = st;
+        }
+        id<MTLDepthStencilState> dsState =
+            [device newDepthStencilStateWithDescriptor:dsDesc];
+        if (dsState == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject dsStateRelease(dsState);
+        flushForReadback();
+        auto lease = makeCommandBufferDrainingAutorelease(
+            AppGLCommandReason::CopyImageBlit);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            return false;
+        }
+        attachErrorHandler(cmd, @"emulatedDepthStencilBlit");
+        for (NSUInteger k = 0; k < passes; ++k) {
+            EmulatedSampleParams params;
+            params.srcOriginX = static_cast<std::uint32_t>(srcX);
+            params.srcOriginY = static_cast<std::uint32_t>(srcY);
+            params.dstOriginX = static_cast<std::uint32_t>(dstX);
+            params.dstOriginY = static_cast<std::uint32_t>(dstY);
+            params.width = static_cast<std::uint32_t>(width);
+            params.height = static_cast<std::uint32_t>(height);
+            params.flipV = flipV ? 1u : 0u;
+            params.firstSlice = static_cast<std::uint32_t>(k);
+            params.slices = copy ? 1u : srcLayout.layers;
+            const NSUInteger dstSlice = copy ? k : 0u;
+            MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor new];
+            ScopedOwnedObjCObject passRelease(pass);
+            pass.renderTargetWidth = dstTex.width;
+            pass.renderTargetHeight = dstTex.height;
+            const bool attachDepth = depthKind || dstPacked;
+            const bool attachStencil = !depthKind || dstPacked;
+            if (attachDepth) {
+                pass.depthAttachment.texture = dstTex;
+                pass.depthAttachment.slice = dstSlice;
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+            }
+            if (attachStencil) {
+                pass.stencilAttachment.texture = dstTex;
+                pass.stencilAttachment.slice = dstSlice;
+                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            }
+            id<MTLRenderCommandEncoder> enc =
+                [cmd renderCommandEncoderWithDescriptor:pass];
+            if (enc == nil) {
+                return false;
+            }
+            [enc setRenderPipelineState:pso];
+            [enc setDepthStencilState:dsState];
+            [enc setViewport:(MTLViewport){
+                0.0, 0.0,
+                static_cast<double>(dstTex.width),
+                static_cast<double>(dstTex.height),
+                0.0, 1.0
+            }];
+            [enc setScissorRect:(MTLScissorRect){
+                static_cast<NSUInteger>(dstX), static_cast<NSUInteger>(dstY),
+                static_cast<NSUInteger>(width), static_cast<NSUInteger>(height)
+            }];
+            [enc setFragmentTexture:srcRead atIndex:0];
+            [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
+            [enc setCullMode:MTLCullModeNone];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [enc endEncoding];
+        }
+        const bool completed =
+            lease.commitAndWait(AppGLCommandReason::CopyImageBlit);
+        resetCachedEncoderState();
+        if (completed && copy) {
+            sample_emulation::noteImageWritten((__bridge void*)dstTex);
+        }
+        if (completed) {
+            const char* route = kind == kEmulatedDepthCopy ? "depth-copy"
+                : kind == kEmulatedDepthResolve ? "depth-resolve"
+                : kind == kEmulatedStencilCopy ? "stencil-copy"
+                : "stencil-resolve";
+            sample_emulation::traceRoute(
+                route, (__bridge void*)(copy ? dstTex : srcRead), 0,
+                srcLayout.layers);
+        }
+        return completed;
+    }
+
+    // The emulated forms of the depth and stencil copies and resolves below:
+    // true with `handled` set when either image is emulated (the result is
+    // the blit's), false with `handled` clear otherwise.
+    bool emulatedDepthStencilRegion(int resolveKind, int copyKind,
+                                    void* srcTexVoid, void* dstTexVoid,
+                                    GLint srcX, GLint srcY,
+                                    GLint dstX, GLint dstY,
+                                    GLsizei width, GLsizei height,
+                                    bool flipV, bool stencil, bool& handled) {
+        sample_emulation::ImageLayout srcLayout;
+        sample_emulation::ImageLayout dstLayout;
+        const bool srcEmulated =
+            sample_emulation::imageLayout(srcTexVoid, &srcLayout);
+        const bool dstEmulated =
+            sample_emulation::imageLayout(dstTexVoid, &dstLayout);
+        handled = srcEmulated || dstEmulated;
+        if (!handled) {
+            return false;
+        }
+        id<MTLTexture> srcTex = (__bridge id<MTLTexture>)srcTexVoid;
+        id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dstTexVoid;
+        const bool copy = dstTex.sampleCount > 1;
+        if (!srcEmulated || srcTex == dstTex || device == nil ||
+            commandQueue == nil || width <= 0 || height <= 0 ||
+            srcX < 0 || srcY < 0 || dstX < 0 || dstY < 0 ||
+            (srcTex.usage & MTLTextureUsageShaderRead) == 0 ||
+            srcX + width > static_cast<GLint>(srcTex.width) ||
+            srcY + height > static_cast<GLint>(srcTex.height) ||
+            dstX + width > static_cast<GLint>(dstTex.width) ||
+            dstY + height > static_cast<GLint>(dstTex.height)) {
+            return false;
+        }
+        if (copy && (!dstEmulated || dstLayout.layers != srcLayout.layers ||
+                     dstTex.sampleCount != srcTex.sampleCount)) {
+            return false;
+        }
+        id<MTLTexture> srcRead = stencil ? newStencilAspectReadView(srcTex)
+                                         : [srcTex retain];
+        if (srcRead == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject srcReadRelease(srcRead);
+        return emulatedDepthStencilBlit(copy ? copyKind : resolveKind, srcRead,
+                                        srcLayout, dstTex, srcX, srcY, dstX,
+                                        dstY, width, height, flipV);
+    }
+
     bool ensureMsaaDepthCopyLibrary() {
         if (msaaDepthCopyLibrary != nil) {
             return true;
@@ -35004,6 +35651,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                                     GLint dstX, GLint dstY,
                                     GLsizei width, GLsizei height,
                                     bool flipV) {
+        {
+            // An emulated image is copied or resolved over its slices.
+            bool emulated = false;
+            const bool emulatedResult = emulatedDepthStencilRegion(
+                kEmulatedDepthResolve, kEmulatedDepthCopy,
+                srcTexVoid, dstTexVoid, srcX, srcY, dstX, dstY,
+                width, height, flipV, false, emulated);
+            if (emulated) {
+                return emulatedResult;
+            }
+        }
         if (srcTexVoid == nullptr || dstTexVoid == nullptr ||
             device == nil || commandQueue == nil ||
             width <= 0 || height <= 0 || srcX < 0 || srcY < 0 ||
@@ -35362,6 +36020,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                                        GLint dstX, GLint dstY,
                                        GLsizei width, GLsizei height,
                                        bool flipV) {
+        {
+            // An emulated image is copied or resolved over its slices.
+            bool emulated = false;
+            const bool emulatedResult = emulatedDepthStencilRegion(
+                kEmulatedDepthResolve, kEmulatedDepthCopy,
+                srcTexVoid, dstTexVoid, srcX, srcY, dstX, dstY,
+                width, height, flipV, false, emulated);
+            if (emulated) {
+                return emulatedResult;
+            }
+        }
         id<MTLTexture> srcTex = (__bridge id<MTLTexture>)srcTexVoid;
         id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dstTexVoid;
         if (srcTex == nil || dstTex == nil || srcTex == dstTex ||
@@ -35387,6 +36056,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                                          GLint dstX, GLint dstY,
                                          GLsizei width, GLsizei height,
                                          bool flipV) {
+        {
+            // An emulated image is copied or resolved over its slices.
+            bool emulated = false;
+            const bool emulatedResult = emulatedDepthStencilRegion(
+                kEmulatedStencilResolve, kEmulatedStencilCopy,
+                srcTexVoid, dstTexVoid, srcX, srcY, dstX, dstY,
+                width, height, flipV, true, emulated);
+            if (emulated) {
+                return emulatedResult;
+            }
+        }
         id<MTLTexture> srcTex = (__bridge id<MTLTexture>)srcTexVoid;
         id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dstTexVoid;
         if (srcTex == nil || dstTex == nil || srcTex == dstTex ||
@@ -35418,6 +36098,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                                       GLint dstX, GLint dstY,
                                       GLsizei width, GLsizei height,
                                       bool flipV) {
+        {
+            // An emulated image is copied or resolved over its slices.
+            bool emulated = false;
+            const bool emulatedResult = emulatedDepthStencilRegion(
+                kEmulatedStencilResolve, kEmulatedStencilCopy,
+                srcTexVoid, dstTexVoid, srcX, srcY, dstX, dstY,
+                width, height, flipV, true, emulated);
+            if (emulated) {
+                return emulatedResult;
+            }
+        }
         id<MTLTexture> srcTex = (__bridge id<MTLTexture>)srcTexVoid;
         id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dstTexVoid;
         if (srcTex == nil || dstTex == nil || srcTex == dstTex ||
@@ -36484,7 +37175,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         const bool arrayed =
             tex.textureType == MTLTextureType2DArray ||
             tex.textureType == MTLTextureType2DMultisampleArray;
-        if (slice >= (arrayed ? tex.arrayLength : 1u)) {
+        // `slice` is the GL layer; an emulated image is written in every
+        // slice of it, so that every sample takes the pixel's value.
+        std::uint32_t firstSlice = slice;
+        std::uint32_t sliceCount = 1;
+        sample_emulation::glLayerSlices(texVoid, slice, &firstSlice,
+                                        &sliceCount);
+        if (static_cast<NSUInteger>(firstSlice) + sliceCount >
+            (arrayed ? tex.arrayLength : 1u)) {
             return false;
         }
         const bool perPixelStencil = writeStencil && stencilPixels != nullptr;
@@ -36567,72 +37265,79 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         attachErrorHandler(cmd, @"depthStencilRegion");
 
-        // A descriptor of the writer's own, never the frame graph's shared
-        // reusable one: the depth and stencil attachments alone give the
-        // render target its size, and nothing set here reaches the passes
-        // that follow (a render target size left on a shared descriptor
-        // constrains every later pass built on it).
-        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor new];
-        ScopedOwnedObjCObject passRelease(pass);
-        if (hasDepth) {
-            pass.depthAttachment.texture = tex;
-            pass.depthAttachment.level = 0;
-            pass.depthAttachment.slice = slice;
-            pass.depthAttachment.loadAction = MTLLoadActionLoad;
-            pass.depthAttachment.storeAction = MTLStoreActionStore;
-            pass.depthAttachment.resolveTexture = nil;
-        } else {
-            pass.depthAttachment.texture = nil;
-            pass.depthAttachment.loadAction = MTLLoadActionDontCare;
-            pass.depthAttachment.storeAction = MTLStoreActionDontCare;
-        }
-        if (hasStencil) {
-            pass.stencilAttachment.texture = tex;
-            pass.stencilAttachment.level = 0;
-            pass.stencilAttachment.slice = slice;
-            pass.stencilAttachment.loadAction = MTLLoadActionLoad;
-            pass.stencilAttachment.storeAction = MTLStoreActionStore;
-            pass.stencilAttachment.resolveTexture = nil;
-        } else {
-            pass.stencilAttachment.texture = nil;
-            pass.stencilAttachment.loadAction = MTLLoadActionDontCare;
-            pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
-        }
+        for (std::uint32_t s = firstSlice; s < firstSlice + sliceCount; ++s) {
+            // A descriptor of the writer's own, never the frame graph's shared
+            // reusable one: the depth and stencil attachments alone give the
+            // render target its size, and nothing set here reaches the passes
+            // that follow (a render target size left on a shared descriptor
+            // constrains every later pass built on it).
+            MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor new];
+            ScopedOwnedObjCObject passRelease(pass);
+            if (hasDepth) {
+                pass.depthAttachment.texture = tex;
+                pass.depthAttachment.level = 0;
+                pass.depthAttachment.slice = s;
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+                pass.depthAttachment.resolveTexture = nil;
+            } else {
+                pass.depthAttachment.texture = nil;
+                pass.depthAttachment.loadAction = MTLLoadActionDontCare;
+                pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+            }
+            if (hasStencil) {
+                pass.stencilAttachment.texture = tex;
+                pass.stencilAttachment.level = 0;
+                pass.stencilAttachment.slice = s;
+                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                pass.stencilAttachment.storeAction = MTLStoreActionStore;
+                pass.stencilAttachment.resolveTexture = nil;
+            } else {
+                pass.stencilAttachment.texture = nil;
+                pass.stencilAttachment.loadAction = MTLLoadActionDontCare;
+                pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
+            }
 
-        id<MTLRenderCommandEncoder> enc =
-            [cmd renderCommandEncoderWithDescriptor:pass];
-        if (enc == nil) {
-            return false;
+            id<MTLRenderCommandEncoder> enc =
+                [cmd renderCommandEncoderWithDescriptor:pass];
+            if (enc == nil) {
+                return false;
+            }
+            [enc setRenderPipelineState:pso];
+            [enc setDepthStencilState:dsState];
+            [enc setViewport:(MTLViewport){
+                0.0, 0.0,
+                static_cast<double>(tex.width),
+                static_cast<double>(tex.height),
+                0.0, 1.0
+            }];
+            [enc setScissorRect:(MTLScissorRect){
+                static_cast<NSUInteger>(x),
+                metalY,
+                static_cast<NSUInteger>(width),
+                static_cast<NSUInteger>(height)
+            }];
+            if (writeStencil && !perPixelStencil) {
+                [enc setStencilReferenceValue:stencilValue];
+            }
+            [enc setFragmentBuffer:depthBuffer offset:0 atIndex:0];
+            [enc setFragmentBuffer:stencilBuffer offset:0 atIndex:1];
+            [enc setFragmentBytes:&params length:sizeof(params) atIndex:2];
+            [enc setCullMode:MTLCullModeNone];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0
+                    vertexCount:3];
+            [enc endEncoding];
         }
-        [enc setRenderPipelineState:pso];
-        [enc setDepthStencilState:dsState];
-        [enc setViewport:(MTLViewport){
-            0.0, 0.0,
-            static_cast<double>(tex.width),
-            static_cast<double>(tex.height),
-            0.0, 1.0
-        }];
-        [enc setScissorRect:(MTLScissorRect){
-            static_cast<NSUInteger>(x),
-            metalY,
-            static_cast<NSUInteger>(width),
-            static_cast<NSUInteger>(height)
-        }];
-        if (writeStencil && !perPixelStencil) {
-            [enc setStencilReferenceValue:stencilValue];
-        }
-        [enc setFragmentBuffer:depthBuffer offset:0 atIndex:0];
-        [enc setFragmentBuffer:stencilBuffer offset:0 atIndex:1];
-        [enc setFragmentBytes:&params length:sizeof(params) atIndex:2];
-        [enc setCullMode:MTLCullModeNone];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                vertexStart:0
-                vertexCount:3];
-        [enc endEncoding];
 
         const bool completed =
             lease.commitAndWait(AppGLCommandReason::RenderbufferMirror);
         resetCachedEncoderState();
+        if (completed && sliceCount > 1) {
+            sample_emulation::noteImageWritten(texVoid);
+            sample_emulation::traceRoute("depth-stencil-write", texVoid, firstSlice,
+                                         sliceCount);
+        }
         return completed;
     }
 
@@ -36645,6 +37350,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         id<MTLTexture> tex = (__bridge id<MTLTexture>)texVoid;
         if (tex == nil || tex.sampleCount <= 1) {
             return false;
+        }
+        // An emulated image takes the values in every slice of its layer
+        // (the writer below addresses one slice).
+        if (sample_emulation::imageLayout(texVoid, nullptr)) {
+            return writeDepthStencilRegionPixels(
+                texVoid, 0u, x, y, width, height,
+                writeDepth ? depthPixels : nullptr, writeDepth, 1.0f,
+                nullptr, stencilValue, writeStencil, true);
         }
         return writeDepthStencilRegion(texVoid, x, y, width, height,
                                        depthPixels, writeDepth,
@@ -47745,6 +48458,20 @@ private:
         msaaDepthCopyPSOCache;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         msaaDsShaderBlitPSOCache;
+    // The functions of the emulated image library, by kind.
+    static constexpr int kEmulatedSampleVertex = 0;
+    static constexpr int kEmulatedResolveFloat = 1;
+    static constexpr int kEmulatedResolveInt = 2;
+    static constexpr int kEmulatedResolveUint = 3;
+    static constexpr int kEmulatedDepthResolve = 4;
+    static constexpr int kEmulatedDepthCopy = 5;
+    static constexpr int kEmulatedStencilResolve = 6;
+    static constexpr int kEmulatedStencilCopy = 7;
+    static constexpr int kEmulatedSampleFunctionCount = 8;
+    id<MTLLibrary> emulatedSampleLibrary = nil;
+    id<MTLFunction> emulatedSampleFunctions[kEmulatedSampleFunctionCount] = {};
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        emulatedSamplePSOCache;
     // GL_ARM_shader_framebuffer_fetch_depth_stencil: the depth and stencil
     // mirror textures kept, the most recently used last, and the pipelines of
     // the pass that starts them from the stored values.
@@ -52317,6 +53044,18 @@ std::uint64_t MetalFrameGraph::openCommandBufferSubmitIndex() const {
 
 std::uint64_t MetalFrameGraph::completedCommandBufferWatermark() const {
     return impl_->completedCommandBufferWatermarkImpl();
+}
+
+bool MetalFrameGraph::encodeEmulatedColorResolve(void* commandBuffer,
+                                                 void* src,
+                                                 std::uint32_t glLayer,
+                                                 void* dst,
+                                                 std::uint32_t dstLevel,
+                                                 std::uint32_t dstSlice) {
+    return impl_->encodeEmulatedColorResolve(
+        (__bridge id<MTLCommandBuffer>)commandBuffer,
+        (__bridge id<MTLTexture>)src, glLayer,
+        (__bridge id<MTLTexture>)dst, dstLevel, dstSlice);
 }
 
 bool MetalFrameGraph::copyMultisampleDepthRegion(

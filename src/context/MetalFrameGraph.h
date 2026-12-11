@@ -2332,9 +2332,22 @@ public:
     // that index exceeds completedCommandBufferWatermark() must rename.
     std::uint64_t openCommandBufferSubmitIndex() const;
     std::uint64_t completedCommandBufferWatermark() const;
+    // The resolve of GL layer `glLayer` of an emulated multisample image
+    // (SampleCountEmulation.h) into level `dstLevel`, slice `dstSlice` of
+    // `dst`, a single-sample image of its size and pixel format, encoded on
+    // `commandBuffer` (an id<MTLCommandBuffer>): each pixel the mean of the
+    // layer's samples, sample 0's value for an integer format, the rows in
+    // their stored order. False, with nothing encoded, for an image with no
+    // record or a pair it cannot resolve.
+    bool encodeEmulatedColorResolve(void* commandBuffer, void* src,
+                                    std::uint32_t glLayer, void* dst,
+                                    std::uint32_t dstLevel,
+                                    std::uint32_t dstSlice);
     // Per-sample DEPTH copy between two multisample attachments of equal
     // sample count. Coordinates are Metal-space; `flipV` reverses source row
-    // order when the two views disagree on framebuffer orientation.
+    // order when the two views disagree on framebuffer orientation. An
+    // emulated image (SampleCountEmulation.h) is copied, and resolved by the
+    // resolve helpers below, over the slices of its GL layer 0.
     bool copyMultisampleDepthRegion(void* srcTex, void* dstTex,
                                     GLint srcX, GLint srcY,
                                     GLint dstX, GLint dstY,
