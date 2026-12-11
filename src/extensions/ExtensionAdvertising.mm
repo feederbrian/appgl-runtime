@@ -1171,7 +1171,7 @@ bool intelBlackholeRenderRequested() {
 bool intelConservativeRasterizationRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-intel-conservative-rasterization", {},
-        {"APPGL_ADVERTISE_INTEL_CONSERVATIVE_RASTERIZATION"}, false);
+        {"APPGL_ADVERTISE_INTEL_CONSERVATIVE_RASTERIZATION"}, true);
     return enabled;
 }
 

@@ -211,8 +211,8 @@ bool intelBlackholeRenderRequested();
 // simple queries, and the draw-time rule of the extension's section 14.6.4:
 // while it is enabled a drawing command whose mode is not a triangle mode,
 // or that draws while a polygon mode is not FILL, generates
-// INVALID_OPERATION. False unless
-// APPGL_ADVERTISE_INTEL_CONSERVATIVE_RASTERIZATION=1; while it is false the
+// INVALID_OPERATION. True unless
+// APPGL_ADVERTISE_INTEL_CONSERVATIVE_RASTERIZATION=0; while it is false the
 // name is not advertised, its shading-language macro is undefined and its
 // directive refused, and every entry point refuses the capability with
 // INVALID_ENUM.
