@@ -38495,6 +38495,191 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         return true;
     }
 
+    // The fixed-function and pixel-rectangle routes draw into a framebuffer
+    // of emulated images as K passes, pass k on slice k of each image's GL
+    // layer: GL sample i = k * H + j of a pixel is sample j of slice k
+    // (SampleCountEmulation.h). One such pass: its slice, the H sample
+    // positions it is programmed with, the offset in pixels (x right, y
+    // down) by the negation of which it moves the draw's geometry when
+    // moveGeometry is set, and the bits of the GL sample mask that fall on
+    // its slice (GL 4.6 core section 14.9.3).
+    struct EmulatedSlicePass {
+        std::uint32_t slice = 0;
+        std::uint32_t layers = 1;
+        std::uint32_t hostSamples = 0;
+        std::array<MTLSamplePosition, 8> positions{};
+        bool moveGeometry = false;
+        double offsetX = 0.0;
+        double offsetY = 0.0;
+        std::uint32_t sampleMask = 0xFFFFFFFFu;
+    };
+
+    // The layout of the emulated images a fixed-function or pixel-rectangle
+    // draw writes, the images `state` names: layers 0 when it writes none.
+    // False when the draw cannot be made in slices: its images do not hold
+    // one layout, the layout has no sample table, or the device's sample
+    // positions cannot be programmed.
+    bool emulatedDrawLayout(const ImmediateDrawInfo& state,
+                            sample_emulation::ImageLayout* layout) const {
+        *layout = sample_emulation::ImageLayout{};
+        void* const targets[] = {
+            state.fboColorTexture,
+            state.fboExtraColorTextures[0],
+            state.fboExtraColorTextures[1],
+            state.fboExtraColorTextures[2],
+            state.fboExtraColorTextures[3],
+            state.fboExtraColorTextures[4],
+            state.fboExtraColorTextures[5],
+            state.fboExtraColorTextures[6],
+            state.fboDepthStencilTexture,
+            state.fboStencilTexture};
+        sample_emulation::ImageLayout found;
+        bool uniform = false;
+        if (!drawWritesEmulatedImages(targets, 10, &found, &uniform)) {
+            return true;
+        }
+        if (!uniform || found.layers < 2 || found.hostSamples < 2 ||
+            found.hostSamples > 8 ||
+            found.layers * found.hostSamples != found.samples ||
+            sample_emulation::samplePatternById(found.pattern) == nullptr ||
+            !device.programmableSamplePositionsSupported) {
+            return false;
+        }
+        *layout = found;
+        return true;
+    }
+
+    // Pass `slice` of a draw into images of `layout`. GL sample slice * H + j
+    // sits where the layout's sample table puts it, programmed[j] +
+    // offset[slice] in 1/256 pixel, an offset that may be negative. Metal
+    // places a pass's samples on a 1/16 grid, and a pass serves one slice,
+    // so its samples are programmed at those positions less the slice
+    // offset's remainder modulo 1/16 (0 to 15/256: none at 8 and 16
+    // samples, 1/32 at 32), and a primitive's draw (`moveGeometry`) moves
+    // its geometry by that remainder negated: each sample covers what its GL
+    // sample covers (section 14.3.1), and the values a fragment interpolates
+    // are taken within 1/32 pixel of its pixel's centre. A table whose
+    // positions would leave the grid's range takes the programmed positions,
+    // the geometry moved by the whole offset.
+    // With multisample rasterization disabled every sample takes the
+    // pixel's centre, and with programmed sample locations
+    // (ARB_sample_locations) the pass's samples take locations slice * H to
+    // slice * H + H - 1 as applyPassSampleLocations sets them; neither
+    // moves the geometry.
+    EmulatedSlicePass emulatedSlicePass(
+        const sample_emulation::ImageLayout& layout,
+        std::uint32_t slice,
+        const DrawSampleLocations& locations,
+        bool multisampleRasterization,
+        std::uint32_t sampleMask,
+        bool moveGeometry) const {
+        EmulatedSlicePass pass;
+        const sample_emulation::SamplePattern* pattern =
+            sample_emulation::samplePatternById(layout.pattern);
+        const std::uint32_t h = layout.hostSamples;
+        pass.slice = slice;
+        pass.layers = layout.layers;
+        pass.hostSamples = h;
+        if (!multisampleRasterization) {
+            for (std::uint32_t j = 0; j < h; ++j) {
+                pass.positions[j] = MTLSamplePositionMake(0.5f, 0.5f);
+            }
+        } else if (locations.samples > 0) {
+            for (std::uint32_t j = 0; j < h; ++j) {
+                const std::uint32_t entry =
+                    slice * h + j < locations.samples ? slice * h + j : 0u;
+                const unsigned x = locations.sixteenths[2 * entry];
+                const unsigned y = locations.sixteenths[2 * entry + 1];
+                pass.positions[j] = MTLSamplePositionMake(
+                    static_cast<float>(std::min(x, 15u)) / 16.0f,
+                    static_cast<float>(std::min(16u - y, 15u)) / 16.0f);
+            }
+        } else {
+            const std::int32_t offsetX =
+                static_cast<std::int32_t>(pattern->offset[2 * slice]);
+            const std::int32_t offsetY =
+                static_cast<std::int32_t>(pattern->offset[2 * slice + 1]);
+            const std::int32_t belowX = ((offsetX % 16) + 16) % 16;
+            const std::int32_t belowY = ((offsetY % 16) + 16) % 16;
+            auto programmedAt = [pattern](std::uint32_t index) {
+                return static_cast<std::int32_t>(pattern->programmed[index]) *
+                    16;
+            };
+            bool onGrid = true;
+            for (std::uint32_t j = 0; j < h; ++j) {
+                const std::int32_t x = programmedAt(2 * j) + offsetX - belowX;
+                const std::int32_t y =
+                    programmedAt(2 * j + 1) + offsetY - belowY;
+                onGrid = onGrid && x >= 0 && x <= 240 && y >= 0 && y <= 240;
+            }
+            for (std::uint32_t j = 0; j < h; ++j) {
+                const std::int32_t x = onGrid
+                    ? programmedAt(2 * j) + offsetX - belowX
+                    : programmedAt(2 * j);
+                const std::int32_t y = onGrid
+                    ? programmedAt(2 * j + 1) + offsetY - belowY
+                    : programmedAt(2 * j + 1);
+                pass.positions[j] = MTLSamplePositionMake(
+                    static_cast<float>(x) / 256.0f,
+                    static_cast<float>(y) / 256.0f);
+            }
+            pass.offsetX =
+                static_cast<double>(onGrid ? belowX : offsetX) / 256.0;
+            pass.offsetY =
+                static_cast<double>(onGrid ? belowY : offsetY) / 256.0;
+            pass.moveGeometry =
+                moveGeometry && (pass.offsetX != 0.0 || pass.offsetY != 0.0);
+        }
+        const std::uint32_t firstBit = slice * h;
+        pass.sampleMask = firstBit < 32u ? (sampleMask >> firstBit) : 0u;
+        return pass;
+    }
+
+    // Sets each attachment of `pass` that holds an emulated image to the
+    // pass's slice of the GL layer the attachment's slice names when this
+    // is called, and programs the pass's sample positions.
+    void useEmulatedSlice(MTLRenderPassDescriptor* pass,
+                          const EmulatedSlicePass& slice) const {
+        auto place = [&slice](MTLRenderPassAttachmentDescriptor* attachment) {
+            if (attachment.texture == nil ||
+                !sample_emulation::imageLayout(
+                    (__bridge void*)attachment.texture, nullptr)) {
+                return;
+            }
+            attachment.slice = attachment.slice * slice.layers + slice.slice;
+        };
+        for (NSUInteger i = 0; i < 8; ++i) {
+            place(pass.colorAttachments[i]);
+        }
+        place(pass.depthAttachment);
+        place(pass.stencilAttachment);
+        [pass setSamplePositions:slice.positions.data() count:slice.hostSamples];
+    }
+
+    // The emulated images a draw in slices wrote: each one's generation
+    // advances, and the route trace names the slices it covered.
+    void noteEmulatedSliceWrites(const ImmediateDrawInfo& state,
+                                 std::uint32_t layers,
+                                 const char* route) const {
+        auto note = [layers, route](void* texture, std::uint32_t glLayer) {
+            if (texture == nullptr ||
+                !sample_emulation::imageLayout(texture, nullptr)) {
+                return;
+            }
+            sample_emulation::noteImageWritten(texture);
+            sample_emulation::traceRoute(route, texture, glLayer * layers,
+                                         layers);
+        };
+        note(state.fboColorTexture, state.fboColorSlices[0]);
+        for (std::size_t i = 0; i < state.fboExtraColorTextures.size(); ++i) {
+            note(state.fboExtraColorTextures[i], state.fboColorSlices[i + 1]);
+        }
+        note(state.fboDepthStencilTexture, state.fboDepthStencilSlice);
+        if (state.fboStencilTexture != state.fboDepthStencilTexture) {
+            note(state.fboStencilTexture, state.fboStencilSlice);
+        }
+    }
+
     // Pixel rectangles (glDrawPixels, glBitmap, glCopyPixels; GL 4.6
     // compatibility sections 18.1, 14.8 and 18.3.1): one library per kind
     // of group and number of colour outputs, each the fixed-function
@@ -38670,8 +38855,36 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
     // active occlusion query counts the samples that pass. The fragments
     // take the per-fragment state of `info.state` and, for stencil indices
     // (with or without depth values), only the scissor test and the writes
-    // section 18.1.4 names.
+    // section 18.1.4 names. Into a framebuffer of emulated images
+    // (SampleCountEmulation.h) the quad is drawn as K passes, pass k on slice
+    // k of every image, and is not moved: its edges lie on pixel edges, so
+    // it covers every sample of the pixels it covers (GL 4.6 compatibility
+    // sections 14.8.0.1 and 18.1.3) and each takes the group.
     bool encodePixelRectangleDraw(const PixelRectangleDrawInfo& info) {
+        sample_emulation::ImageLayout layout;
+        if (!emulatedDrawLayout(info.state, &layout)) {
+            sample_emulation::noteRefusedRoute("pixel-rectangle");
+            return true;
+        }
+        if (layout.layers == 0) {
+            return encodePixelRectangleDrawPass(info, nullptr);
+        }
+        for (std::uint32_t k = 0; k < layout.layers; ++k) {
+            const EmulatedSlicePass slice = emulatedSlicePass(
+                layout, k, info.state.sampleLocations,
+                info.state.multisampleRasterizationEnabled, 0xFFFFFFFFu, false);
+            if (!encodePixelRectangleDrawPass(info, &slice)) {
+                return false;
+            }
+        }
+        noteEmulatedSliceWrites(info.state, layout.layers, "pixel-rectangle");
+        return true;
+    }
+
+    // One pass of a pixel rectangle: all of it, or with `slice` its pass on
+    // one slice of a framebuffer of emulated images.
+    bool encodePixelRectangleDrawPass(const PixelRectangleDrawInfo& info,
+                                      const EmulatedSlicePass* slice) {
         using Kind = PixelRectangleDrawInfo::Kind;
         const ImmediateDrawInfo& state = info.state;
         if (device == nil || commandQueue == nil) {
@@ -38995,10 +39208,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             hasPendingClear = false;
         }
         // The pass's sample positions, rows top-first as for the
-        // fixed-function draws whose vertex function this route uses.
-        applyPassSampleLocations(
-            pass, PassSampleLocations{state.sampleLocations, false},
-            state.multisampleRasterizationEnabled);
+        // fixed-function draws whose vertex function this route uses; a pass
+        // on one slice of emulated images takes that slice and its positions.
+        if (slice != nullptr) {
+            useEmulatedSlice(pass, *slice);
+        } else {
+            applyPassSampleLocations(
+                pass, PassSampleLocations{state.sampleLocations, false},
+                state.multisampleRasterizationEnabled);
+        }
         // An active occlusion query counts the samples of the fragments that
         // pass (section 17.3.5); stencil indices produce window coordinates
         // in lieu of fragments (section 18.1.4) and are not counted.
@@ -39449,7 +39667,43 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         return true;
     }
 
+    // A fixed-function draw (GL 4.6 compatibility chapters 10 to 17). Into a
+    // framebuffer of emulated images (SampleCountEmulation.h) it is made as
+    // K passes, pass k on slice k of every image, its samples placed where
+    // GL samples k * H to k * H + H - 1 are (emulatedSlicePass): every
+    // sample is rasterized, tested and written once. A draw into any other
+    // framebuffer is one pass, as before.
     bool encodeImmediateModeDraw(const ImmediateDrawInfo& info) {
+        sample_emulation::ImageLayout layout;
+        if (!emulatedDrawLayout(info, &layout)) {
+            sample_emulation::noteRefusedRoute("fixed-function");
+            if (info.encodedNothingOut != nullptr) {
+                *info.encodedNothingOut = true;
+            }
+            return true;
+        }
+        if (layout.layers == 0) {
+            return encodeImmediateModeDrawPass(info, nullptr);
+        }
+        for (std::uint32_t k = 0; k < layout.layers; ++k) {
+            const EmulatedSlicePass slice = emulatedSlicePass(
+                layout, k, info.sampleLocations,
+                info.multisampleRasterizationEnabled, info.sampleMask, true);
+            if (!encodeImmediateModeDrawPass(info, &slice)) {
+                return false;
+            }
+            if (info.encodedNothingOut != nullptr && *info.encodedNothingOut) {
+                return true;
+            }
+        }
+        noteEmulatedSliceWrites(info, layout.layers, "fixed-function");
+        return true;
+    }
+
+    // One pass of a fixed-function draw: all of it, or with `slice` its pass
+    // on one slice of a framebuffer of emulated images.
+    bool encodeImmediateModeDrawPass(const ImmediateDrawInfo& info,
+                                     const EmulatedSlicePass* slice) {
         FG_TRACE(@"encodeImmediateModeDraw: enter mode=0x%X verts=%zu tex=%p",
                  info.mode, info.vertexCount, info.metalTexture);
         if (device == nil || commandQueue == nil) {
@@ -39629,9 +39883,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         const std::uint32_t fullSampleMask = attachmentSampleCount >= 32
             ? 0xFFFFFFFFu
             : ((1u << static_cast<std::uint32_t>(attachmentSampleCount)) - 1u);
+        // A pass on one slice of emulated images takes the mask's bits of
+        // that slice.
+        const std::uint32_t drawSampleMask =
+            slice != nullptr ? slice->sampleMask : info.sampleMask;
         const bool sampleMasked =
             attachmentSampleCount > 1 &&
-            (info.sampleMask & fullSampleMask) != fullSampleMask;
+            (drawSampleMask & fullSampleMask) != fullSampleMask;
         const TranslatedDrawInfo::BlendState immediateBlend0 =
             effectiveBlendStateForFboAlphaMode(
                 info.blend,
@@ -39885,9 +40143,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // The pass's sample positions. The vertex function negates y under
         // UPPER_LEFT, where the viewport of a framebuffer object is not
         // converted: either way a pixel's rows run as in a top-first store.
-        applyPassSampleLocations(
-            pass, PassSampleLocations{info.sampleLocations, false},
-            info.multisampleRasterizationEnabled);
+        // A pass on one slice of emulated images takes that slice and its
+        // positions.
+        if (slice != nullptr) {
+            useEmulatedSlice(pass, *slice);
+        } else {
+            applyPassSampleLocations(
+                pass, PassSampleLocations{info.sampleLocations, false},
+                info.multisampleRasterizationEnabled);
+        }
         // The depth the depth bounds test reads, copied before the pass.
         id<MTLTexture> depthBoundsStored = nil;
         if (depthBoundsTested) {
@@ -40016,6 +40280,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             isFBODraw && info.fboHeight > 0
                 ? info.fboHeight
                 : static_cast<GLsizei>(colorTexture.height));
+        // The size of the viewport set below (the target's while none is
+        // set), which a pass on one slice of emulated images moves the
+        // geometry in.
+        double passViewportWidth = static_cast<double>(rtWidth);
+        double passViewportHeight = static_cast<double>(rtHeight);
         // GL 4.6 core section 13.8.1: the viewport transformation maps normalized
         // device coordinates into the viewport rectangle whatever its relation to
         // the framebuffer (only its width and height are limited, by
@@ -40071,6 +40340,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 vp.znear = info.depthRangeNear;
                 vp.zfar = info.depthRangeFar;
                 [encoder setViewport:vp];
+                passViewportWidth = vp.width;
+                passViewportHeight = vp.height;
                 viewportMapped = true;
                 static const bool traceViewport =
                     std::getenv("APPGL_TRACE_IMMEDIATE_VIEWPORT") != nullptr;
@@ -40115,6 +40386,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 vp.znear = info.depthRangeNear;
                 vp.zfar = info.depthRangeFar;
                 [encoder setViewport:vp];
+                passViewportWidth = vp.width;
+                passViewportHeight = vp.height;
             }
         }
         auto makeImmediateScissor = [&](bool enabled, GLint glX, GLint glY,
@@ -40157,6 +40430,25 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 float* c = mvp.m.data() + column * 4;
                 c[0] = viewportScaleX * c[0] + viewportOffsetX * c[3];
                 c[1] = viewportScaleY * c[1] + offsetY * c[3];
+            }
+        }
+        // A pass on one slice of emulated images may move the geometry by
+        // its negated offset, (-dx, -dy) pixels of the viewport set above:
+        // clip-space x by -2 dx / width and y by +2 dy / height as multiples
+        // of w (normalized device y points up, the pass's rows down). The
+        // vertex function negates y after this matrix under the UPPER_LEFT
+        // origin, so the y term is folded in negated there.
+        if (slice != nullptr && slice->moveGeometry &&
+            passViewportWidth > 0.0 && passViewportHeight > 0.0) {
+            const float moveX =
+                static_cast<float>(-2.0 * slice->offsetX / passViewportWidth);
+            const float moveY =
+                static_cast<float>(2.0 * slice->offsetY / passViewportHeight) *
+                (info.clipOrigin == GL_UPPER_LEFT ? -1.0f : 1.0f);
+            for (std::size_t column = 0; column < 4; ++column) {
+                float* c = mvp.m.data() + column * 4;
+                c[0] += moveX * c[3];
+                c[1] += moveY * c[3];
             }
         }
         [encoder setVertexBytes:mvp.m.data() length:sizeof(float) * 16 atIndex:1];
@@ -40459,7 +40751,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                                atIndex:2];
         }
         if (sampleMasked) {
-            const std::uint32_t sampleMask = info.sampleMask;
+            const std::uint32_t sampleMask = drawSampleMask;
             [encoder setFragmentBytes:&sampleMask
                                 length:sizeof(sampleMask)
                                atIndex:1];
