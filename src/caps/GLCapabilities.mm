@@ -966,7 +966,7 @@ namespace {
 
 // The largest sample count the sample-count-emulation option offers by
 // itself (sample-count-emulation-max-samples names another).
-constexpr GLint kSampleCountEmulationOfferedSamples = 16;
+constexpr GLint kSampleCountEmulationOfferedSamples = 32;
 
 // sample-count-emulation-max-samples: the largest sample count the option
 // offers, a power of two from 2 to 32; 0 (the default) takes the option's own

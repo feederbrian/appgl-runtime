@@ -169,7 +169,7 @@ has loaded or after a device exists.
 ## Sample Counts Above the Device's
 
 A GPU stores multisample images of a few sample counts: powers of two up to a
-largest one. `sample-count-emulation` offers larger powers of two, up to 16
+largest one. `sample-count-emulation` offers larger powers of two, up to 32
 samples, by keeping an image of N samples as N / H slices of the device's
 largest count H for each GL layer. Draws, clears, resolves, blits and copies
 cover every slice of a layer, and `glGetMultisamplefv(GL_SAMPLE_POSITION)`
