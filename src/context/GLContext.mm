@@ -29878,8 +29878,9 @@ struct GLContext::Impl {
     // dependent manner similar to" RenderbufferStorageMultisample, which
     // section 9.2.4 defines as zero for zero and otherwise at least the
     // request and no more than the next larger supported count. As for a
-    // multisample renderbuffer, a count the device renders is kept and any
-    // other is raised to the next count it renders.
+    // multisample renderbuffer, a count the device stores is kept and any
+    // other is raised to the next count the device stores or, above the
+    // device's, the next count the sample-count-emulation option offers.
     GLsizei attachmentlessSampleCount(GLint requested) const {
         if (requested <= 0) {
             return 0;
@@ -29889,7 +29890,7 @@ struct GLContext::Impl {
         }
         // The count the storage plan gives a multisample image of the
         // request (FRAMEBUFFER_DEFAULT_SAMPLES is at most
-        // MAX_FRAMEBUFFER_SAMPLES, a count the device stores).
+        // MAX_FRAMEBUFFER_SAMPLES, the largest count the plan gives).
         const sample_emulation::StoragePlan plan =
             capabilities->planSampleStorage(static_cast<GLsizei>(requested));
         return plan.accepted() ? static_cast<GLsizei>(plan.samples)

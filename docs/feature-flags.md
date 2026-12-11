@@ -165,3 +165,38 @@ environment signal `METAL_DEVICE_WRAPPER_TYPE`:
 The diagnostic explicitly states that enablement is porter/launcher/pre-process
 work and that AppGL cannot guarantee or force validation internally after Metal
 has loaded or after a device exists.
+
+## Sample Counts Above the Device's
+
+A GPU stores multisample images of a few sample counts: powers of two up to a
+largest one. `sample-count-emulation` offers larger powers of two, up to 16
+samples, by keeping an image of N samples as N / H slices of the device's
+largest count H for each GL layer. Draws, clears, resolves, blits and copies
+cover every slice of a layer, and `glGetMultisamplefv(GL_SAMPLE_POSITION)`
+reports the positions of the samples of each such count.
+
+| Flag | Type | Default | Environment |
+| --- | --- | --- | --- |
+| `sample-count-emulation` | bool | `false` | `APPGL_SAMPLE_COUNT_EMULATION` |
+| `sample-count-emulation-max-samples` | int: 0, or a power of two from 2 to 32 | `0` | `APPGL_SAMPLE_COUNT_EMULATION_MAX_SAMPLES` |
+
+Both are read once when a context is created. While `sample-count-emulation`
+is off nothing changes: every limit is the device's, and a request for more
+samples than the device stores is refused as before. While it is on,
+`GL_MAX_SAMPLES`, `GL_MAX_FRAMEBUFFER_SAMPLES`, `GL_MAX_COLOR_TEXTURE_SAMPLES`,
+`GL_MAX_DEPTH_TEXTURE_SAMPLES` and `GL_MAX_INTEGER_SAMPLES` report the largest
+count offered, the `GL_SAMPLES` lists of `glGetInternalformativ` add the
+offered counts, and a framebuffer without attachments may take any of them as
+its `GL_FRAMEBUFFER_DEFAULT_SAMPLES` (a request between two counts takes the
+larger); `GL_MAX_IMAGE_SAMPLES` and the default framebuffer's sample count stay
+the device's.
+`sample-count-emulation-max-samples` names the largest count offered (0 takes
+the option's own); it has no effect while `sample-count-emulation` is off, and
+a value at or below the device's count offers no count above it.
+
+An emulated image holds N samples a pixel, as a device that stored N would,
+and a draw into it costs about N / H times the fragment work of a draw into
+one slice. With multisampling on and per-sample shading off, a fragment shader
+runs once for each slice a pixel's coverage reaches, and a vertex shader once
+for each slice of a layer, so image stores, atomic operations and other side
+effects of those stages can repeat.

@@ -965,9 +965,8 @@ GLint64 deviceMaxSampleCount(void* metalDevice) {
 namespace {
 
 // The largest sample count the sample-count-emulation option offers by
-// itself. While it is 0 the option offers no count above the device's own
-// unless sample-count-emulation-max-samples names one.
-constexpr GLint kSampleCountEmulationOfferedSamples = 0;
+// itself (sample-count-emulation-max-samples names another).
+constexpr GLint kSampleCountEmulationOfferedSamples = 16;
 
 // sample-count-emulation-max-samples: the largest sample count the option
 // offers, a power of two from 2 to 32; 0 (the default) takes the option's own
@@ -1065,9 +1064,10 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // The sample-count-emulation option (off by default) lets a multisample
     // image have more samples than the device stores: up to 32, each count a
     // power of two, an image of N samples kept as N / maxSamples slices of
-    // the device's count (SampleCountEmulation.h). GL_MAX_SAMPLES and the
-    // sample limits of multisample textures then report the largest count
-    // offered; the framebuffer default and image limits stay the device's.
+    // the device's count (SampleCountEmulation.h). GL_MAX_SAMPLES,
+    // GL_MAX_FRAMEBUFFER_SAMPLES and the sample limits of multisample
+    // textures then report the largest count offered; the image limit and
+    // the default framebuffer stay the device's.
     // Read here once: every other part asks these limits or
     // planSampleStorage.
     deviceMaxSamples_ = static_cast<GLint>(maxSamples);
@@ -1557,7 +1557,11 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_FRAMEBUFFER_WIDTH] = maxViewportDimension;
     integerLimits_[GL_MAX_FRAMEBUFFER_HEIGHT] = maxViewportDimension;
     integerLimits_[GL_MAX_FRAMEBUFFER_LAYERS] = 2048;
-    integerLimits_[GL_MAX_FRAMEBUFFER_SAMPLES] = maxSamples;
+    // GL 4.6 core section 9.4.1: an attached image of more samples than
+    // MAX_FRAMEBUFFER_SAMPLES is incomplete, so the limit is the largest
+    // count a multisample image may have, GL_MAX_SAMPLES: the device's own,
+    // or the largest count the sample-count-emulation option offers.
+    integerLimits_[GL_MAX_FRAMEBUFFER_SAMPLES] = offeredMaxSamples;
 
     // ── CTS-required limits (GL 4.0–4.6) ─────────────────────────────
     // The block below fills every GL_MAX_*/GL_MIN_* enum that the OpenGL
