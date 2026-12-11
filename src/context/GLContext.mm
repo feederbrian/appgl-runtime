@@ -25871,6 +25871,15 @@ struct GLContext::Impl {
                 // destroy every other slot. Skipping ahead of it is the
                 // shipped precedence and is deliberate.
                 const bool msDimsOnly = nativeMultisampleTexture;
+                // A multisample texture whose samples are kept as slices of a
+                // multisample array (SampleCountEmulation.h): K slices of H
+                // samples for each of its GL layers.
+                sample_emulation::ImageLayout emulatedLayout;
+                const bool emulatedImage =
+                    msDimsOnly &&
+                    sample_emulation::imageLayout(texObject->metalTexture,
+                                                  &emulatedLayout) &&
+                    emulatedLayout.layers > 0 && emulatedLayout.glLayers > 0;
                 if (msDimsOnly && trace) {
                     std::fprintf(stderr,
                         "[GS-tex] slot %d: multisample texture "
@@ -25927,10 +25936,130 @@ struct GLContext::Impl {
                     slot.depth = 0;
                     slot.layerFaces = 1;
                 }
+                if (emulatedImage) {
+                    const bool arrayTarget =
+                        texObject->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
+                    slot.depth = arrayTarget ? emulatedLayout.glLayers : 0u;
+                    slot.layerFaces = arrayTarget ? emulatedLayout.glLayers : 1u;
+                }
                 slot.internalFormat = static_cast<std::uint32_t>(
                     effectiveSampledInternalFormat(texObject->desc.internalFormat));
                 slot.samplerType = samplerGLType;
                 applySamplingState(slot);
+                if (emulatedImage) {
+                    // The slices are read back as a multisample texture of
+                    // the device's own count is below, then each texel's N
+                    // samples are put in GL's order (slice l * K + k holds
+                    // samples k * H to k * H + H - 1 of GL layer l) and its
+                    // rows in GL's order.
+                    slot.data.clear();
+                    slot.samples = emulatedLayout.samples;
+                    const std::uint32_t hostSamples = static_cast<std::uint32_t>(
+                        std::max<NSUInteger>(mtlTex.sampleCount, 1u));
+                    const std::uint32_t texelBytes =
+                        sampledTextureBytesPerTexelForSamplerMap(
+                            static_cast<std::uint32_t>(
+                                texObject->desc.internalFormat));
+                    const std::uint32_t height =
+                        std::max<std::uint32_t>(slot.height, 1u);
+                    const std::size_t hostTexelBytes =
+                        static_cast<std::size_t>(texelBytes) * hostSamples;
+                    const std::size_t sliceRowBytes =
+                        hostTexelBytes * slot.width;
+                    const std::size_t sliceBytes = sliceRowBytes * height;
+                    const std::size_t rowBytes =
+                        static_cast<std::size_t>(texelBytes) * slot.samples *
+                        slot.width;
+                    const std::size_t imageBytes = rowBytes * height;
+                    const std::size_t slices =
+                        static_cast<std::size_t>(emulatedLayout.layers) *
+                        emulatedLayout.glLayers;
+                    if (texelBytes != 0u && sliceBytes != 0u &&
+                        hostSamples * emulatedLayout.layers == slot.samples &&
+                        mtlTex.arrayLength >= slices && device != nil &&
+                        commandQueue != nil) {
+                        id<MTLBuffer> staging = [device
+                            newBufferWithLength:sliceBytes * slices
+                                        options:MTLResourceStorageModeShared];
+                        auto lease = makeCommandBuffer(
+                            AppGLCommandReason::FlushForReadback);
+                        id<MTLCommandBuffer> cmd = lease.get();
+                        id<MTLBlitCommandEncoder> blit =
+                            cmd != nil ? [cmd blitCommandEncoder] : nil;
+                        if (staging != nil && blit != nil) {
+                            for (std::size_t slice = 0; slice < slices; ++slice) {
+                                [blit copyFromTexture:mtlTex
+                                          sourceSlice:slice
+                                          sourceLevel:0
+                                         sourceOrigin:MTLOriginMake(0, 0, 0)
+                                           sourceSize:MTLSizeMake(slot.width,
+                                                                  height, 1)
+                                             toBuffer:staging
+                                    destinationOffset:slice * sliceBytes
+                               destinationBytesPerRow:sliceRowBytes
+                             destinationBytesPerImage:sliceBytes];
+                            }
+                            [blit endEncoding];
+                            if (lease.commitAndWait(
+                                    AppGLCommandReason::FlushForReadback)) {
+                                slot.data.assign(imageBytes * emulatedLayout.glLayers,
+                                                 0u);
+                                const std::uint8_t* src =
+                                    static_cast<const std::uint8_t*>(
+                                        [staging contents]);
+                                for (std::uint32_t layer = 0;
+                                     layer < emulatedLayout.glLayers; ++layer) {
+                                    for (std::uint32_t y = 0; y < height; ++y) {
+                                        for (std::uint32_t x = 0; x < slot.width;
+                                             ++x) {
+                                            for (std::uint32_t k = 0;
+                                                 k < emulatedLayout.layers; ++k) {
+                                                const std::size_t slice =
+                                                    static_cast<std::size_t>(layer) *
+                                                        emulatedLayout.layers +
+                                                    k;
+                                                std::memcpy(
+                                                    slot.data.data() +
+                                                        layer * imageBytes +
+                                                        y * rowBytes +
+                                                        (static_cast<std::size_t>(x) *
+                                                             slot.samples +
+                                                         static_cast<std::size_t>(k) *
+                                                             hostSamples) *
+                                                            texelBytes,
+                                                    src + slice * sliceBytes +
+                                                        (height - 1u - y) *
+                                                            sliceRowBytes +
+                                                        x * hostTexelBytes,
+                                                    hostTexelBytes);
+                                            }
+                                        }
+                                    }
+                                }
+                                slot.bytesPerRow =
+                                    static_cast<std::uint32_t>(rowBytes);
+                                slot.bytesPerImage =
+                                    static_cast<std::uint32_t>(imageBytes);
+                                slot.sampleStride = texelBytes;
+                                sample_emulation::traceRoute(
+                                    "sample-readback", texObject->metalTexture,
+                                    0u, static_cast<std::uint32_t>(slices));
+                            }
+                        } else if (blit != nil) {
+                            [blit endEncoding];
+                        }
+                        [staging release];
+                    }
+                    if (trace) {
+                        std::fprintf(stderr,
+                            "[GS-tex] slot %d: emulated multisample fill %s "
+                            "(%ux%u s=%u host=%u layers=%u bytes=%zu)\n",
+                            i, slot.data.empty() ? "SKIPPED" : "ok",
+                            slot.width, height, slot.samples, hostSamples,
+                            emulatedLayout.glLayers, slot.data.size());
+                    }
+                    continue;
+                }
                 if (msDimsOnly) {
                     // Dimensions are set; the getBytes readback below is
                     // still off-limits -- calling it on a multisample
