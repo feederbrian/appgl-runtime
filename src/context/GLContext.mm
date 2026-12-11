@@ -39,6 +39,7 @@
 #include "../state/MetalVertexDescriptorBuilder.h"
 #include "GLContextTextureHelpers.h"
 #include "SampleCountEmulation.h"
+#include "SampleCountEmulationFetch.h"
 #include "TextureMipLevels.h"
 #include "S3TCEncode.h"
 #include "BCEncode.h"
@@ -22723,6 +22724,10 @@ struct GLContext::Impl {
         // epoch). resolveStage APPENDS, so the cache stores and replays
         // only the suffix this function adds.
         const bool srCacheOn = samplerResolveCacheEnabled();
+        // A binding of an emulated multisample image refreshes the image's
+        // sample planes when it was written since: such a resolve is not
+        // served from the cache.
+        bool resolvedEmulatedImage = false;
         const std::size_t srFragBase = info.fragmentTextures.size();
         const std::size_t srVertBase = info.vertexTextures.size();
         const std::size_t srNamesBase = info.sampledTextureNames.size();
@@ -24398,6 +24403,31 @@ struct GLContext::Impl {
                         appendOneDMipArray = true;
                     }
                 }
+                // A multisample texture whose samples are kept as slices of
+                // a multisample array (SampleCountEmulation.h) is read, by a
+                // stage that reads the published counts, through its sample
+                // planes, published as the companion of the slot, with a
+                // texture of the declared type at the slot.
+                sample_emulation::SampledImageBinding emulatedRead;
+                const bool emulatedImage =
+                    usesMSSampledSidecars &&
+                    sample_emulation::anyEmulatedImage() &&
+                    frameGraph != nullptr && !usedIncompleteFallback &&
+                    extensions::sparse_texture::isMultisampleStorageImageTarget(
+                        resolvedTarget) &&
+                    sample_emulation::bindSampledImage(
+                        *frameGraph, texObject->metalTexture,
+                        binding.metalTexture,
+                        resolvedTarget == GL_TEXTURE_2D_MULTISAMPLE_ARRAY,
+                        texObject->params.depthStencilTextureMode ==
+                            GL_STENCIL_INDEX,
+                        &emulatedRead);
+                if (emulatedImage) {
+                    resolvedEmulatedImage = true;
+                    if (emulatedRead.standIn != nullptr) {
+                        binding.metalTexture = emulatedRead.standIn;
+                    }
+                }
                 emitSamplerTrace("bound",
                                  texName,
                                  discoveredTarget,
@@ -24428,7 +24458,23 @@ struct GLContext::Impl {
                         }
                         (*msImageSampleCounts)[slot] = 0u;
                     }
-                    if (owner != nullptr) {
+                    if (emulatedImage) {
+                        if (emulatedRead.planes != nullptr) {
+                            TranslatedDrawInfo::TextureBinding planesBinding;
+                            planesBinding.textureName = texName;
+                            planesBinding.metalSamplerState = nullptr;
+                            planesBinding.metalSlot =
+                                binding.metalSlot +
+                                kMultisampleSampledSidecarTextureSlotOffset;
+                            planesBinding.metalTexture = emulatedRead.planes;
+                            planesBinding.emulatedSamplePlanes = true;
+                            outBindings.push_back(planesBinding);
+                            if (msImageSampleCounts != nullptr) {
+                                (*msImageSampleCounts)[binding.metalSlot] =
+                                    emulatedRead.samples;
+                            }
+                        }
+                    } else if (owner != nullptr) {
                         ExtensionContext extensionContext(*owner);
                         extensions::sparse_texture::MultisampleStorageImageSidecarInfo sidecarInfo;
                         // The sampled read addresses a companion by slice: one
@@ -24586,7 +24632,7 @@ struct GLContext::Impl {
                      info.fragmentMSL);
         resolveStage("vert", info.vertexReflection, info.vertexTextures,
                      info.vertexMSL);
-        if (srCacheOn && info.program != 0) {
+        if (srCacheOn && info.program != 0 && !resolvedEmulatedImage) {
             // Store the suffix this resolve appended (miss or bypass path).
             auto& entry = samplerResolveCache[info.program];
             entry.fragmentReflection = info.fragmentReflection;

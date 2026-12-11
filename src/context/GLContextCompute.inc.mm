@@ -839,6 +839,25 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                 }
             }
             tb.metalSlot = samp.metalBinding + static_cast<std::uint32_t>(arrayElement);
+            // A multisample texture whose samples are kept as slices of a
+            // multisample array (SampleCountEmulation.h) is read, by a kernel
+            // that reads the published counts, through its sample planes,
+            // published as the companion of the slot, with a texture of the
+            // declared type at the slot.
+            sample_emulation::SampledImageBinding emulatedRead;
+            const bool emulatedImage =
+                usesMSSampledSidecars &&
+                sample_emulation::anyEmulatedImage() &&
+                impl_->frameGraph != nullptr &&
+                extensions::sparse_texture::isMultisampleStorageImageTarget(preferredTarget) &&
+                sample_emulation::bindSampledImage(
+                    *impl_->frameGraph, texObj->metalTexture, tb.metalTexture,
+                    preferredTarget == GL_TEXTURE_2D_MULTISAMPLE_ARRAY,
+                    texObj->params.depthStencilTextureMode == GL_STENCIL_INDEX,
+                    &emulatedRead);
+            if (emulatedImage && emulatedRead.standIn != nullptr) {
+                tb.metalTexture = emulatedRead.standIn;
+            }
             info.textures.push_back(tb);
             if (usesMSSampledSidecars &&
                 extensions::sparse_texture::isMultisampleStorageImageTarget(preferredTarget)) {
@@ -850,9 +869,20 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                 }
                 hasMSImageSampleCounts = true;
                 msImageSampleCounts[slot] = 0u;
-                // The sampled read addresses a companion by slice: one laid
-                // out by columns is not taken (as before it had one).
-                if (extensions::sparse_texture::getMultisampleStorageImageSidecar(
+                // An emulated image's companion is its sample planes.
+                // Otherwise the sampled read addresses a companion by slice:
+                // one laid out by columns is not taken (as before it had one).
+                if (emulatedImage) {
+                    if (emulatedRead.planes != nullptr) {
+                        ComputeDispatchInfo::TextureBinding planesBinding;
+                        planesBinding.metalTexture = emulatedRead.planes;
+                        planesBinding.metalSamplerState = nullptr;
+                        planesBinding.metalSlot =
+                            slot + kMultisampleSampledSidecarTextureSlotOffset;
+                        info.textures.push_back(planesBinding);
+                        msImageSampleCounts[slot] = emulatedRead.samples;
+                    }
+                } else if (extensions::sparse_texture::getMultisampleStorageImageSidecar(
                         extensionContext, *texObj, sidecarInfo) &&
                     sidecarInfo.columns <= 1) {
                     ComputeDispatchInfo::TextureBinding sidecarBinding;
@@ -1763,6 +1793,25 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 }
             }
             tb.metalSlot = samp.metalBinding + static_cast<std::uint32_t>(arrayElement);
+            // A multisample texture whose samples are kept as slices of a
+            // multisample array (SampleCountEmulation.h) is read, by a kernel
+            // that reads the published counts, through its sample planes,
+            // published as the companion of the slot, with a texture of the
+            // declared type at the slot.
+            sample_emulation::SampledImageBinding emulatedRead;
+            const bool emulatedImage =
+                usesMSSampledSidecarsIndirect &&
+                sample_emulation::anyEmulatedImage() &&
+                impl_->frameGraph != nullptr &&
+                extensions::sparse_texture::isMultisampleStorageImageTarget(preferredTarget) &&
+                sample_emulation::bindSampledImage(
+                    *impl_->frameGraph, texObj->metalTexture, tb.metalTexture,
+                    preferredTarget == GL_TEXTURE_2D_MULTISAMPLE_ARRAY,
+                    texObj->params.depthStencilTextureMode == GL_STENCIL_INDEX,
+                    &emulatedRead);
+            if (emulatedImage && emulatedRead.standIn != nullptr) {
+                tb.metalTexture = emulatedRead.standIn;
+            }
             info.textures.push_back(tb);
             if (usesMSSampledSidecarsIndirect &&
                 extensions::sparse_texture::isMultisampleStorageImageTarget(preferredTarget)) {
@@ -1775,9 +1824,20 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 }
                 hasMSImageSampleCountsIndirect = true;
                 msImageSampleCountsIndirect[slot] = 0u;
-                // The sampled read addresses a companion by slice: one laid
-                // out by columns is not taken (as before it had one).
-                if (extensions::sparse_texture::getMultisampleStorageImageSidecar(
+                // An emulated image's companion is its sample planes.
+                // Otherwise the sampled read addresses a companion by slice:
+                // one laid out by columns is not taken (as before it had one).
+                if (emulatedImage) {
+                    if (emulatedRead.planes != nullptr) {
+                        ComputeDispatchInfo::TextureBinding planesBinding;
+                        planesBinding.metalTexture = emulatedRead.planes;
+                        planesBinding.metalSamplerState = nullptr;
+                        planesBinding.metalSlot =
+                            slot + kMultisampleSampledSidecarTextureSlotOffset;
+                        info.textures.push_back(planesBinding);
+                        msImageSampleCountsIndirect[slot] = emulatedRead.samples;
+                    }
+                } else if (extensions::sparse_texture::getMultisampleStorageImageSidecar(
                         extensionContext, *texObj, sidecarInfo) &&
                     sidecarInfo.columns <= 1) {
                     ComputeDispatchInfo::TextureBinding sidecarBinding;

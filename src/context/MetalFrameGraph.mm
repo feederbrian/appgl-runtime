@@ -14602,6 +14602,12 @@ struct MetalFrameGraph::Impl {
             function = nil;
         }
         releaseOwnedObjCObject(emulatedSampleLibrary);
+        for (id<MTLComputePipelineState>& pipeline : samplePlanesPipelines) {
+            releaseOwnedObjCObject(pipeline);
+            pipeline = nil;
+        }
+        releaseOwnedObjCObject(samplePlanesLibrary);
+        samplePlanesLibrary = nil;
         for (auto& mirror : depthStencilMirrorTextures) {
             releaseOwnedObjCObject(mirror.texture);
         }
@@ -22895,7 +22901,8 @@ struct MetalFrameGraph::Impl {
                 bool fragmentUsesStorageImage = false;
                 for (const auto& binding : info.fragmentTextures) {
                     if (binding.metalTexture != nullptr &&
-                        binding.metalSamplerState == nullptr) {
+                        binding.metalSamplerState == nullptr &&
+                        !binding.emulatedSamplePlanes) {
                         fragmentUsesStorageImage = true;
                         break;
                     }
@@ -36106,6 +36113,204 @@ fragment AppGLEmulatedStencilOut appgl_emulated_stencil_copy_fs(
         return true;
     }
 
+    // The sample planes of an emulated image: one compute pass copies GL
+    // sample i = k * H + j of GL layer l (sample j of slice l * K + k) to
+    // slice l * N + i of a two-dimensional array texture. A draw into a
+    // multisample framebuffer image stores GL row y at row height - 1 - y
+    // (the texel fetch of a multisample texture reads it reflected,
+    // ShaderTranslator.cpp's _appgl_msFetchFlipY); the planes keep GL's row
+    // order, as the multisample companion's fetch reads them.
+    id<MTLComputePipelineState> samplePlanesPipeline(int kind) {
+        if (kind < 0 || kind >= kSamplePlanesKindCount || device == nil) {
+            return nil;
+        }
+        if (samplePlanesPipelines[kind] != nil || samplePlanesLibraryFailed) {
+            return samplePlanesPipelines[kind];
+        }
+        if (samplePlanesLibrary == nil) {
+            NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLSamplePlanesParams {
+    uint layers;    // K, slices of each GL layer
+    uint glLayers;  // L
+    uint pad0;
+    uint pad1;
+};
+
+static bool appgl_sample_planes_texel(uint3 g, uint width, uint height,
+                                      uint hostSamples,
+                                      constant AppGLSamplePlanesParams& p,
+                                      thread uint2& texel,
+                                      thread uint& slice,
+                                      thread uint& sample)
+{
+    const uint samples = p.layers * hostSamples;
+    if (g.x >= width || g.y >= height || g.z >= p.glLayers * samples) {
+        return false;
+    }
+    const uint glLayer = g.z / samples;
+    const uint index = g.z % samples;
+    texel = uint2(g.x, height - 1u - g.y);
+    slice = glLayer * p.layers + index / hostSamples;
+    sample = index % hostSamples;
+    return true;
+}
+
+kernel void appgl_sample_planes_float(
+    texture2d_ms_array<float, access::read> src [[texture(0)]],
+    texture2d_array<float, access::write> dst [[texture(1)]],
+    constant AppGLSamplePlanesParams& p [[buffer(0)]],
+    uint3 g [[thread_position_in_grid]])
+{
+    uint2 texel; uint slice; uint sample;
+    if (appgl_sample_planes_texel(g, src.get_width(), src.get_height(),
+                                  src.get_num_samples(), p, texel, slice,
+                                  sample)) {
+        dst.write(src.read(texel, slice, sample), g.xy, g.z);
+    }
+}
+
+kernel void appgl_sample_planes_int(
+    texture2d_ms_array<int, access::read> src [[texture(0)]],
+    texture2d_array<int, access::write> dst [[texture(1)]],
+    constant AppGLSamplePlanesParams& p [[buffer(0)]],
+    uint3 g [[thread_position_in_grid]])
+{
+    uint2 texel; uint slice; uint sample;
+    if (appgl_sample_planes_texel(g, src.get_width(), src.get_height(),
+                                  src.get_num_samples(), p, texel, slice,
+                                  sample)) {
+        dst.write(src.read(texel, slice, sample), g.xy, g.z);
+    }
+}
+
+kernel void appgl_sample_planes_uint(
+    texture2d_ms_array<uint, access::read> src [[texture(0)]],
+    texture2d_array<uint, access::write> dst [[texture(1)]],
+    constant AppGLSamplePlanesParams& p [[buffer(0)]],
+    uint3 g [[thread_position_in_grid]])
+{
+    uint2 texel; uint slice; uint sample;
+    if (appgl_sample_planes_texel(g, src.get_width(), src.get_height(),
+                                  src.get_num_samples(), p, texel, slice,
+                                  sample)) {
+        dst.write(src.read(texel, slice, sample), g.xy, g.z);
+    }
+}
+
+// A depth image's planes hold its depth values in a single-channel float
+// format: a fetch reads (d, 0, 0, 1).
+kernel void appgl_sample_planes_depth(
+    depth2d_ms_array<float, access::read> src [[texture(0)]],
+    texture2d_array<float, access::write> dst [[texture(1)]],
+    constant AppGLSamplePlanesParams& p [[buffer(0)]],
+    uint3 g [[thread_position_in_grid]])
+{
+    uint2 texel; uint slice; uint sample;
+    if (appgl_sample_planes_texel(g, src.get_width(), src.get_height(),
+                                  src.get_num_samples(), p, texel, slice,
+                                  sample)) {
+        dst.write(float4(src.read(texel, slice, sample), 0.0, 0.0, 1.0),
+                  g.xy, g.z);
+    }
+}
+)MSL";
+            NSError* error = nil;
+            samplePlanesLibrary = [device newLibraryWithSource:source
+                                                       options:appgl::metalCompileOptions()
+                                                         error:&error];
+            if (samplePlanesLibrary == nil) {
+                NSLog(@"[AppGL] sample planes library build failed: %@", error);
+                samplePlanesLibraryFailed = true;
+                return nil;
+            }
+        }
+        static NSString* const kKernelNames[kSamplePlanesKindCount] = {
+            @"appgl_sample_planes_float",
+            @"appgl_sample_planes_int",
+            @"appgl_sample_planes_uint",
+            @"appgl_sample_planes_depth",
+        };
+        id<MTLFunction> function =
+            [samplePlanesLibrary newFunctionWithName:kKernelNames[kind]];
+        if (function == nil) {
+            return nil;
+        }
+        NSError* error = nil;
+        samplePlanesPipelines[kind] =
+            [device newComputePipelineStateWithFunction:function error:&error];
+        releaseOwnedObjCObject(function);
+        if (samplePlanesPipelines[kind] == nil) {
+            NSLog(@"[AppGL] sample planes pipeline build failed (kind=%d): %@",
+                  kind, error);
+        }
+        return samplePlanesPipelines[kind];
+    }
+
+    bool encodeEmulatedSamplePlanesImpl(id<MTLTexture> src,
+                                        id<MTLTexture> planes,
+                                        int kind) {
+        sample_emulation::ImageLayout layout;
+        if (src == nil || planes == nil ||
+            !sample_emulation::imageLayout((__bridge void*)src, &layout) ||
+            layout.layers == 0 || layout.hostSamples == 0 ||
+            src.textureType != MTLTextureType2DMultisampleArray ||
+            src.sampleCount != layout.hostSamples ||
+            src.arrayLength < static_cast<NSUInteger>(layout.layers) * layout.glLayers ||
+            planes.textureType != MTLTextureType2DArray ||
+            planes.width != src.width || planes.height != src.height ||
+            planes.arrayLength <
+                static_cast<NSUInteger>(layout.samples) * layout.glLayers) {
+            return false;
+        }
+        id<MTLComputePipelineState> pipeline = samplePlanesPipeline(kind);
+        if (pipeline == nil) {
+            return false;
+        }
+        // Every write already encoded into the image comes first: the open
+        // command buffer's (its render pass ended, a pending parallel batch
+        // encoded), else the committed ones, which run before a command
+        // buffer committed after them.
+        const bool openBuffer = currentCommandBuffer != nil;
+        id<MTLCommandBuffer> commandBuffer = nil;
+        MetalCommandBufferLease separateLease;
+        if (openBuffer) {
+            endRenderPass();
+            commandBuffer = currentCommandBuffer;
+        } else {
+            separateLease = makeCommandBuffer(AppGLCommandReason::TextureUpload);
+            commandBuffer = separateLease.get();
+        }
+        if (commandBuffer == nil) {
+            return false;
+        }
+        id<MTLComputeCommandEncoder> compute = [commandBuffer computeCommandEncoder];
+        if (compute == nil) {
+            return false;
+        }
+        const std::uint32_t params[4] = {layout.layers, layout.glLayers, 0u, 0u};
+        [compute setComputePipelineState:pipeline];
+        [compute setTexture:src atIndex:0];
+        [compute setTexture:planes atIndex:1];
+        [compute setBytes:params length:sizeof(params) atIndex:0];
+        const NSUInteger threadsWide = 8u;
+        const NSUInteger threadsHigh = std::max<NSUInteger>(
+            std::min<NSUInteger>(pipeline.maxTotalThreadsPerThreadgroup / threadsWide, 8u), 1u);
+        [compute dispatchThreads:MTLSizeMake(src.width, src.height,
+                                             static_cast<NSUInteger>(layout.samples) *
+                                                 layout.glLayers)
+           threadsPerThreadgroup:MTLSizeMake(threadsWide, threadsHigh, 1u)];
+        [compute endEncoding];
+        if (!openBuffer) {
+            separateLease.commit(AppGLCommandReason::TextureUpload);
+        }
+        sample_emulation::traceRoute("sample-planes", (__bridge void*)src, 0u,
+                                     layout.layers * layout.glLayers);
+        return true;
+    }
+
     // A depth or stencil resolve (kEmulatedDepthResolve,
     // kEmulatedStencilResolve) of GL layer 0 of an emulated image into the
     // single-sample `dstTex`, or a per-sample copy (kEmulatedDepthCopy,
@@ -48241,7 +48446,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                         if (binding.metalTexture == nullptr) {
                             continue;
                         }
-                        if (binding.metalSamplerState == nullptr) {
+                        if (binding.metalSamplerState == nullptr &&
+                            !binding.emulatedSamplePlanes) {
                             usesStorageImage = true;
                         }
                         for (id<MTLTexture> target : colorTargets) {
@@ -49784,6 +49990,11 @@ private:
     id<MTLFunction> emulatedSampleFunctions[kEmulatedSampleFunctionCount] = {};
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         emulatedSamplePSOCache;
+    // The sample planes kernels, by SamplePlanesKind.
+    static constexpr int kSamplePlanesKindCount = 4;
+    id<MTLLibrary> samplePlanesLibrary = nil;
+    id<MTLComputePipelineState> samplePlanesPipelines[kSamplePlanesKindCount] = {};
+    bool samplePlanesLibraryFailed = false;
     // GL_ARM_shader_framebuffer_fetch_depth_stencil: the depth and stencil
     // mirror textures kept, the most recently used last, and the pipelines of
     // the pass that starts them from the stored values.
@@ -54382,6 +54593,14 @@ bool MetalFrameGraph::encodeEmulatedColorResolve(void* commandBuffer,
         (__bridge id<MTLCommandBuffer>)commandBuffer,
         (__bridge id<MTLTexture>)src, glLayer,
         (__bridge id<MTLTexture>)dst, dstLevel, dstSlice);
+}
+
+bool MetalFrameGraph::encodeEmulatedSamplePlanes(void* src, void* planes,
+                                                 int kind) {
+    return impl_ != nullptr &&
+           impl_->encodeEmulatedSamplePlanesImpl(
+               (__bridge id<MTLTexture>)src, (__bridge id<MTLTexture>)planes,
+               kind);
 }
 
 bool MetalFrameGraph::copyMultisampleDepthRegion(

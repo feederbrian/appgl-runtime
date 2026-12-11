@@ -637,6 +637,10 @@ struct TranslatedDrawInfo {
         GLuint textureName = 0;
         void* metalTexture = nullptr;       // id<MTLTexture>
         void* metalSamplerState = nullptr;  // id<MTLSamplerState>
+        // The sample planes of an emulated multisample texture, bound beside
+        // the texture a sampler2DMS reads: read by texel fetch like the
+        // texture itself, with no sampler, and not a storage image.
+        bool emulatedSamplePlanes = false;
         // Non-owning backing buffer for buffer-texture MTLTexture views.
         void* textureBufferBackingMetalBuffer = nullptr; // id<MTLBuffer>
         std::uint32_t textureBufferLogicalSize = 0;
@@ -2350,6 +2354,22 @@ public:
                                     std::uint32_t glLayer, void* dst,
                                     std::uint32_t dstLevel,
                                     std::uint32_t dstSlice);
+    // The sample planes of the emulated multisample image `src`
+    // (SampleCountEmulation.h): writes slice l * N + i of `planes`, a
+    // two-dimensional array texture of src's size, from GL sample i of GL
+    // layer l of `src` for each of its layers, the rows in GL's order (a
+    // texel fetch reads the planes in place of the image). `kind` is a
+    // SamplePlanesKind. Encoded in order with the draws: into the open
+    // command buffer after its render pass is ended, else in a command
+    // buffer of its own, committed at once. False, with nothing encoded,
+    // for an image with no record or a pair the kernel cannot copy.
+    enum SamplePlanesKind : int {
+        kSamplePlanesFloat = 0,
+        kSamplePlanesInt = 1,
+        kSamplePlanesUint = 2,
+        kSamplePlanesDepth = 3,
+    };
+    bool encodeEmulatedSamplePlanes(void* src, void* planes, int kind);
     // Per-sample DEPTH copy between two multisample attachments of equal
     // sample count. Coordinates are Metal-space; `flipV` reverses source row
     // order when the two views disagree on framebuffer orientation. An
