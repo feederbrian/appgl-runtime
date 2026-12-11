@@ -64214,7 +64214,8 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     // window-aligned bounding box. This route hands the triangles to the
     // rasterizer as they are: such a draw takes the emulated route when that
     // route can run the program, and is refused by name otherwise. Isolines
-    // and point mode hand on no triangles and are drawn here.
+    // and point mode hand on no triangles: the mode leaves their route as it
+    // is.
     if (state->fillRectangleRasterization() &&
         !state->isEnabled(GL_RASTERIZER_DISCARD) &&
         program.tessGenMode != GL_ISOLINES && !program.tessGenPointMode) {
@@ -64392,6 +64393,37 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
           program.tessEvalOutputLayout.structSize > 0 &&
           enableMetalTessTF)) {
         return false;
+    }
+    // Outside point mode the evaluation stage hands lines or triangles to the
+    // rasterizer, and this route draws them only through its render form of
+    // that stage. An isoline domain (GL 4.6 core section 11.2.2.3) has no
+    // such form, Metal's tessellator having no isolines; without it the route
+    // runs the control kernel, and the evaluation kernel only to capture or
+    // count what it generates, and draws nothing. A draw that rasterizes,
+    // with no transform feedback to capture and no active query to count it,
+    // is left to the emulated route, which draws it, when that route can run
+    // the program.
+    if (!transformFeedbackActive && !isTfActiveOnBoundImpl() &&
+        !state->isEnabled(GL_RASTERIZER_DISCARD) &&
+        program.tessEvalMSL.empty() &&
+        program.tessGenPointMode != GL_TRUE &&
+        !evaluationSubgroupLines &&
+        (program.tessellationEmulated || program.tessellationInterpreted)) {
+        bool anyQueryActive = false;
+        objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
+            if (q.active) {
+                anyQueryActive = true;
+            }
+        });
+        if (!anyQueryActive) {
+            if (std::getenv("APPGL_TRACE_TESS")) {
+                std::fprintf(stderr,
+                    "[APPGL] tess-draw declined program=%u: no render form of "
+                    "the evaluation stage on this route\n",
+                    static_cast<unsigned>(programName));
+            }
+            return false;
+        }
     }
     // Rasterizer-discard is usually paired with TF. When the TF-
     // capture chain is wired, we still run it (the render pass
