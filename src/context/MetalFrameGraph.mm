@@ -16395,6 +16395,19 @@ struct MetalFrameGraph::Impl {
             info.fboColorTexture != nullptr ||
             info.fboDepthStencilTexture != nullptr ||
             info.fboStencilTexture != nullptr;
+        // Sample counts above the device's: this route draws the array in
+        // one pass, which writes one slice of an emulated image
+        // (SampleCountEmulation.h); a draw into one is refused by name and
+        // draws nothing.
+        {
+            void* const targets[] = {info.fboColorTexture,
+                                     info.fboDepthStencilTexture,
+                                     info.fboStencilTexture};
+            if (drawWritesEmulatedImages(targets, 3, nullptr, nullptr)) {
+                sample_emulation::noteRefusedRoute("solid-colour");
+                return true;
+            }
+        }
         if (!isFBODraw) {
             ensureDrawableResources();
         }
@@ -38433,6 +38446,55 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         return true;
     }
 
+    // Sample counts above the device's (SampleCountEmulation.h): the images
+    // a draw writes, as Metal textures (null where a slot is empty). False
+    // while none of them is an emulated image, which is every draw while no
+    // emulated image has been made in the process. Else true, with the
+    // layout of the first emulated image in `layout` and `uniform` false
+    // when the images do not all hold that one layout: a mix of emulated and
+    // other images, or of two layouts, which a complete framebuffer cannot
+    // hold (GL 4.6 core section 9.4.2: its images have one sample count).
+    bool drawWritesEmulatedImages(void* const* textures,
+                                  std::size_t count,
+                                  sample_emulation::ImageLayout* layout,
+                                  bool* uniform) const {
+        if (!sample_emulation::anyEmulatedImage()) {
+            return false;
+        }
+        bool found = false;
+        bool other = false;
+        bool same = true;
+        sample_emulation::ImageLayout first;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (textures[i] == nullptr) {
+                continue;
+            }
+            sample_emulation::ImageLayout image;
+            if (!sample_emulation::imageLayout(textures[i], &image)) {
+                other = true;
+                continue;
+            }
+            if (!found) {
+                first = image;
+                found = true;
+            } else if (image.samples != first.samples ||
+                       image.hostSamples != first.hostSamples ||
+                       image.layers != first.layers) {
+                same = false;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+        if (layout != nullptr) {
+            *layout = first;
+        }
+        if (uniform != nullptr) {
+            *uniform = same && !other;
+        }
+        return true;
+    }
+
     // Pixel rectangles (glDrawPixels, glBitmap, glCopyPixels; GL 4.6
     // compatibility sections 18.1, 14.8 and 18.3.1): one library per kind
     // of group and number of colour outputs, each the fixed-function
@@ -44307,6 +44369,20 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             tessTFGeneratedVerts > 0) {
             return true;
         }
+        // Sample counts above the device's: this route draws the patches in
+        // one pass, which writes one slice of an emulated image
+        // (SampleCountEmulation.h). A draw into one has run its stages above
+        // (their outputs and transform feedback are made) and is refused by
+        // name here, before its pass: no fragment is drawn.
+        {
+            void* const targets[] = {info.fboColorTexture,
+                                     info.fboDepthStencilTexture,
+                                     info.fboStencilTexture};
+            if (drawWritesEmulatedImages(targets, 3, nullptr, nullptr)) {
+                sample_emulation::noteRefusedRoute("metal-tessellation");
+                return true;
+            }
+        }
         // GL 4.6 core section 8.14.2: an evaluation shader whose bindings
         // hold a border colour that a Metal sampler cannot hold runs its
         // two-sample text (appglRewriteMslForTwoSampleBorder); the pipeline
@@ -45069,6 +45145,21 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         if (info.fboColorTexture == nullptr) {
             info.diagnostic = "no color attachment";
             return false;
+        }
+        // Sample counts above the device's: this route draws in one pass,
+        // which writes one slice of an emulated image
+        // (SampleCountEmulation.h). A draw into one is refused by name before
+        // any of its work is encoded and left to the caller, as every draw
+        // this route does not make is.
+        {
+            void* const targets[] = {info.fboColorTexture,
+                                     info.fboDepthStencilTexture,
+                                     info.fboStencilTexture};
+            if (drawWritesEmulatedImages(targets, 3, nullptr, nullptr)) {
+                sample_emulation::noteRefusedRoute("mesh-geometry");
+                info.diagnostic = "an emulated multisample image";
+                return false;
+            }
         }
         if (!drainPresentLifecycleForStandaloneEncoding(
                 &info.diagnostic,
@@ -46583,6 +46674,31 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // masked.
         const bool rasterize = !state.rasterizerDiscard;
         const bool standInFragment = rasterize && !hasFragmentStage;
+        // Sample counts above the device's: this route draws the record in
+        // one pass, which writes one slice of an emulated image
+        // (SampleCountEmulation.h). A draw that rasterizes into one is
+        // refused by name and draws nothing; the clears recorded for its
+        // images land first.
+        if (rasterize) {
+            void* const targets[] = {
+                state.fboColorTexture,
+                state.fboAdditionalColorTextures[0],
+                state.fboAdditionalColorTextures[1],
+                state.fboAdditionalColorTextures[2],
+                state.fboAdditionalColorTextures[3],
+                state.fboAdditionalColorTextures[4],
+                state.fboAdditionalColorTextures[5],
+                state.fboAdditionalColorTextures[6],
+                state.fboDepthStencilTexture,
+                state.fboStencilTexture};
+            if (drawWritesEmulatedImages(targets, 10, nullptr, nullptr)) {
+                sample_emulation::noteRefusedRoute("mesh-tasks");
+                materializeAllPendingFboClears();
+                return refuse("sample-count-emulation",
+                    "a framebuffer of emulated multisample images is not "
+                    "drawn by the mesh route");
+            }
+        }
         if (rasterize && hasFragmentStage &&
             state.blend.enabled && state.blend.advancedEquation) {
             return refuse("advanced-blend",
