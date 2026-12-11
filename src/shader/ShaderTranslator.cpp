@@ -7035,6 +7035,97 @@ bool rewriteMultisampleSampledImageReads(std::string& msl) {
     return changed;
 }
 
+// The mark a rewritten query carries after its published branch, which a
+// zero count never takes. It is kept only in a text that names the companion
+// and the counts in its queries alone (it named neither before them and its
+// texel fetches are not rewritten); eraseMultisampleSampledQueriesOnlyMarks
+// removes it from every other text. The readback rule of a draw reads it:
+// such a fragment text is treated as it was before its queries named them.
+const char* const kMsSampledQueriesOnlyMark =
+    " /* appgl_ms_sampled_queries_only */";
+
+// Replaces each `<name><query>` of the text (a call on the variable itself,
+// not on another identifier that ends with the name) by
+// `(<count> == 0u ? <name><query> : <published> <mark>)`.
+bool rewriteMultisampleSampledQuery(std::string& msl,
+                                    const std::string& name,
+                                    const char* query,
+                                    const std::string& count,
+                                    const std::string& published) {
+    bool changed = false;
+    const std::string needle = name + query;
+    std::size_t pos = 0;
+    while ((pos = msl.find(needle, pos)) != std::string::npos) {
+        if (pos > 0 && (isIdentifierChar(msl[pos - 1]) || msl[pos - 1] == '.')) {
+            pos += needle.size();
+            continue;
+        }
+        const std::string replacement =
+            "(" + count + " == 0u ? " + needle + " : " + published +
+            kMsSampledQueriesOnlyMark + ")";
+        msl.replace(pos, needle.size(), replacement);
+        pos += replacement.size();
+        changed = true;
+    }
+    return changed;
+}
+
+// textureSamples and textureSize of a sampled multisample texture (GLSL
+// 4.60 sections 8.9.1 and 8.9.2). A binding that publishes a count for the
+// variable's slot in appgl_ms_storage_image_samples publishes the texture
+// its texel fetches read (rewriteMultisampleSampledImageReads): the
+// companion array texture, `count` slices for each layer, of the image's
+// width and height. The queries then read the count and the companion's
+// size. A zero count, which every binding without a published image
+// writes, keeps them on the texture bound at the slot, as before. Run
+// before the reads are rewritten, so that the size the rewritten reads
+// take from the bound texture stays as it is.
+// A multisample image that the stage neither loads nor stores is declared
+// as a sampled one is (a texture2d_ms with no access qualifier), but its
+// imageSize and imageSamples answer for the texture bound to its image
+// unit, which publishes no companion of this kind: the variables at the
+// stage's multisample image slots (`imageSlots`) keep their queries.
+bool rewriteMultisampleSampledImageQueries(
+    std::string& msl,
+    const std::vector<std::uint32_t>& imageSlots) {
+    bool changed = false;
+    const std::set<std::uint32_t> images(imageSlots.begin(), imageSlots.end());
+    const auto vars = collectMultisampleSampledTextureVars(msl);
+    for (const auto& var : vars) {
+        if (images.count(var.metalSlot) != 0) {
+            continue;
+        }
+        const std::string count =
+            "appgl_ms_storage_image_samples[" +
+            std::to_string(var.metalSlot) + "]";
+        const std::string companion =
+            "appgl_ms_sampled_sidecar_" + std::to_string(var.metalSlot);
+        changed |= rewriteMultisampleSampledQuery(
+            msl, var.name, ".get_num_samples()", count, count);
+        changed |= rewriteMultisampleSampledQuery(
+            msl, var.name, ".get_width()", count, companion + ".get_width()");
+        changed |= rewriteMultisampleSampledQuery(
+            msl, var.name, ".get_height()", count,
+            companion + ".get_height()");
+        if (var.arrayed) {
+            changed |= rewriteMultisampleSampledQuery(
+                msl, var.name, ".get_array_size()", count,
+                companion + ".get_array_size() / " + count);
+        }
+    }
+    return changed;
+}
+
+// Removes the mark of the rewritten queries from a text that names the
+// companion or the counts also outside its queries.
+void eraseMultisampleSampledQueriesOnlyMarks(std::string& msl) {
+    const std::string mark = kMsSampledQueriesOnlyMark;
+    std::size_t pos = 0;
+    while ((pos = msl.find(mark, pos)) != std::string::npos) {
+        msl.erase(pos, mark.size());
+    }
+}
+
 bool findMatchingBracket(const std::string& text,
                          std::size_t open,
                          std::size_t& close) {
@@ -18222,7 +18313,22 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         if (execModel == spv::ExecutionModelGLCompute ||
             execModel == spv::ExecutionModelFragment ||
             execModel == spv::ExecutionModelVertex) {
-            (void)rewriteMultisampleSampledImageReads(msl);
+            // The rewritten queries keep their mark only when the text names
+            // the companion and the counts in them alone: not before them
+            // (the rewrites of its storage images name the counts) and not
+            // in its rewritten texel fetches.
+            const bool namedBeforeQueries =
+                msl.find("appgl_ms_sampled_sidecar_") != std::string::npos ||
+                msl.find("appgl_ms_storage_image_samples") !=
+                    std::string::npos;
+            const bool queriesRewritten =
+                rewriteMultisampleSampledImageQueries(
+                    msl, multisampleStorageImageSlots);
+            const bool readsRewritten =
+                rewriteMultisampleSampledImageReads(msl);
+            if (queriesRewritten && (namedBeforeQueries || readsRewritten)) {
+                eraseMultisampleSampledQueriesOnlyMarks(msl);
+            }
         }
         (void)injectMultisampleSampledImageSidecars(msl);
         // The sidecar parameter is added to main0, but the read it feeds can

@@ -23317,9 +23317,14 @@ struct GLContext::Impl {
             recipe.usesSparseSampledSidecars =
                 stageMSL != nullptr &&
                 stageMSL->find("appgl_sparse_sampled_sidecar_") != std::string::npos;
+            // A stage that reads the sample count published for a sampled
+            // multisample texture (its texel fetches, its textureSamples and
+            // textureSize queries) has every such binding write its count.
             recipe.usesMSSampledSidecars =
                 stageMSL != nullptr &&
-                stageMSL->find("appgl_ms_sampled_sidecar_") != std::string::npos;
+                (stageMSL->find("appgl_ms_sampled_sidecar_") != std::string::npos ||
+                 stageMSL->find("appgl_ms_storage_image_samples") !=
+                     std::string::npos);
             recipe.stageUsesArgumentBufferSet0 = mslUsesArgumentBufferSet0(stageMSL);
 
             std::vector<ShaderReflection::ResourceBinding> synthesizedBindings;
@@ -27274,9 +27279,17 @@ struct GLContext::Impl {
                     }
                     const std::uint32_t imageMetalSlot =
                         img.metalBinding + static_cast<std::uint32_t>(arrayElement);
+                    // A text that names the counts only in its rewritten
+                    // textureSamples and textureSize queries (the
+                    // translator's mark appgl_ms_sampled_queries_only)
+                    // addresses none of its images through them: its
+                    // images are bound as they were before its queries
+                    // named the counts.
                     const bool stageUsesMultisampleStorageSidecars =
                         stageMSL.find("appgl_ms_storage_image_samples") !=
-                        std::string::npos;
+                            std::string::npos &&
+                        stageMSL.find("appgl_ms_sampled_queries_only") ==
+                            std::string::npos;
                     const bool shaderReadsOnly =
                         ib.access == GL_READ_ONLY ||
                         (img.storageImageNonWritable &&
@@ -70245,14 +70258,28 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                     tdi.clipOrigin == GL_LOWER_LEFT &&
                     !clipControlShaderYFixup &&
                     !fragmentSamplesColorAttachment;
-                const bool usesMSSampledSidecars =
+                const bool namesMSSampledSidecars =
                     tdi.fragmentMSL != nullptr &&
                     tdi.fragmentMSL->find("appgl_ms_sampled_sidecar_") !=
                         std::string::npos;
+                const bool namesMSImageSampleCounts =
+                    tdi.fragmentMSL != nullptr &&
+                    tdi.fragmentMSL->find("appgl_ms_storage_image_samples") !=
+                        std::string::npos;
+                // A fragment text that names the companion and the counts
+                // only in its textureSamples and textureSize queries carries
+                // the translator's mark appgl_ms_sampled_queries_only: its
+                // rows are read back as they were before its queries named
+                // them.
+                const bool msSampledQueriesOnly =
+                    (namesMSSampledSidecars || namesMSImageSampleCounts) &&
+                    tdi.fragmentMSL->find("appgl_ms_sampled_queries_only") !=
+                        std::string::npos;
+                const bool usesMSSampledSidecars =
+                    namesMSSampledSidecars && !msSampledQueriesOnly;
                 const bool usesMSStorageSidecars =
                     tdi.fragmentMSL != nullptr &&
-                    (tdi.fragmentMSL->find("appgl_ms_storage_image_samples") !=
-                         std::string::npos ||
+                    ((namesMSImageSampleCounts && !msSampledQueriesOnly) ||
                      tdi.fragmentMSL->find("appgl_ms_storage_read_sidecar_") !=
                          std::string::npos ||
                      tdi.fragmentMSL->find("appgl_ms_storage_sparse_") !=

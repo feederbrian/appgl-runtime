@@ -599,8 +599,12 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
     msImageSampleCounts.assign(128, 1u);
     bool hasMSImageSampleCounts = false;
     ExtensionContext extensionContext(*this);
+    // A kernel that reads the sample count published for a sampled
+    // multisample texture (its texel fetches, its textureSamples and
+    // textureSize queries) has every such binding write its count.
     const bool usesMSSampledSidecars =
-        programObject->computeMSL.find("appgl_ms_sampled_sidecar_") != std::string::npos;
+        programObject->computeMSL.find("appgl_ms_sampled_sidecar_") != std::string::npos ||
+        programObject->computeMSL.find("appgl_ms_storage_image_samples") != std::string::npos;
     const bool usesSparseSampledSidecars =
         programObject->computeMSL.find("appgl_sparse_sampled_sidecar_") != std::string::npos;
     const bool usesMSStorageSparseResidency =
@@ -1566,7 +1570,8 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
     bool hasMSImageSampleCountsIndirect = false;
     ExtensionContext extensionContext(*this);
     const bool usesMSSampledSidecarsIndirect =
-        programObject->computeMSL.find("appgl_ms_sampled_sidecar_") != std::string::npos;
+        programObject->computeMSL.find("appgl_ms_sampled_sidecar_") != std::string::npos ||
+        programObject->computeMSL.find("appgl_ms_storage_image_samples") != std::string::npos;
     const bool usesSparseSampledSidecarsIndirect =
         programObject->computeMSL.find("appgl_sparse_sampled_sidecar_") != std::string::npos;
     const bool usesMSStorageSparseResidencyIndirect =
