@@ -25,6 +25,7 @@ constexpr const char kSliceInput[] = "_ap_emu_slice";
 constexpr const char kSampleInput[] = "_ap_emu_sample";
 constexpr const char kMaskInput[] = "_ap_emu_mask_in";
 constexpr const char kCentre[] = "_ap_emu_centre";
+constexpr const char kPointSizeOutput[] = "[[user(_ap_emu_point_size)]]";
 constexpr const char kOffsets[] = "_appgl_SampleEmulationOffsets";
 constexpr const char kScale[] = "_appgl_SampleEmulationScale";
 constexpr const char kPositions[] = "_appgl_SampleEmulationPositions";
@@ -544,6 +545,16 @@ std::string layeredVertexMsl(const std::string& vertexMsl, const DrawForm& form,
         text.insert(structClose, "    uint " + std::string(kLayerOutput) +
                                      " [[render_target_array_index]];\n");
     }
+    // A draw of lines or triangles: the point size, which GL rasterizes them
+    // without, goes to an output no fragment function reads.
+    if (!form.pointPrimitives) {
+        static constexpr const char kPointSize[] = "[[point_size]]";
+        const std::size_t pointSize = text.find(kPointSize, structOpen);
+        const std::size_t close = text.find("};", structOpen);
+        if (pointSize != kNone && close != kNone && pointSize < close) {
+            text.replace(pointSize, std::strlen(kPointSize), kPointSizeOutput);
+        }
+    }
     const std::size_t declarations = declarationPoint(text, structOpen);
     if (declarations == kNone) {
         return decline("namespace-line");
@@ -608,9 +619,6 @@ std::string fragmentMslWithEmulatedSampleInputs(const std::string& fragmentMsl,
     if (!findEntry(fragmentMsl, "fragment", &entry)) {
         return decline("entry-function");
     }
-    if (fragmentMsl.find("post_depth_coverage") != kNone) {
-        return decline("post-depth-coverage");
-    }
     const std::string h = unsignedLiteral(form.hostSamples);
     const std::string k = unsignedLiteral(form.layers);
     const std::string shift = form.multisampleRasterization
@@ -643,14 +651,19 @@ std::string fragmentMslWithEmulatedSampleInputs(const std::string& fragmentMsl,
     // GL's sample number and coverage input: the slice's samples k * H to
     // k * H + H - 1. The renamed inputs keep their attributes, so the
     // rewrites made after this one (per-sample shading, the GL shapes of the
-    // coverage input) find them; each defines the input's name again from
-    // them before the lines below run.
+    // coverage input, the post-depth stencil test) find them; each defines
+    // the input's name again from them before the lines below run. The
+    // coverage after the early tests (post_depth_coverage) is the slice's
+    // own: each sample is tested in the slice that holds it.
     if (const Parameter* sample = parameterWith(entry, "[[sample_id]]")) {
         renames.emplace_back("[[sample_id]]", kSampleInput);
         prologue += "\n    uint " + sample->name + " = " + kSampleInput + " + " + shift + ";";
     }
-    if (const Parameter* mask = parameterWith(entry, "[[sample_mask]]")) {
-        renames.emplace_back("[[sample_mask]]", kMaskInput);
+    const char* maskAttribute = parameterWith(entry, "[[sample_mask]]") != nullptr
+                                    ? "[[sample_mask]]"
+                                    : "[[sample_mask, post_depth_coverage]]";
+    if (const Parameter* mask = parameterWith(entry, maskAttribute)) {
+        renames.emplace_back(maskAttribute, kMaskInput);
         prologue += "\n    uint " + mask->name + " = " + kMaskInput + " << " + shift + ";";
     }
     for (const auto& rename : renames) {

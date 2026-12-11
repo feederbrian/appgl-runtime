@@ -971,6 +971,13 @@ struct TranslatedDrawInfo {
     // viewport here, and the encoder gives every other entry of the copy a
     // scissor rectangle with no area. -1: not such a copy.
     std::int32_t viewportBroadcastCopy = -1;
+    // GL_ARB_sample_locations on images of an emulated sample count
+    // (SampleCountEmulation.h): while the framebuffer's programmable sample
+    // locations are enabled, a draw into such images is drawn once for each
+    // slice of a GL layer, in a pass of its own at the slice's locations
+    // (encodeEmulatedSampleLocationSlices); each copy carries its slice
+    // here. -1: not such a copy.
+    std::int32_t emulatedSampleSlice = -1;
 
     // Phase 8X Group 4d follow-up¹⁴ — blend state plumbing.
     //

@@ -51,6 +51,11 @@ struct DrawForm {
     // gives every input of the fragment function the sample qualifier, and
     // each is evaluated at the slice's sample, the GL sample's own position.
     bool perSampleShading = false;
+    // True when the draw's primitives are points. A pipeline whose vertex
+    // function writes the render target array index names the class of its
+    // primitives, and Metal builds one that names lines or triangles only
+    // when the function does not write a point size.
+    bool pointPrimitives = false;
 };
 
 // The vertex text of a draw in the layered form: the instance index of the
@@ -58,7 +63,10 @@ struct DrawForm {
 // every read of the instance index gives GL's instance back), the position
 // the function returns is moved by minus the slice's offset, and the render
 // target array index is the slice: layer * K + k where the draw selects a
-// layer (DrawForm::selectsLayer), k otherwise. `scaleSlot` is the vertex buffer at
+// layer (DrawForm::selectsLayer), k otherwise. A point size the function
+// writes for a draw of lines or triangles, which GL rasterizes without it, is
+// written to an output no fragment function reads (DrawForm::pointPrimitives).
+// `scaleSlot` is the vertex buffer at
 // which the draw binds LayeredShiftScale. Empty, with *declined set, for a
 // text whose entry function, position output or returns are not found, or
 // that selects a viewport.

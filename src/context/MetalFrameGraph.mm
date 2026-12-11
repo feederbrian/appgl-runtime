@@ -10505,6 +10505,35 @@ static const char* const kPostDepthStencilHelper =
     "    return coverage & passing;\n"
     "}\n\n";
 
+// The same test in a layered pass into images of an emulated sample count
+// (SampleCountEmulation.h): the copy holds each slice the pass draws, and a
+// fragment's samples are those of the slice its render target array index
+// names, so each is read there.
+static const char* const kPostDepthStencilLayeredHelper =
+    "static inline uint appgl_PdcStencilCoverage(uint coverage, float4 position, bool front,\n"
+    "    uint slice, texture2d_ms_array<uint, access::read> copy, constant uint4& state)\n"
+    "{\n"
+    "    const uint func = front ? state.x : state.z;\n"
+    "    const uint refMask = front ? state.y : state.w;\n"
+    "    const uint mask = (refMask >> 8u) & 255u;\n"
+    "    const uint ref = refMask & 255u;\n"
+    "    const uint2 pixel = uint2(position.xy);\n"
+    "    const uint samples = min(copy.get_num_samples(), 32u);\n"
+    "    uint passing = 0u;\n"
+    "    for (uint s = 0u; s < samples; ++s) {\n"
+    "        const uint bit = 1u << s;\n"
+    "        if ((coverage & bit) == 0u) {\n"
+    "            continue;\n"
+    "        }\n"
+    "        const uint stored = copy.read(pixel, slice, s).r & mask;\n"
+    "        const uint relation = ref < stored ? 1u : (ref == stored ? 2u : 4u);\n"
+    "        if ((func & relation) != 0u) {\n"
+    "            passing |= bit;\n"
+    "        }\n"
+    "    }\n"
+    "    return coverage & passing;\n"
+    "}\n\n";
+
 // main0's parameter list in `msl`: the positions of its parentheses and its
 // parameters split at the commas outside brackets; false for another form.
 static bool appglMain0Parameters(const std::string& msl,
@@ -10571,8 +10600,11 @@ static std::string appglParameterName(const std::string& param,
 // `slot`, and the window position and the facing where it has neither; and
 // the test before main0. Returns false, the text unchanged, for a form this
 // rewrite does not know: no post-depth input, argument buffers, the copy's
-// slot taken, or a position or facing outside main0's parameters.
-static bool rewriteFragmentMSLForPostDepthStencil(std::string& msl, NSInteger slot)
+// slot taken, or a position or facing outside main0's parameters. `layered`:
+// the copy of a layered pass into images of an emulated sample count, an
+// array of the pass's slices (kPostDepthStencilLayeredHelper).
+static bool rewriteFragmentMSLForPostDepthStencil(std::string& msl, NSInteger slot,
+                                                  bool layered = false)
 {
     if (slot < 0 || msl.find("spvDescriptorSet") != std::string::npos ||
         msl.find("appgl_PdcStencilCopy") != std::string::npos) {
@@ -10613,8 +10645,12 @@ static bool rewriteFragmentMSLForPostDepthStencil(std::string& msl, NSInteger sl
         return false;
     }
     const std::size_t helperAt = namespaceLine + std::strlen(kNamespaceLine);
+    const char* const helper =
+        layered ? kPostDepthStencilLayeredHelper : kPostDepthStencilHelper;
     std::string added = std::string(emptyParams ? "" : ", ") +
-        "texture2d_ms<uint, access::read> appgl_PdcStencilCopy " + textureAttribute +
+        (layered ? "texture2d_ms_array<uint, access::read> appgl_PdcStencilCopy "
+                 : "texture2d_ms<uint, access::read> appgl_PdcStencilCopy ") +
+        textureAttribute +
         ", constant uint4& appgl_PdcStencilState [[buffer(" +
         std::to_string(static_cast<long>(slot)) + ")]]";
     if (!position) {
@@ -10624,10 +10660,10 @@ static bool rewriteFragmentMSLForPostDepthStencil(std::string& msl, NSInteger sl
         added += ", bool appgl_PdcFrontFacing [[front_facing]]";
     }
     std::string out;
-    out.reserve(msl.size() + std::strlen(kPostDepthStencilHelper) + added.size() + 4);
+    out.reserve(msl.size() + std::strlen(helper) + added.size() + 4);
     out.append(msl, 0, helperAt);
     out += "\n\n";
-    out += kPostDepthStencilHelper;
+    out += helper;
     out.append(msl, helperAt, closeParen - helperAt);
     out += added;
     out.append(msl, closeParen, std::string::npos);
@@ -10641,11 +10677,17 @@ static bool rewriteFragmentMSLForPostDepthStencil(std::string& msl, NSInteger sl
 // holding the samples that pass the test, so that every reader of the input
 // (the GL shapes of the coverage input, the once-per-fragment election and
 // the body) reads it. Unchanged for a function without the copy or input.
+// The copy of a layered pass (kPostDepthStencilLayeredHelper) is read in the
+// slice of the function's render target array index input, which the
+// emulated-sample form of a function gives it.
 static std::string appglPostDepthStencilCoverage(const std::string& msl)
 {
     if (msl.find("appgl_PdcStencilCopy [[texture(") == std::string::npos) {
         return msl;
     }
+    const bool layered =
+        msl.find("texture2d_ms_array<uint, access::read> appgl_PdcStencilCopy [[texture(") !=
+        std::string::npos;
     std::size_t openParen = 0;
     std::size_t closeParen = 0;
     std::vector<std::string> params;
@@ -10659,6 +10701,7 @@ static std::string appglPostDepthStencilCoverage(const std::string& msl)
     std::string inputName;
     std::string positionName;
     std::string facingName;
+    std::string targetIndexName;
     std::size_t inputAt = std::string::npos;
     std::size_t cursor = openParen + 1;
     for (const std::string& param : params) {
@@ -10670,10 +10713,13 @@ static std::string appglPostDepthStencilCoverage(const std::string& msl)
             positionName = appglParameterName(param);
         } else if (param.find("[[front_facing]]") != std::string::npos) {
             facingName = appglParameterName(param);
+        } else if (param.find("[[render_target_array_index]]") != std::string::npos) {
+            targetIndexName = appglParameterName(param);
         }
         cursor += param.size() + 1;
     }
     if (inputName.empty() || positionName.empty() || facingName.empty() ||
+        (layered && targetIndexName.empty()) ||
         inputAt == std::string::npos || inputAt <= openParen || inputAt >= closeParen ||
         msl.compare(inputAt, inputName.size(), inputName) != 0) {
         return msl;
@@ -10682,6 +10728,7 @@ static std::string appglPostDepthStencilCoverage(const std::string& msl)
     out.insert(bodyOpen + 1,
                "\n    uint " + inputName + " = appgl_PdcStencilCoverage(_ap_pdc_in, " +
                    positionName + ", " + facingName +
+                   (layered ? ", " + targetIndexName : std::string()) +
                    ", appgl_PdcStencilCopy, appgl_PdcStencilState);");
     out.replace(inputAt, inputName.size(), "_ap_pdc_in");
     return out;
@@ -16815,9 +16862,11 @@ struct MetalFrameGraph::Impl {
     }
 
     // Why the layered route cannot draw a draw into emulated images, or
-    // nullptr. A post-depth coverage input is tested against a stencil copy
-    // of one slice; a vertex stage that selects a viewport or a view, and a
-    // shading rate map, are layer state the layered pass already uses.
+    // nullptr. A vertex stage that selects a viewport or a view, and a
+    // shading rate map, are layer state the layered pass already uses. A
+    // post-depth coverage input is tested against a stencil copy of every
+    // slice of the layered pass; a draw at programmed sample locations, one
+    // pass a slice, has no such copy.
     static const char* emulatedDrawRefusal(const TranslatedDrawInfo& info,
                                            const EmulatedDrawTargets& targets) {
         if (targets.refusal != nullptr) {
@@ -16840,9 +16889,12 @@ struct MetalFrameGraph::Impl {
         }
         const bool fragmentStage =
             info.fragmentMSL != nullptr && !info.fragmentMSL->empty();
-        if (fragmentStage &&
+        const bool programmedLocations =
+            info.emulatedSampleSlice >= 0 ||
+            (info.sampleLocations.samples != 0 && info.multisampleRasterizationEnabled);
+        if (fragmentStage && programmedLocations &&
             fragmentMslHasPostDepthCoverageInput(*info.fragmentMSL)) {
-            return "translated draw with post-depth coverage";
+            return "translated draw with post-depth coverage at programmed sample locations";
         }
         return nullptr;
     }
@@ -17612,6 +17664,72 @@ struct MetalFrameGraph::Impl {
         return ok;
     }
 
+    // GL_ARB_sample_locations on images of an emulated sample count: a pass
+    // is programmed with H sample locations, so while the framebuffer's
+    // programmable locations are enabled a draw into such images is drawn
+    // once for each of the K slices of a GL layer, slice k in a pass of its
+    // own programmed with GL's locations k * H to k * H + H - 1; its
+    // fragment function reads GL's samples of that slice (the form of one
+    // pass a slice, SampleCountEmulationMsl.h). Each copy comes back to the
+    // serial encoder with its slice. A draw whose vertex stage selects a
+    // layer of a layered attachment would need every slice in one pass, and
+    // is refused.
+    bool encodeEmulatedSampleLocationSlices(TranslatedDrawInfo& info,
+                                            const EmulatedDrawTargets& targets) {
+        if (targets.selectsLayer) {
+            sample_emulation::noteRefusedRoute(
+                "translated draw selecting a layer at programmed sample locations");
+            info.encodedNothing = true;
+            return true;
+        }
+        const std::uint32_t host = targets.layout.hostSamples;
+        const TranslatedDrawInfo pristine = info;
+        bool ok = true;
+        bool encodedAny = false;
+        for (std::uint32_t k = 0; k < targets.layout.layers; ++k) {
+            TranslatedDrawInfo slice = pristine;
+            // A text or index list the record itself holds is the copy's own.
+            if (info.fragmentMSL == &info.encodedFragmentVariantMSL) {
+                slice.fragmentMSL = &slice.encodedFragmentVariantMSL;
+            }
+            if (info.vertexMSL == &info.encodedVertexVariantMSL) {
+                slice.vertexMSL = &slice.encodedVertexVariantMSL;
+            }
+            if (!info.encodedPolygonModePointIndices.empty() &&
+                info.indices == info.encodedPolygonModePointIndices.data()) {
+                slice.indices = slice.encodedPolygonModePointIndices.data();
+            }
+            slice.emulatedSampleSlice = static_cast<std::int32_t>(k);
+            slice.encodedNothing = false;
+            DrawSampleLocations locations;
+            locations.samples = host;
+            for (std::uint32_t j = 0; j < host; ++j) {
+                const std::size_t entry = static_cast<std::size_t>(k * host + j);
+                if (entry < DrawSampleLocations::kMaxSamples) {
+                    locations.sixteenths[2 * j] = pristine.sampleLocations.sixteenths[2 * entry];
+                    locations.sixteenths[2 * j + 1] =
+                        pristine.sampleLocations.sixteenths[2 * entry + 1];
+                }
+            }
+            slice.sampleLocations = locations;
+            // Each slice its own pass: two slices at equal locations must not
+            // share one.
+            if (currentRenderEncoder != nil) {
+                endRenderPass();
+                resetCachedEncoderState();
+            }
+            const bool sliceOk = encodeTranslatedDrawSerial(slice);
+            ok = ok && sliceOk;
+            encodedAny = encodedAny || (sliceOk && !slice.encodedNothing);
+        }
+        if (currentRenderEncoder != nil) {
+            endRenderPass();
+            resetCachedEncoderState();
+        }
+        info.encodedNothing = !encodedAny;
+        return ok;
+    }
+
     bool encodeTranslatedDrawSerial(TranslatedDrawInfo& info) {
         FG_TRACE(@"encodeTranslatedDraw: enter  mode=0x%X verts=%d instances=%d encoder=%p cmdBuf=%p",
                  info.mode, info.vertexCount, info.instanceCount, currentRenderEncoder, currentCommandBuffer);
@@ -17640,6 +17758,13 @@ struct MetalFrameGraph::Impl {
                 sample_emulation::noteRefusedRoute(refusal);
                 info.encodedNothing = true;
                 return true;
+            }
+            // GL_ARB_sample_locations: while the framebuffer's programmable
+            // sample locations are enabled, each slice is drawn in a pass of
+            // its own at its GL locations (one pass is programmed with H).
+            if (info.emulatedSampleSlice < 0 && info.sampleLocations.samples != 0 &&
+                info.multisampleRasterizationEnabled && !info.rasterizerDiscard) {
+                return encodeEmulatedSampleLocationSlices(info, emulatedTargets);
             }
         }
         // GL_NV_viewport_array2: a draw whose vertex text sends each primitive
@@ -18370,6 +18495,7 @@ struct MetalFrameGraph::Impl {
                 // The stand-in of a layered pass into emulated images has the
                 // pass's slices.
                 if (emulatedTargets.emulated && !info.rasterizerDiscard &&
+                    info.emulatedSampleSlice < 0 &&
                     fboDepthStencilTex.sampleCount > 1) {
                     dummyDesc.textureType = MTLTextureType2DMultisampleArray;
                     dummyDesc.arrayLength =
@@ -18790,7 +18916,9 @@ struct MetalFrameGraph::Impl {
         // fragment alike (appglPostDepthStencilTestVaries). A draw the copy
         // cannot serve keeps the input as Metal gives it, named once on
         // stderr. The variant's text keys its own pipeline, and no plan is
-        // kept for it.
+        // kept for it. A layered pass into images of an emulated sample count
+        // (the variants below) takes a copy of each slice it draws, and the
+        // test reads a fragment's samples in its own slice.
         PostDepthStencilLayout postDepthStencil;
         bool postDepthStencilRewritten = false;
         if (hasFragmentStage && !info.rasterizerDiscard && info.stencilTestEnabled &&
@@ -18809,12 +18937,17 @@ struct MetalFrameGraph::Impl {
                                               ? info.fboStencilLevel
                                               : info.fboDepthStencilLevel)
                 : 0u;
+            const bool pdcLayered =
+                emulatedTargets.emulated && info.emulatedSampleSlice < 0;
             const char* unserved = postDepthStencilLayoutForDraw(
-                info, pdcStencilImage, pdcStencilLevel, postDepthStencil);
+                info, pdcStencilImage, pdcStencilLevel, postDepthStencil,
+                pdcLayered ? static_cast<NSUInteger>(emulatedPassLayers(emulatedTargets))
+                           : 1u);
             if (unserved == nullptr && postDepthStencil.copy != nil) {
                 std::string pdcMSL = *info.fragmentMSL;
                 postDepthStencil.slot = appglFreeFragmentBufferSlot(pdcMSL);
-                if (rewriteFragmentMSLForPostDepthStencil(pdcMSL, postDepthStencil.slot)) {
+                if (rewriteFragmentMSLForPostDepthStencil(pdcMSL, postDepthStencil.slot,
+                                                          pdcLayered)) {
                     postDepthStencilRewritten = true;
                     info.fragmentMSL = keepEncodedFragmentVariant(info, std::move(pdcMSL));
                     info.programMslVolatile = true;
@@ -19123,22 +19256,41 @@ struct MetalFrameGraph::Impl {
         const bool emulatedDraw = emulatedTargets.emulated && !info.rasterizerDiscard;
         sample_emulation::DrawForm emulatedForm;
         std::int32_t emulatedShiftSlot = -1;
+        std::int32_t emulatedSliceSlot = -1;
         std::uint32_t emulatedInstanceFactor = 1;
         std::string emulatedVertexMSL;
         ClipControlVertexRestore emulatedVertexRestore{info};
         if (emulatedDraw) {
-            emulatedForm = emulatedTargets.form(/*layered=*/true,
+            // The draw of one slice of a draw at programmed sample locations
+            // (encodeEmulatedSampleLocationSlices) keeps its vertex function
+            // and gives its fragment function the slice at a free buffer.
+            emulatedForm = emulatedTargets.form(info.emulatedSampleSlice < 0,
                                                 info.multisampleRasterizationEnabled);
+            emulatedForm.pointPrimitives =
+                emulatedDrawTopologyClass(info.mode) == MTLPrimitiveTopologyClassPoint;
             const char* declined = nullptr;
-            emulatedShiftSlot = sample_emulation::freeVertexBufferSlot(
-                *info.vertexMSL,
-                static_cast<std::uint32_t>(info.extraVertexBuffers.size()));
-            if (emulatedShiftSlot >= 0) {
-                emulatedVertexMSL = sample_emulation::layeredVertexMsl(
-                    *info.vertexMSL, emulatedForm,
-                    static_cast<std::uint32_t>(emulatedShiftSlot), &declined);
+            if (!emulatedForm.layered) {
+                emulatedSliceSlot = hasFragmentStage
+                    ? static_cast<std::int32_t>(
+                          appglFreeFragmentBufferSlot(*info.fragmentMSL))
+                    : -1;
+                if (hasFragmentStage && emulatedSliceSlot < 0) {
+                    sample_emulation::noteRefusedRoute(
+                        "translated draw at programmed sample locations without "
+                        "a free fragment buffer");
+                    return endWithoutDrawing();
+                }
+            } else {
+                emulatedShiftSlot = sample_emulation::freeVertexBufferSlot(
+                    *info.vertexMSL,
+                    static_cast<std::uint32_t>(info.extraVertexBuffers.size()));
+                if (emulatedShiftSlot >= 0) {
+                    emulatedVertexMSL = sample_emulation::layeredVertexMsl(
+                        *info.vertexMSL, emulatedForm,
+                        static_cast<std::uint32_t>(emulatedShiftSlot), &declined);
+                }
             }
-            if (emulatedVertexMSL.empty()) {
+            if (emulatedForm.layered && emulatedVertexMSL.empty()) {
                 sample_emulation::noteRefusedRoute(
                     "translated draw whose vertex function has no layered form");
                 if (sample_emulation::traceEnabled()) {
@@ -19150,20 +19302,24 @@ struct MetalFrameGraph::Impl {
                 }
                 return endWithoutDrawing();
             }
-            emulatedVertexRestore.vertexMSL = info.vertexMSL;
-            emulatedVertexRestore.programMslVolatile = info.programMslVolatile;
-            emulatedVertexRestore.metalVertexFunction = info.metalVertexFunction;
-            emulatedVertexRestore.metalVertexFunctionOut = info.metalVertexFunctionOut;
-            info.vertexMSL = &emulatedVertexMSL;
-            info.programMslVolatile = true;
-            info.mslPredicateCacheValid = false;
-            info.metalVertexFunction = nullptr;
-            info.metalVertexFunctionOut = nullptr;
-            emulatedInstanceFactor = emulatedForm.layers;
+            if (emulatedForm.layered) {
+                emulatedVertexRestore.vertexMSL = info.vertexMSL;
+                emulatedVertexRestore.programMslVolatile = info.programMslVolatile;
+                emulatedVertexRestore.metalVertexFunction = info.metalVertexFunction;
+                emulatedVertexRestore.metalVertexFunctionOut =
+                    info.metalVertexFunctionOut;
+                info.vertexMSL = &emulatedVertexMSL;
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.metalVertexFunction = nullptr;
+                info.metalVertexFunctionOut = nullptr;
+                emulatedInstanceFactor = emulatedForm.layers;
+            }
             if (hasFragmentStage) {
                 std::string fragmentText =
                     sample_emulation::fragmentMslWithEmulatedSampleInputs(
-                        *info.fragmentMSL, emulatedForm, -1, &declined);
+                        *info.fragmentMSL, emulatedForm, emulatedSliceSlot,
+                        &declined);
                 if (fragmentText.empty()) {
                     sample_emulation::noteRefusedRoute(
                         "translated draw whose fragment function has no "
@@ -21210,6 +21366,9 @@ struct MetalFrameGraph::Impl {
                 std::uint32_t first = static_cast<std::uint32_t>(glLayer);
                 std::uint32_t count = 1;
                 sample_emulation::glLayerSlices(image, first, &first, &count);
+                if (count > 1 && info.emulatedSampleSlice >= 0) {
+                    first += static_cast<std::uint32_t>(info.emulatedSampleSlice);
+                }
                 return static_cast<NSUInteger>(first);
             };
             const NSUInteger color0Slice = isFBODraw
@@ -21339,7 +21498,7 @@ struct MetalFrameGraph::Impl {
             }
             // A layered draw into emulated images: the K slices of each GL
             // layer it draws, instance k writing the slice k of its layer.
-            if (emulatedDraw) {
+            if (emulatedDraw && emulatedForm.layered) {
                 const NSUInteger slices = static_cast<NSUInteger>(
                     emulatedPassLayers(emulatedTargets));
                 pass.renderTargetArrayLength = slices;
@@ -21637,6 +21796,17 @@ struct MetalFrameGraph::Impl {
                 &sampleMask,
                 sizeof(sampleMask),
                 static_cast<NSUInteger>(sampleMaskSlot));
+        }
+        // The slice the draw of one slice writes, at the slot its fragment
+        // variant names (encodeEmulatedSampleLocationSlices).
+        if (emulatedSliceSlot >= 0) {
+            const std::uint32_t slice =
+                static_cast<std::uint32_t>(info.emulatedSampleSlice);
+            bindFragmentBytesIfNeeded(
+                encodeSubtimeSamplePtr,
+                &slice,
+                sizeof(slice),
+                static_cast<NSUInteger>(emulatedSliceSlot));
         }
         // GL 4.6 core section 15.3: the draw's counter, at the slot its
         // counting variant names.
@@ -24399,8 +24569,14 @@ struct MetalFrameGraph::Impl {
                 std::uint32_t first = 0;
                 std::uint32_t count = 0;
                 sample_emulation::glLayerSlices(image, glLayer, &first, &count);
-                sample_emulation::traceRoute("translated-draw", image, first,
-                                             passSlices);
+                if (emulatedForm.layered) {
+                    sample_emulation::traceRoute("translated-draw", image, first,
+                                                 passSlices);
+                } else {
+                    sample_emulation::traceRoute(
+                        "translated-draw-slice", image,
+                        first + static_cast<std::uint32_t>(info.emulatedSampleSlice), 1);
+                }
             }
         }
         const DrawProfileTimePoint profileFinalizeStart =
@@ -37202,13 +37378,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
     }
 
     // ARB_post_depth_coverage: a stencil copy of one shape (R8Uint), kept
-    // for the draws that follow; each pass that reads it fills it first.
+    // for the draws that follow; each pass that reads it fills it first. A
+    // layered pass into images of an emulated sample count holds a copy of
+    // its `layers` slices.
     id<MTLTexture> postDepthStencilCopyTexture(NSUInteger width,
                                                NSUInteger height,
-                                               NSUInteger samples) {
+                                               NSUInteger samples,
+                                               NSUInteger layers = 1) {
         for (std::size_t i = 0; i < postDepthStencilCopies.size(); ++i) {
             const DepthStencilMirrorTexture& kept = postDepthStencilCopies[i];
-            if (kept.width == width && kept.height == height && kept.samples == samples) {
+            if (kept.width == width && kept.height == height && kept.samples == samples &&
+                kept.layers == layers) {
                 const DepthStencilMirrorTexture hit = kept;
                 postDepthStencilCopies.erase(postDepthStencilCopies.begin() +
                                              static_cast<std::ptrdiff_t>(i));
@@ -37227,6 +37407,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
             desc.textureType = MTLTextureType2DMultisample;
             desc.sampleCount = samples;
+            if (layers > 1) {
+                desc.textureType = MTLTextureType2DMultisampleArray;
+                desc.arrayLength = layers;
+            }
             texture = [device newTextureWithDescriptor:desc];
         }
         if (texture == nil) {
@@ -37238,7 +37422,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             postDepthStencilCopies.erase(postDepthStencilCopies.begin());
         }
         postDepthStencilCopies.push_back(
-            {MTLPixelFormatR8Uint, width, height, samples, texture});
+            {MTLPixelFormatR8Uint, width, height, samples, texture, layers});
         return texture;
     }
 
@@ -37248,11 +37432,14 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
     // where nothing is to be tested (no stencil buffer, where the test
     // passes, or one sample, which every fragment the early tests let
     // through covers); else the reason a draw cannot be served (a pass of
-    // several layers or views would need a copy of each).
+    // several layers or views would need a copy of each). `layers`: the
+    // slices of a layered pass into images of an emulated sample count, of
+    // which the copy holds one each (1 for every other pass).
     const char* postDepthStencilLayoutForDraw(const TranslatedDrawInfo& info,
                                               id<MTLTexture> stencilImage,
                                               NSUInteger stencilLevel,
-                                              PostDepthStencilLayout& layout) {
+                                              PostDepthStencilLayout& layout,
+                                              NSUInteger layers = 1) {
         layout = PostDepthStencilLayout{};
         if (stencilImage == nil ||
             (stencilImage.pixelFormat != MTLPixelFormatStencil8 &&
@@ -37274,7 +37461,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         id<MTLTexture> copy = postDepthStencilCopyTexture(
             std::max<NSUInteger>(stencilImage.width >> stencilLevel, 1u),
             std::max<NSUInteger>(stencilImage.height >> stencilLevel, 1u),
-            stencilImage.sampleCount);
+            stencilImage.sampleCount, std::max<NSUInteger>(layers, 1u));
         id<MTLRenderPipelineState> refresh = depthStencilMirrorRefreshPipeline(
             -1, static_cast<int>(type), stencilImage.sampleCount);
         if (copy == nil || refresh == nil) {
@@ -37294,7 +37481,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
     // the draw's sample positions. A pass without a stencil image marks the
     // layout (the test passes); a copy that cannot be made marks it too (the
     // input is then left as Metal gives it, named once on stderr). It never
-    // fails the draw, whose pass has taken the pending clears by now.
+    // fails the draw, whose pass has taken the pending clears by now. The
+    // copy of a layered pass into images of an emulated sample count holds
+    // each slice the pass draws: slice i from the pass's stencil slice plus
+    // i, one copy pass a slice.
     void copyPostDepthStencil(MTLRenderPassDescriptor* pass,
                               PostDepthStencilLayout& layout,
                               const PassSampleLocations& sampleLocations,
@@ -37310,19 +37500,27 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         }
         const NSUInteger level = pass.stencilAttachment.level;
         const bool cleared = pass.stencilAttachment.loadAction == MTLLoadActionClear;
+        const NSUInteger slices =
+            layout.copy.textureType == MTLTextureType2DMultisampleArray
+                ? layout.copy.arrayLength : 1u;
         const bool sameShape =
             image.textureType == layout.image.textureType &&
             image.sampleCount == layout.copy.sampleCount &&
             std::max<NSUInteger>(image.width >> level, 1u) == layout.copy.width &&
-            std::max<NSUInteger>(image.height >> level, 1u) == layout.copy.height;
+            std::max<NSUInteger>(image.height >> level, 1u) == layout.copy.height &&
+            (slices == 1u ||
+             std::max<NSUInteger>(pass.renderTargetArrayLength, 1u) == slices);
         id<MTLTexture> stencilView =
             (cleared || !sameShape) ? nil : newStencilAspectReadView(image);
         ScopedOwnedObjCObject stencilViewRelease(stencilView);
         bool made = sameShape && currentCommandBuffer != nil && (cleared || stencilView != nil);
-        if (made) {
+        for (NSUInteger slice = 0; made && slice < slices; ++slice) {
             @autoreleasepool {
                 MTLRenderPassDescriptor* copyPass = [MTLRenderPassDescriptor renderPassDescriptor];
                 copyPass.colorAttachments[1].texture = layout.copy;
+                if (slices > 1u) {
+                    copyPass.colorAttachments[1].slice = slice;
+                }
                 copyPass.colorAttachments[1].loadAction =
                     cleared ? MTLLoadActionClear : MTLLoadActionDontCare;
                 copyPass.colorAttachments[1].clearColor = MTLClearColorMake(
@@ -37348,7 +37546,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                         const std::uint32_t params[4] = {
                             0u, 0u,
                             static_cast<std::uint32_t>(level),
-                            static_cast<std::uint32_t>(pass.stencilAttachment.slice)
+                            static_cast<std::uint32_t>(pass.stencilAttachment.slice + slice)
                         };
                         [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
                         [encoder drawPrimitives:MTLPrimitiveTypeTriangle
@@ -37367,7 +37565,14 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 "[APPGL] post-depth coverage: no stencil copy for the draw's pass; the "
                 "input keeps the samples the stencil test fails\n");
         }
-        if (trace) {
+        if (trace && slices > 1u) {
+            std::fprintf(stderr,
+                         "[APPGL_POST_DEPTH_STENCIL] pass: copy %s samples %lu slices %lu+%lu\n",
+                         !made ? "failed" : (cleared ? "cleared" : "copied"),
+                         static_cast<unsigned long>(layout.copy.sampleCount),
+                         static_cast<unsigned long>(pass.stencilAttachment.slice),
+                         static_cast<unsigned long>(slices));
+        } else if (trace) {
             std::fprintf(stderr, "[APPGL_POST_DEPTH_STENCIL] pass: copy %s samples %lu\n",
                          !made ? "failed" : (cleared ? "cleared" : "copied"),
                          static_cast<unsigned long>(layout.copy.sampleCount));
