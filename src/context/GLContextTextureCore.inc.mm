@@ -4431,6 +4431,18 @@ bool GLContext::texStorageMultisample(
     } else if (samples > 2) {
         clampedSamples = 4;
     }
+    // A count above the device's, which the sample-count-emulation option
+    // offers, is the next power of two it offers (stored as slices of the
+    // device's count: replaceMetalTexture).
+    sample_emulation::StoragePlan emulatedPlan;
+    if (impl_->capabilities != nullptr) {
+        const sample_emulation::StoragePlan plan =
+            impl_->capabilities->planSampleStorage(samples);
+        if (plan.emulated()) {
+            emulatedPlan = plan;
+            clampedSamples = plan.samples;
+        }
+    }
     // TEXTURE_SAMPLES (GL 4.6 core section 8.8) is at least the request and
     // no more than the next larger supported count; clampedSamples is the
     // count the image stores. An image of one sample stores two, and every
@@ -4499,7 +4511,7 @@ bool GLContext::texStorageMultisample(
     // we pass them through. Check via MTLDevice.supportsTextureSampleCount.
     {
         id<MTLDevice> mtlDevice = impl_->device;
-        if (mtlDevice != nil &&
+        if (mtlDevice != nil && !emulatedPlan.emulated() &&
             ![mtlDevice supportsTextureSampleCount:static_cast<NSUInteger>(clampedSamples)]) {
             pushError(GL_INVALID_OPERATION);
             return false;
@@ -4537,6 +4549,13 @@ bool GLContext::texStorageMultisample(
     ExtensionContext extensionContext(*this);
     const bool allocateSparse =
         extensions::sparse_texture::textureSparse(extensionContext, object) == GL_TRUE;
+    // A sparse image is committed in pages of the device's own layout, which
+    // an image kept as slices of the device's count does not have: no virtual
+    // page size serves such a count.
+    if (allocateSparse && emulatedPlan.emulated()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     if (allocateSparse &&
         !extensions::sparse_texture::validateStorageRequest(extensionContext,
                                                             *object,

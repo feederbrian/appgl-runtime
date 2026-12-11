@@ -136,29 +136,20 @@ bool GLContext::renderbufferStorage(GLenum target, GLenum internalformat, GLsize
         // texture of one sample does, so that the two render in one pass.
         // Metal only supports a sparse set of sample counts (typically
         // powers of two), while GL callers are allowed to request any
-        // count up to GL_MAX_SAMPLES. Choose the next supported Metal
-        // count so renderbuffer storage behaves like the texture-MS path:
-        // the actual allocation has at least the requested samples, and
+        // count up to GL_MAX_SAMPLES. The storage plan chooses the next
+        // count the device stores (or, with the sample-count-emulation
+        // option, the next count it offers above the device's) so
+        // renderbuffer storage behaves like the texture-MS path: the
+        // actual allocation has at least the requested samples, and
         // GL_RENDERBUFFER_SAMPLES reports that actual count.
-        id<MTLDevice> mtlDevice = impl_->device;
-        if (mtlDevice != nil &&
-            ![mtlDevice supportsTextureSampleCount:
-                static_cast<NSUInteger>(samples)]) {
-            GLsizei chosenSamples = 0;
-            for (NSUInteger candidate : {2u, 4u, 8u, 16u, 32u}) {
-                if (candidate < static_cast<NSUInteger>(samples)) {
-                    continue;
-                }
-                if ([mtlDevice supportsTextureSampleCount:candidate]) {
-                    chosenSamples = static_cast<GLsizei>(candidate);
-                    break;
-                }
-            }
-            if (chosenSamples == 0) {
+        if (impl_->device != nil && impl_->capabilities != nullptr) {
+            const sample_emulation::StoragePlan plan =
+                impl_->capabilities->planSampleStorage(samples);
+            if (!plan.accepted()) {
                 pushError(GL_INVALID_OPERATION);
                 return false;
             }
-            samples = chosenSamples;
+            samples = plan.samples;
         }
     }
     const GLuint name = impl_->state->boundRenderbuffer();

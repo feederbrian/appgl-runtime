@@ -38,6 +38,7 @@
 #include "../state/MatrixStateMirror.h"
 #include "../state/MetalVertexDescriptorBuilder.h"
 #include "GLContextTextureHelpers.h"
+#include "SampleCountEmulation.h"
 #include "TextureMipLevels.h"
 #include "S3TCEncode.h"
 #include "BCEncode.h"
@@ -17954,6 +17955,23 @@ struct GLContext::Impl {
             if (samples < 2) {
                 samples = 2;
             }
+            // A count above the device's, which the sample-count-emulation
+            // option offers, is stored as K = samples / H slices of the
+            // device's count H for each GL layer, layer l at slices l * K
+            // to l * K + K - 1.
+            sample_emulation::StoragePlan emulatedPlan;
+            if (capabilities != nullptr) {
+                const sample_emulation::StoragePlan plan =
+                    capabilities->planSampleStorage(
+                        static_cast<GLsizei>(samples));
+                if (plan.emulated()) {
+                    emulatedPlan = plan;
+                    samples = static_cast<NSUInteger>(plan.hostSamples);
+                }
+            }
+            const NSUInteger glLayerCount = isArray
+                ? static_cast<NSUInteger>(std::max<GLsizei>(baseLevel.desc.depth, 1))
+                : 1;
 
             MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
             ScopedOwnedMetalObject descRelease(desc);
@@ -17966,6 +17984,11 @@ struct GLContext::Impl {
             desc.arrayLength = isArray
                 ? static_cast<NSUInteger>(std::max<GLsizei>(baseLevel.desc.depth, 1))
                 : 1;
+            if (emulatedPlan.emulated()) {
+                desc.textureType = MTLTextureType2DMultisampleArray;
+                desc.arrayLength =
+                    glLayerCount * static_cast<NSUInteger>(emulatedPlan.layers);
+            }
             desc.mipmapLevelCount = singleMipLevelCount<NSUInteger>();
             desc.sampleCount = samples;
             // MSAA textures: no ShaderWrite (Metal rejects imageStore on
@@ -17986,6 +18009,18 @@ struct GLContext::Impl {
             if (mt == nil) return false;
             object.metalTexture = transferRetainedMetalObject(mt);
             object.instantiated = true;
+            if (emulatedPlan.emulated()) {
+                sample_emulation::ImageLayout layout;
+                layout.samples =
+                    static_cast<std::uint32_t>(emulatedPlan.samples);
+                layout.hostSamples =
+                    static_cast<std::uint32_t>(emulatedPlan.hostSamples);
+                layout.layers = static_cast<std::uint32_t>(emulatedPlan.layers);
+                layout.glLayers = static_cast<std::uint32_t>(glLayerCount);
+                layout.pattern = sample_emulation::samplePatternId(
+                    emulatedPlan.samples, emulatedPlan.hostSamples);
+                sample_emulation::recordImageLayout(object.metalTexture, layout);
+            }
             (void)texName;
             return true;
         }
@@ -19040,7 +19075,18 @@ struct GLContext::Impl {
         // sample is: every pass that draws into it places both at the
         // pixel's centre, the location of its one sample, so both hold that
         // sample's value, and it renders in one pass with such a texture.
-        const GLsizei storedSamples = samples == 1 ? 2 : samples;
+        GLsizei storedSamples = samples == 1 ? 2 : samples;
+        // A count above the device's, which the sample-count-emulation
+        // option offers, is stored as slices of the device's count.
+        sample_emulation::StoragePlan emulatedPlan;
+        if (samples > 1 && capabilities != nullptr) {
+            const sample_emulation::StoragePlan plan =
+                capabilities->planSampleStorage(samples);
+            if (plan.emulated()) {
+                emulatedPlan = plan;
+                storedSamples = plan.hostSamples;
+            }
+        }
         const std::size_t texelCount =
             static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
         const bool deferHugeShadow =
@@ -19089,6 +19135,11 @@ struct GLContext::Impl {
                     descriptor.textureType = MTLTextureType2DMultisample;
                     descriptor.sampleCount = static_cast<NSUInteger>(storedSamples);
                 }
+                if (emulatedPlan.emulated()) {
+                    descriptor.textureType = MTLTextureType2DMultisampleArray;
+                    descriptor.arrayLength =
+                        static_cast<NSUInteger>(emulatedPlan.layers);
+                }
                 texture = [device newTextureWithDescriptor:descriptor];
             }
             if (texture == nil) {
@@ -19097,6 +19148,19 @@ struct GLContext::Impl {
                 }
             } else {
                 retainedTexture = transferRetainedMetalObject(texture);
+                if (emulatedPlan.emulated()) {
+                    sample_emulation::ImageLayout layout;
+                    layout.samples =
+                        static_cast<std::uint32_t>(emulatedPlan.samples);
+                    layout.hostSamples =
+                        static_cast<std::uint32_t>(emulatedPlan.hostSamples);
+                    layout.layers =
+                        static_cast<std::uint32_t>(emulatedPlan.layers);
+                    layout.glLayers = 1;
+                    layout.pattern = sample_emulation::samplePatternId(
+                        emulatedPlan.samples, emulatedPlan.hostSamples);
+                    sample_emulation::recordImageLayout(retainedTexture, layout);
+                }
             }
         }
 
@@ -21102,19 +21166,38 @@ struct GLContext::Impl {
             std::max<GLint>(
                 viewObj.viewNumLayers > 0 ? viewObj.viewNumLayers : viewObj.desc.layers,
                 1));
-        const NSUInteger sourceSlices = textureSliceCount(baseTex);
+        // A view of an emulated image keeps the slices of the layers it
+        // views, K for each, as a multisample array of its own layout.
+        sample_emulation::ImageLayout emulatedRoot;
+        const bool viewsEmulatedImage =
+            sample_emulation::imageLayout((__bridge void*)baseTex, &emulatedRoot) &&
+            emulatedRoot.layers > 0;
+        const NSUInteger sourceSlices = viewsEmulatedImage
+            ? static_cast<NSUInteger>(emulatedRoot.glLayers)
+            : textureSliceCount(baseTex);
         if (sliceStart >= sourceSlices ||
             sliceCount > sourceSlices - sliceStart) {
             return false;
         }
+        const NSUInteger slicesPerLayer =
+            viewsEmulatedImage ? emulatedRoot.layers : 1u;
 
         id<MTLTexture> viewTex =
             [baseTex newTextureViewWithPixelFormat:viewPixelFormat
-                                       textureType:metalTextureTypeForTarget(viewObj.target)
+                                       textureType:viewsEmulatedImage
+                                           ? MTLTextureType2DMultisampleArray
+                                           : metalTextureTypeForTarget(viewObj.target)
                                             levels:NSMakeRange(levelStart, levelCount)
-                                            slices:NSMakeRange(sliceStart, sliceCount)];
+                                            slices:NSMakeRange(sliceStart * slicesPerLayer,
+                                                               sliceCount * slicesPerLayer)];
         if (viewTex == nil) {
             return false;
+        }
+        if (viewsEmulatedImage) {
+            sample_emulation::ImageLayout viewLayout = emulatedRoot;
+            viewLayout.glLayers = static_cast<std::uint32_t>(sliceCount);
+            sample_emulation::recordImageLayout((__bridge void*)viewTex,
+                                                viewLayout);
         }
 
         releaseDepthCompareTextureView(viewObj);
@@ -29609,17 +29692,16 @@ struct GLContext::Impl {
         if (requested <= 0) {
             return 0;
         }
-        if (device == nil ||
-            [device supportsTextureSampleCount:static_cast<NSUInteger>(requested)]) {
+        if (device == nil || capabilities == nullptr) {
             return static_cast<GLsizei>(requested);
         }
-        for (NSUInteger candidate : {2u, 4u, 8u, 16u, 32u}) {
-            if (candidate >= static_cast<NSUInteger>(requested) &&
-                [device supportsTextureSampleCount:candidate]) {
-                return static_cast<GLsizei>(candidate);
-            }
-        }
-        return static_cast<GLsizei>(requested);
+        // The count the storage plan gives a multisample image of the
+        // request (FRAMEBUFFER_DEFAULT_SAMPLES is at most
+        // MAX_FRAMEBUFFER_SAMPLES, a count the device stores).
+        const sample_emulation::StoragePlan plan =
+            capabilities->planSampleStorage(static_cast<GLsizei>(requested));
+        return plan.accepted() ? static_cast<GLsizei>(plan.samples)
+                               : static_cast<GLsizei>(requested);
     }
 
     // MSAA-TAIL-1: sample count of a framebuffer object, derived from its

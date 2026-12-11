@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../../include/AppGL/glcorearb.h"
+#include "../context/SampleCountEmulation.h"
 
 namespace appgl {
 
@@ -114,6 +115,21 @@ public:
     // were requested at launch (extensions::meshShaderStagesRequested).
     bool meshShaderStagesAvailable() const;
 
+    // The sample-count-emulation option, read once when the limits are set.
+    bool sampleCountEmulation() const { return sampleCountEmulation_; }
+    // The largest sample count the device stores (GL_MAX_FRAMEBUFFER_SAMPLES
+    // and GL_MAX_IMAGE_SAMPLES).
+    GLint deviceMaxSamples() const { return deviceMaxSamples_; }
+    // The largest sample count a multisample image may have
+    // (GL_MAX_SAMPLES): the device's own, or above it the counts the option
+    // offers.
+    GLint offeredMaxSamples() const { return offeredMaxSamples_; }
+    // The storage of a multisample image of `requested` samples: the count
+    // the device stores, an emulated count the option offers, or a refusal.
+    // Every request at or below the device's count is planned as the device
+    // stores it, whatever the option.
+    sample_emulation::StoragePlan planSampleStorage(GLsizei requested) const;
+
 private:
     void initializeFormatTable(void* metalDevice);
     void initializeLimits(void* metalDevice);
@@ -151,6 +167,10 @@ private:
     // Sprint 3 [metal-mesh-GS]: cached at format-table init time so
     // link-time GS tier classification doesn't repeat the family probe.
     bool meshShaderSupported_ = false;
+
+    bool sampleCountEmulation_ = false;
+    GLint deviceMaxSamples_ = 1;
+    GLint offeredMaxSamples_ = 1;
 };
 
 // The largest sample count the device stores, the value GL_MAX_SAMPLES

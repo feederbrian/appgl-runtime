@@ -98,6 +98,7 @@ set(APPGL_SOURCES
   src/context/GLContext.mm
   src/context/GLContextTextureHelpers.mm
   src/context/MetalFrameGraph.mm
+  src/context/SampleCountEmulation.mm
   src/extensions/ExtensionAdvertising.mm
   src/extensions/ExtensionContext.mm
   src/extensions/ExtensionRegistry.mm

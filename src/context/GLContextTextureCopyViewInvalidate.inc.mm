@@ -2127,13 +2127,26 @@ bool GLContext::textureView(GLuint texture, GLenum target, GLuint origtexture, G
         origObj->metalTexture != nullptr) {
         id<MTLTexture> baseTex =
             (__bridge id<MTLTexture>)origObj->metalTexture;
-        const MTLTextureType viewTextureType = metalTextureTypeForTarget(target);
+        // A view of an image the sample-count-emulation option keeps as K
+        // slices for each layer keeps the slices of the layers it views,
+        // as a multisample array of its own layout.
+        sample_emulation::ImageLayout emulatedRoot;
+        const bool viewsEmulatedImage =
+            sample_emulation::imageLayout((__bridge void*)baseTex,
+                                          &emulatedRoot) &&
+            emulatedRoot.layers > 0;
+        const NSUInteger slicesPerLayer =
+            viewsEmulatedImage ? emulatedRoot.layers : 1u;
+        const MTLTextureType viewTextureType = viewsEmulatedImage
+            ? MTLTextureType2DMultisampleArray
+            : metalTextureTypeForTarget(target);
         const NSRange levelRange =
             NSMakeRange(static_cast<NSUInteger>(minlevel),
                         static_cast<NSUInteger>(effectiveNumLevels));
         const NSRange sliceRange =
-            NSMakeRange(static_cast<NSUInteger>(minlayer),
-                        static_cast<NSUInteger>(effectiveNumLayers));
+            NSMakeRange(static_cast<NSUInteger>(minlayer) * slicesPerLayer,
+                        static_cast<NSUInteger>(effectiveNumLayers) *
+                            slicesPerLayer);
         const NSUInteger sourceLevels = nonZeroMipLevelCount(baseTex.mipmapLevelCount);
         const bool levelRangeFits =
             levelRange.location < sourceLevels &&
@@ -2147,6 +2160,13 @@ bool GLContext::textureView(GLuint texture, GLenum target, GLuint origtexture, G
             if (viewTex != nil) {
                 viewObj->metalTexture = transferRetainedMetalObject(viewTex);
                 viewObj->instantiated = true;
+                if (viewsEmulatedImage) {
+                    sample_emulation::ImageLayout viewLayout = emulatedRoot;
+                    viewLayout.glLayers =
+                        static_cast<std::uint32_t>(effectiveNumLayers);
+                    sample_emulation::recordImageLayout(viewObj->metalTexture,
+                                                        viewLayout);
+                }
             }
         }
     }

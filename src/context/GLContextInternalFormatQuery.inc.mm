@@ -465,12 +465,14 @@ void ifqMaxDimensions(const GLCapabilities* caps, GLenum target, GLint64& w, GLi
 // multisample target. Metal has no 1-sample multisample texture; AppGL stores a
 // GL samples=1 multisample texture with 2 samples (its TEXTURE_SAMPLES stays
 // 1), and a shader's textureSamples() and imageSamples() read the stored
-// count, so the texture targets omit 1.
+// count, so the texture targets omit 1. The counts above the device's that
+// the sample-count-emulation option offers are listed for every format, the
+// integer formats included (MAX_INTEGER_SAMPLES is MAX_SAMPLES).
 void ifqSampleCounts(const GLCapabilities* caps, GLenum target, std::vector<GLint>& out) {
     out.clear();
     if (!ifqIsMultisampleTarget(target) && target != GL_RENDERBUFFER) return;
     const GLint maxSamples = ifqLimit(caps, GL_MAX_SAMPLES);
-    for (GLint n : {8, 4, 2, 1}) {
+    for (GLint n : {32, 16, 8, 4, 2, 1}) {
         if (n > maxSamples) continue;
         if (n == 1 && ifqIsMultisampleTarget(target)) continue;
         out.push_back(n);

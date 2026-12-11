@@ -8,6 +8,7 @@
 
 #include "../extensions/ExtensionAdvertising.h"
 #include "../extensions/ExtensionRegistry.h"
+#include "../runtime/AppGLFeatureFlags.h"
 #include "../runtime/AppGLProfile.h"
 #include "../shader/ShaderTranslator.h"
 
@@ -961,6 +962,63 @@ GLint64 deviceMaxSampleCount(void* metalDevice) {
     return largest;
 }
 
+namespace {
+
+// The largest sample count the sample-count-emulation option offers by
+// itself. While it is 0 the option offers no count above the device's own
+// unless sample-count-emulation-max-samples names one.
+constexpr GLint kSampleCountEmulationOfferedSamples = 0;
+
+// sample-count-emulation-max-samples: the largest sample count the option
+// offers, a power of two from 2 to 32; 0 (the default) takes the option's own
+// largest count. A value outside those is reported and ignored.
+GLint sampleCountEmulationMaxSamplesOption() {
+    feature_flags::FeatureFlagSpec spec;
+    spec.canonicalName = "sample-count-emulation-max-samples";
+    spec.environmentVariables = {"APPGL_SAMPLE_COUNT_EMULATION_MAX_SAMPLES"};
+    spec.type = feature_flags::FlagType::Int;
+    spec.defaultValue = feature_flags::TypedFlagValue::integer(0);
+    spec.invalidPolicy = feature_flags::InvalidPolicy::DefaultSafe;
+    spec.minInt = 0;
+    spec.maxInt = sample_emulation::kMaxEmulatedSamples;
+    spec.validator = [](const feature_flags::TypedFlagValue& value)
+        -> std::optional<std::string> {
+        const std::int64_t n = value.intValue;
+        if (n == 0 || (n >= 2 && (n & (n - 1)) == 0)) {
+            return std::nullopt;
+        }
+        return std::string("expected 0 or a power of two from 2 to 32");
+    };
+    return static_cast<GLint>(feature_flags::resolveFlag(spec).value.intValue);
+}
+
+// The largest count above `deviceMaxSamples` that is offered when counts up to
+// `wanted` are asked for: each power of two above the device's count up to
+// `wanted` that has a sample pattern for the device's count, stopping at the
+// first that has none.
+GLint offeredEmulatedSamples(GLint deviceMaxSamples, GLint wanted) {
+    GLint offered = deviceMaxSamples;
+    if (deviceMaxSamples < 2) {
+        return offered;
+    }
+    for (GLint n = deviceMaxSamples * 2;
+         n <= wanted && n <= sample_emulation::kMaxEmulatedSamples; n *= 2) {
+        if (sample_emulation::samplePattern(n, deviceMaxSamples) == nullptr) {
+            break;
+        }
+        offered = n;
+    }
+    return offered;
+}
+
+}  // namespace
+
+sample_emulation::StoragePlan GLCapabilities::planSampleStorage(
+    GLsizei requested) const {
+    return sample_emulation::planStorage(requested, deviceMaxSamples_,
+                                         offeredMaxSamples_);
+}
+
 void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     id<MTLDevice> device = (__bridge id<MTLDevice>)rawMetalDevice;
 
@@ -1003,6 +1061,26 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
             [device supportsFamily:MTLGPUFamilyApple9] ||
             [device supportsFamily:MTLGPUFamilyApple10];
     }
+
+    // The sample-count-emulation option (off by default) lets a multisample
+    // image have more samples than the device stores: up to 32, each count a
+    // power of two, an image of N samples kept as N / maxSamples slices of
+    // the device's count (SampleCountEmulation.h). GL_MAX_SAMPLES and the
+    // sample limits of multisample textures then report the largest count
+    // offered; the framebuffer default and image limits stay the device's.
+    // Read here once: every other part asks these limits or
+    // planSampleStorage.
+    deviceMaxSamples_ = static_cast<GLint>(maxSamples);
+    offeredMaxSamples_ = deviceMaxSamples_;
+    sampleCountEmulation_ = feature_flags::isBooleanFlagEnabled(
+        "sample-count-emulation", {}, {"APPGL_SAMPLE_COUNT_EMULATION"}, false);
+    if (sampleCountEmulation_ && device != nil) {
+        const GLint wanted = sampleCountEmulationMaxSamplesOption();
+        offeredMaxSamples_ = offeredEmulatedSamples(
+            deviceMaxSamples_,
+            wanted != 0 ? wanted : kSampleCountEmulationOfferedSamples);
+    }
+    const GLint64 offeredMaxSamples = offeredMaxSamples_;
 
     integerLimits_[GL_MAX_TEXTURE_SIZE] = maxTextureSize;
     integerLimits_[GL_MAX_CUBE_MAP_TEXTURE_SIZE] = maxTextureSize;
@@ -1079,7 +1157,7 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_VERTEX_UNIFORM_COMPONENTS] = 4096;
     // ShaderTranslator.h, kMaxFragmentUniformComponents.
     integerLimits_[GL_MAX_FRAGMENT_UNIFORM_COMPONENTS] = kMaxFragmentUniformComponents;
-    integerLimits_[GL_MAX_SAMPLES] = maxSamples;
+    integerLimits_[GL_MAX_SAMPLES] = offeredMaxSamples;
     integerLimits_[GL_MAX_RENDERBUFFER_SIZE] = maxTextureSize;
     integerLimits_[GL_MAX_VIEWPORT_DIMS] = maxViewportDimension;
     // GL 4.3 spec: GL_MAX_ELEMENT_INDEX must be at least 2^32 - 2 for the largest
@@ -1565,8 +1643,8 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
 
     // Multisampling.
     integerLimits_[GL_MAX_SAMPLE_MASK_WORDS] = 1;
-    integerLimits_[GL_MAX_COLOR_TEXTURE_SAMPLES] = maxSamples;
-    integerLimits_[GL_MAX_DEPTH_TEXTURE_SAMPLES] = maxSamples;
+    integerLimits_[GL_MAX_COLOR_TEXTURE_SAMPLES] = offeredMaxSamples;
+    integerLimits_[GL_MAX_DEPTH_TEXTURE_SAMPLES] = offeredMaxSamples;
     // Phase 6-2b: M1 Max supports MS integer textures (RGBA8Sint /
     // RGBA8Uint / similar) at sample counts 1, 2, and 4 — verified by
     // `[MTLDevice supportsTextureSampleCount:]` + successful descriptor
@@ -1578,7 +1656,7 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // Advertising the real cap lets the test use real MS integer
     // textures; the phase 6-3 demote path only fires when samples<2
     // which no longer happens for integer formats.
-    integerLimits_[GL_MAX_INTEGER_SAMPLES] = maxSamples;
+    integerLimits_[GL_MAX_INTEGER_SAMPLES] = offeredMaxSamples;
     integerLimits_[GL_MAX_DUAL_SOURCE_DRAW_BUFFERS] = 1;
     integerLimits_[GL_MAX_IMAGE_SAMPLES] = maxSamples;
     // The shader built-in constants gl_MaxSamples and gl_MaxImageSamples

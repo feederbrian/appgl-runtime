@@ -3764,6 +3764,21 @@ static void APIENTRY glGetMultisamplefv(GLenum pname, GLuint index, GLfloat *val
     // multisample depth texture has sample positions too.
     const GLint samples =
         static_cast<GLint>(ctx->drawFramebufferSampleCount());
+    // A sample count above the device's is one the sample-count-emulation
+    // option stores in slices of the device's count; its positions are the
+    // table of that pair.
+    const GLint deviceSamples = ctx->capabilities().deviceMaxSamples();
+    if (deviceSamples >= 2 && samples > deviceSamples) {
+        float position[2] = {0.0f, 0.0f};
+        if (!appgl::sample_emulation::samplePositionGL(samples, deviceSamples,
+                                                       index, position)) {
+            ctx->pushError(GL_INVALID_VALUE);
+            return;
+        }
+        val[0] = position[0];
+        val[1] = position[1];
+        return;
+    }
     // Standard MSAA sample positions (Metal default = D3D pattern).
     // Metal reports positions relative to the pixel's upper-left corner,
     // while OpenGL exposes GL window coordinates with a lower-left origin.
