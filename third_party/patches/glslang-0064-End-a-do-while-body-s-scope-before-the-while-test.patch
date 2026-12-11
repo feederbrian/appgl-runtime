@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 12:46:42 -0800
-Subject: [PATCH 064/107] End a do-while body's scope before the while test
+Subject: [PATCH 064/108] End a do-while body's scope before the while test
 
 GLSL: the body of a do-while loop introduces a new scope lasting
 only between the do and the while, not including the while test

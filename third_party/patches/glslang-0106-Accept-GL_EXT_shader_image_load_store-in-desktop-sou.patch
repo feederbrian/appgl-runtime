@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 22 Nov 2026 14:27:27 -0800
-Subject: [PATCH 106/107] Accept GL_EXT_shader_image_load_store in desktop
+Subject: [PATCH 106/108] Accept GL_EXT_shader_image_load_store in desktop
  sources
 
 GL_EXT_shader_image_load_store gives a desktop shader from GLSL 1.30 the

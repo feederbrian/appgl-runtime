@@ -178,6 +178,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_EXT_uniform_buffer_unsized_array",
     "GL_GOOGLE_cpp_style_line_directive",
     "GL_GOOGLE_include_directive",
+    "GL_INTEL_conservative_rasterization",
     "GL_INTEL_shader_atomic_float_minmax",
     "GL_INTEL_shader_integer_functions2",
     "GL_KHR_blend_equation_advanced",
@@ -251,6 +252,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_multiple_wait_queues",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 244;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 245;
 
 }  // namespace appgl

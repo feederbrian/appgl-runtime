@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 9 Oct 2026 08:17:06 -0700
-Subject: [PATCH 053/107] Declare the noise functions under the relaxed Vulkan
+Subject: [PATCH 053/108] Declare the noise functions under the relaxed Vulkan
  rules
 
 noise1, noise2, noise3 and noise4 are built-in functions of every

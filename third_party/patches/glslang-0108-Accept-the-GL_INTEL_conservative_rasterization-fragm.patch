@@ -1,0 +1,246 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 23 Nov 2026 22:52:14 -0800
+Subject: [PATCH 108/108] Accept the GL_INTEL_conservative_rasterization
+ fragment layouts
+
+GL_INTEL_conservative_rasterization (its section 4.4.1.3) adds two input
+layouts to desktop fragment shaders: layout(inner_coverage) in, under
+which gl_SampleMaskIn holds the result of the inner coverage test while
+conservative rasterization is enabled, and layout(post_depth_coverage)
+in, with GL_ARB_post_depth_coverage's meaning (the samples that pass the
+early fragment tests, which the qualifier turns on). The two are
+mutually exclusive: declaring both for the fragment shader is a compile
+error in one unit and a link error across units.
+
+The extension is registered with its macro, and both layouts are
+accepted in a desktop fragment shader that enables it; any other stage
+refuses them as before, and so does a source that does not enable the
+extension. SPIR-V has no execution mode for the inner coverage layout,
+so a fragment module that declares it names it in a source-extension
+string, GL_INTEL_conservative_rasterization:inner_coverage.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ SPIRV/GlslangToSpv.cpp                        |  7 +++++
+ glslang/Include/Types.h                       |  4 +++
+ glslang/MachineIndependent/ParseHelper.cpp    | 30 +++++++++++++++++++
+ glslang/MachineIndependent/Versions.cpp       |  2 ++
+ glslang/MachineIndependent/Versions.h         |  1 +
+ glslang/MachineIndependent/intermOut.cpp      |  2 ++
+ glslang/MachineIndependent/linkValidate.cpp   |  6 ++++
+ .../MachineIndependent/localintermediate.h    |  6 +++-
+ 8 files changed, 57 insertions(+), 1 deletion(-)
+
+diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
+index 6fac442..1b1c1a7 100644
+--- a/SPIRV/GlslangToSpv.cpp
++++ b/SPIRV/GlslangToSpv.cpp
+@@ -1989,6 +1989,13 @@ TGlslangToSpvTraverser::TGlslangToSpvTraverser(unsigned int spvVersion,
+             builder.addExtension(spv::E_SPV_KHR_post_depth_coverage);
+         }
+ 
++        // [appgl-local] GL_INTEL_conservative_rasterization: SPIR-V has no execution mode for
++        // layout(inner_coverage) in. The module names it in a source-extension string, which the AppGL
++        // runtime reads to give gl_SampleMaskIn the inner coverage test's result while conservative
++        // rasterization is enabled.
++        if (glslangIntermediate->getInnerCoverage())
++            builder.addSourceExtension("GL_INTEL_conservative_rasterization:inner_coverage");
++
+         if (glslangIntermediate->getNonCoherentColorAttachmentReadEXT()) {
+             builder.addCapability(spv::Capability::TileImageColorReadAccessEXT);
+             builder.addExecutionMode(shaderEntry, spv::ExecutionMode::NonCoherentColorAttachmentReadEXT);
+diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
+index 8f00e53..539f9a7 100644
+--- a/glslang/Include/Types.h
++++ b/glslang/Include/Types.h
+@@ -1401,6 +1401,7 @@ struct TShaderQualifiers {
+     bool localSizeVariable;   // [appgl-local] compute shader: layout(local_size_variable) in
+     bool earlyFragmentTests;  // fragment input
+     bool postDepthCoverage;   // fragment input
++    bool innerCoverage;       // [appgl-local] fragment input, GL_INTEL_conservative_rasterization
+     bool earlyAndLateFragmentTestsAMD; //fragment input
+     bool nonCoherentColorAttachmentReadEXT;    // fragment input
+     bool nonCoherentDepthAttachmentReadEXT;    // fragment input
+@@ -1445,6 +1446,7 @@ struct TShaderQualifiers {
+         earlyFragmentTests = false;
+         earlyAndLateFragmentTestsAMD = false;
+         postDepthCoverage = false;
++        innerCoverage = false;
+         nonCoherentColorAttachmentReadEXT = false;
+         nonCoherentDepthAttachmentReadEXT = false;
+         nonCoherentStencilAttachmentReadEXT = false;
+@@ -1511,6 +1513,8 @@ struct TShaderQualifiers {
+             earlyAndLateFragmentTestsAMD = true;
+         if (src.postDepthCoverage)
+             postDepthCoverage = true;
++        if (src.innerCoverage)
++            innerCoverage = true;
+         if (src.nonCoherentColorAttachmentReadEXT)
+             nonCoherentColorAttachmentReadEXT = true;
+         if (src.nonCoherentDepthAttachmentReadEXT)
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index c652e90..573ec57 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -8300,6 +8300,14 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+             return;
+         }
+         if (id == "post_depth_coverage") {
++            // [appgl-local] GL_INTEL_conservative_rasterization declares the qualifier in desktop fragment
++            // shaders with GL_ARB_post_depth_coverage's meaning: the samples that pass the early tests, which
++            // the qualifier turns on (the extension's section 4.4.1.3).
++            if (!isEsProfile() && extensionTurnedOn(E_GL_INTEL_conservative_rasterization)) {
++                publicType.shaderQualifiers.earlyFragmentTests = true;
++                publicType.shaderQualifiers.postDepthCoverage = true;
++                return;
++            }
+             requireExtensions(loc, Num_post_depth_coverageEXTs, post_depth_coverageEXTs, "post depth coverage");
+             if (extensionTurnedOn(E_GL_ARB_post_depth_coverage)) {
+                 publicType.shaderQualifiers.earlyFragmentTests = true;
+@@ -8307,6 +8315,14 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+             publicType.shaderQualifiers.postDepthCoverage = true;
+             return;
+         }
++        // [appgl-local] GL_INTEL_conservative_rasterization: layout(inner_coverage) in, a fragment shader
++        // input layout of desktop GLSL under the extension (its section 4.4.1.3).
++        if (id == "inner_coverage") {
++            requireProfile(loc, ~EEsProfile, "inner_coverage");
++            requireExtensions(loc, 1, &E_GL_INTEL_conservative_rasterization, "inner_coverage");
++            publicType.shaderQualifiers.innerCoverage = true;
++            return;
++        }
+         /* id is transformed into lower case in the beginning of this function. */
+         if (id == "non_coherent_color_attachment_readext") {
+             requireExtensions(loc, 1, &E_GL_EXT_shader_tile_image, "non_coherent_color_attachment_readEXT");
+@@ -9804,6 +9820,8 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
+         error(loc, message, "early_fragment_tests", "");
+     if (shaderQualifiers.postDepthCoverage)
+         error(loc, message, "post_depth_coverage", "");
++    if (shaderQualifiers.innerCoverage)  // [appgl-local]
++        error(loc, message, "inner_coverage", "");
+     if (shaderQualifiers.nonCoherentColorAttachmentReadEXT)
+         error(loc, message, "non_coherent_color_attachment_readEXT", "");
+     if (shaderQualifiers.nonCoherentDepthAttachmentReadEXT)
+@@ -14250,6 +14268,18 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         else
+             error(loc, "can only apply to 'in'", "post_coverage_coverage", "");
+     }
++    // [appgl-local] GL_INTEL_conservative_rasterization, section 4.4.1.3: "post_depth_coverage" and
++    // "inner_coverage" are mutually exclusive; declaring both for a fragment shader is a compile error
++    // in one unit (a link error across units: linkValidate.cpp).
++    if (publicType.shaderQualifiers.innerCoverage) {
++        if (publicType.qualifier.storage == EvqVaryingIn)
++            intermediate.setInnerCoverage();
++        else
++            error(loc, "can only apply to 'in'", "inner_coverage", "");
++    }
++    if ((publicType.shaderQualifiers.innerCoverage || publicType.shaderQualifiers.postDepthCoverage) &&
++        intermediate.getInnerCoverage() && intermediate.getPostDepthCoverage())
++        error(loc, "cannot be declared with post_depth_coverage", "inner_coverage", "");
+     if (publicType.shaderQualifiers.nonCoherentColorAttachmentReadEXT) {
+         if (publicType.qualifier.storage == EvqVaryingIn)
+             intermediate.setNonCoherentColorAttachmentReadEXT();
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index 84d66a6..72a63d3 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -307,6 +307,7 @@ void TParseVersions::initializeExtensionBehavior()
+ 
+     extensionBehavior[E_GL_INTEL_shader_integer_functions2]          = EBhDisable;
+     extensionBehavior[E_GL_INTEL_shader_atomic_float_minmax]         = EBhDisable;
++    extensionBehavior[E_GL_INTEL_conservative_rasterization]        = EBhDisable;  // [appgl-local]
+ 
+     extensionBehavior[E_GL_NV_sample_mask_override_coverage]         = EBhDisable;
+     extensionBehavior[E_SPV_NV_geometry_shader_passthrough]          = EBhDisable;
+@@ -643,6 +644,7 @@ void TParseVersions::getPreamble(std::string& preamble)
+ 
+             "#define GL_INTEL_shader_integer_functions2 1\n"
+             "#define GL_INTEL_shader_atomic_float_minmax 1\n"
++            "#define GL_INTEL_conservative_rasterization 1\n"  // [appgl-local]
+ 
+             "#define GL_NV_sample_mask_override_coverage 1\n"
+             "#define GL_NV_geometry_shader_passthrough 1\n"
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index 43018ec..97ac376 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -279,6 +279,7 @@ const char* const E_GL_AMD_shader_early_and_late_fragment_tests = "GL_AMD_shader
+ 
+ const char* const E_GL_INTEL_shader_integer_functions2          = "GL_INTEL_shader_integer_functions2";
+ const char* const E_GL_INTEL_shader_atomic_float_minmax         = "GL_INTEL_shader_atomic_float_minmax";
++const char* const E_GL_INTEL_conservative_rasterization        = "GL_INTEL_conservative_rasterization";  // [appgl-local]
+ 
+ const char* const E_GL_NV_sample_mask_override_coverage         = "GL_NV_sample_mask_override_coverage";
+ const char* const E_SPV_NV_geometry_shader_passthrough          = "GL_NV_geometry_shader_passthrough";
+diff --git a/glslang/MachineIndependent/intermOut.cpp b/glslang/MachineIndependent/intermOut.cpp
+index 823f3c5..b325374 100644
+--- a/glslang/MachineIndependent/intermOut.cpp
++++ b/glslang/MachineIndependent/intermOut.cpp
+@@ -1532,6 +1532,8 @@ void TIntermediate::output(TInfoSink& infoSink, bool tree)
+             infoSink.debug << "using early_fragment_tests\n";
+         if (postDepthCoverage)
+             infoSink.debug << "using post_depth_coverage\n";
++        if (innerCoverage)
++            infoSink.debug << "using inner_coverage\n";
+         if (nonCoherentColorAttachmentReadEXT)
+             infoSink.debug << "using non_coherent_color_attachment_readEXT\n";
+         if (nonCoherentDepthAttachmentReadEXT)
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index baaff4f..aabb582 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -667,6 +667,7 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+ 
+     MERGE_TRUE(earlyFragmentTests);
+     MERGE_TRUE(postDepthCoverage);
++    MERGE_TRUE(innerCoverage);  // [appgl-local]
+     MERGE_TRUE(nonCoherentColorAttachmentReadEXT);
+     MERGE_TRUE(nonCoherentDepthAttachmentReadEXT);
+     MERGE_TRUE(nonCoherentStencilAttachmentReadEXT);
+@@ -1876,6 +1877,11 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+         // requiring explicit early_fragment_tests
+         if (getPostDepthCoverage() && !getEarlyFragmentTests())
+             error(infoSink, "post_depth_coverage requires early_fragment_tests");
++        // [appgl-local] GL_INTEL_conservative_rasterization, section 4.4.1.3: "post_depth_coverage" and
++        // "inner_coverage" are mutually exclusive; declaring both for the fragment shader is a compile or
++        // link error. Units that each declare one meet here.
++        if (getPostDepthCoverage() && getInnerCoverage())
++            error(infoSink, "inner_coverage and post_depth_coverage are mutually exclusive");
+         break;
+     case EShLangCompute:
+         sharedBlockCheck(infoSink);
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index c4a95fa..249379c 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -330,7 +330,7 @@ public:
+         inputPrimitive(ElgNone), outputPrimitive(ElgNone),
+         pixelCenterInteger(false), originUpperLeft(false),texCoordBuiltinRedeclared(false),
+         vertexSpacing(EvsNone), vertexOrder(EvoNone), interlockOrdering(EioNone), pointMode(false), earlyFragmentTests(false),
+-        postDepthCoverage(false), earlyAndLateFragmentTestsAMD(false),
++        postDepthCoverage(false), innerCoverage(false), earlyAndLateFragmentTestsAMD(false),
+         nonCoherentColorAttachmentReadEXT(false),
+         nonCoherentDepthAttachmentReadEXT(false),
+         nonCoherentStencilAttachmentReadEXT(false),
+@@ -1052,6 +1052,9 @@ public:
+     bool getNonCoherentTileAttachmentReadQCOM() const { return nonCoherentTileAttachmentReadQCOM; }
+     void setPostDepthCoverage() { postDepthCoverage = true; }
+     bool getPostDepthCoverage() const { return postDepthCoverage; }
++    // [appgl-local] GL_INTEL_conservative_rasterization: layout(inner_coverage) in
++    void setInnerCoverage() { innerCoverage = true; }
++    bool getInnerCoverage() const { return innerCoverage; }
+     void setEarlyFragmentTests() { earlyFragmentTests = true; }
+     void setEarlyAndLateFragmentTestsAMD() { earlyAndLateFragmentTestsAMD = true; }
+     bool getEarlyFragmentTests() const { return earlyFragmentTests; }
+@@ -1425,6 +1428,7 @@ protected:
+     bool pointMode;
+     bool earlyFragmentTests;
+     bool postDepthCoverage;
++    bool innerCoverage;  // [appgl-local]
+     bool earlyAndLateFragmentTestsAMD;
+     bool nonCoherentColorAttachmentReadEXT;
+     bool nonCoherentDepthAttachmentReadEXT;
+-- 
+2.50.1 (Apple Git-155)
+

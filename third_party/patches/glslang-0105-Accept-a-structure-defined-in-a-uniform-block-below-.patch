@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 21 Nov 2026 16:58:12 -0800
-Subject: [PATCH 105/107] Accept a structure defined in a uniform block below
+Subject: [PATCH 105/108] Accept a structure defined in a uniform block below
  GLSL 1.50
 
 GL_ARB_uniform_buffer_object gives a shader below GLSL 1.40 its

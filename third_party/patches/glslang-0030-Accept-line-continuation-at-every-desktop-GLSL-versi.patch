@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 13 Sep 2026 20:17:42 -0700
-Subject: [PATCH 030/107] Accept line continuation at every desktop GLSL
+Subject: [PATCH 030/108] Accept line continuation at every desktop GLSL
  version
 
 TParseContext::lineContinuationCheck admitted a backslash-newline outside a
