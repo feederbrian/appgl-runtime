@@ -10676,6 +10676,15 @@ void GLContext::endImmediate() {
         if (!appglCompatProfileEnabled() || depthBoundsTested) {
             return false;
         }
+        // The copy holds one value a pixel and decides coverage at the
+        // pixel's centre. A multisample framebuffer holds a value a sample,
+        // and a primitive's edge covers some of a pixel's samples (GL 4.6
+        // section 14.3.1): with multisample rasterization enabled only the
+        // GPU draw holds the result.
+        if (impl_->state->isEnabled(GL_MULTISAMPLE) &&
+            impl_->drawFramebufferSamples() > 1) {
+            return false;
+        }
         // A texture environment this mirror does not compute (COMBINE4_NV,
         // a bump map) leaves the result to the GPU draw.
         if (impl_->fixedFunctionEnvBeyondCpuCopies()) {
@@ -12150,6 +12159,12 @@ void GLContext::endImmediate() {
         }
         if (impl_->state->depthState().writeMask == GL_FALSE) {
             return impl_->defaultFramebufferDepthShadowValid;
+        }
+        // One depth a pixel cannot hold the depths a multisample draw
+        // writes to the samples of an edge pixel (GL 4.6 section 14.3.1).
+        if (impl_->state->isEnabled(GL_MULTISAMPLE) &&
+            impl_->drawFramebufferSamples() > 1) {
+            return false;
         }
         impl_->ensureDefaultFramebufferDepthStencilShadow();
         if (!impl_->defaultFramebufferDepthShadowValid ||
@@ -15815,6 +15830,15 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     };
 
     auto paintSimpleRectToShadow = [&]() -> bool {
+            // The copy holds one value a pixel and decides coverage at the
+            // pixel's centre. A multisample framebuffer holds a value a
+            // sample, and a primitive's edge covers some of a pixel's
+            // samples (GL 4.6 section 14.3.1): with multisample
+            // rasterization enabled only the GPU draw holds the result.
+            if (impl_->state->isEnabled(GL_MULTISAMPLE) &&
+                impl_->drawFramebufferSamples() > 1) {
+                return false;
+            }
             // The copy writes every sample of a pixel alike; a draw whose
             // sample mask removes a sample (GL 4.6 section 14.9.3) is
             // held by the GPU draw alone.
