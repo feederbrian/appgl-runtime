@@ -2120,9 +2120,11 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
     // for width/height/depth/internalformat/*SIZE/*TYPE/samples/compressed.
     // CTS textures_get_level_parameter cross-checks legacy vs DSA and
     // fails unless both paths agree.
-    const GLTextureImageLevel* levelImage = obj->levelForQuery(requestTarget, level);
-    const bool hasMip = (levelImage != nullptr);
-    const auto& desc = hasMip ? levelImage->desc : obj->desc;
+    GLTextureDesc viewImage;
+    const GLTextureDesc* levelDesc = appglTextureLevelDescForQuery(
+        *obj, impl_->objects->textures(), requestTarget, level, viewImage);
+    const bool hasMip = (levelDesc != nullptr);
+    const auto& desc = hasMip ? *levelDesc : obj->desc;
     const bool isBufferTexture =
         obj->target == GL_TEXTURE_BUFFER || desc.target == GL_TEXTURE_BUFFER;
     auto textureBufferWidth = [&]() -> GLint {

@@ -3080,4 +3080,88 @@ void ObjectTable<T>::forEach(Visitor&& visitor) {
     }
 }
 
+// The image a level query (GL 4.6 core section 8.11) of `texture` reads,
+// for both glGetTexLevelParameter* and glGetTextureLevelParameter*: the
+// texture's own level record (levelForQuery), or for a texture view, which
+// keeps no level records of its own, the image it views. By section 8.18
+// level `level` of a view is level minlevel + `level` of the texture whose
+// data store it shares (a view of a view counts its levels and layers from
+// that texture, as viewMinLevel and viewMinLayer do), seen in the view's
+// internal format with the view's layers. `viewImage` holds that image's
+// description for a view. Returns null when the texture has no such level.
+inline const GLTextureDesc* appglTextureLevelDescForQuery(
+    const GLTextureObject& texture,
+    const ObjectTable<GLTextureObject>& textures,
+    GLenum requestTarget,
+    GLint level,
+    GLTextureDesc& viewImage) {
+    if (const GLTextureImageLevel* own = texture.levelForQuery(requestTarget, level)) {
+        return &own->desc;
+    }
+    if (texture.viewSourceTexture == 0 || level < 0) {
+        return nullptr;
+    }
+    const GLint viewLevels =
+        texture.viewNumLevels > 0 ? texture.viewNumLevels : texture.desc.levels;
+    if (level >= (viewLevels > 0 ? viewLevels : 1)) {
+        return nullptr;
+    }
+    const GLTextureObject* root = textures.get(texture.viewSourceTexture);
+    for (int hops = 0; root != nullptr && root->viewSourceTexture != 0; ++hops) {
+        if (hops >= 64) {
+            return nullptr;
+        }
+        root = textures.get(root->viewSourceTexture);
+    }
+    if (root == nullptr) {
+        return nullptr;
+    }
+    const GLint rootLevel = texture.viewMinLevel + level;
+    const GLTextureImageLevel* image = root->levelForQuery(requestTarget, rootLevel);
+    if (image == nullptr && root->target == GL_TEXTURE_CUBE_MAP) {
+        // A cube map whose levels are kept by face: the view's first face.
+        const GLint face = texture.viewMinLayer > 0 ? texture.viewMinLayer % 6 : 0;
+        image = root->levelForQuery(
+            static_cast<GLenum>(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face), rootLevel);
+    }
+    if (image == nullptr) {
+        return nullptr;
+    }
+    const GLsizei viewLayers =
+        texture.viewNumLayers > 0 ? texture.viewNumLayers : texture.desc.layers;
+    viewImage = image->desc;
+    viewImage.target = texture.target;
+    viewImage.internalFormat = texture.desc.internalFormat;
+    viewImage.requestedInternalFormat = texture.desc.internalFormat;
+    viewImage.levels = texture.desc.levels;
+    switch (texture.target) {
+        case GL_TEXTURE_1D_ARRAY:
+            viewImage.height = viewLayers;
+            viewImage.depth = 1;
+            viewImage.layers = viewLayers;
+            break;
+        case GL_TEXTURE_2D_ARRAY:
+        case GL_TEXTURE_2D_MULTISAMPLE_ARRAY:
+        case GL_TEXTURE_CUBE_MAP_ARRAY:
+            viewImage.depth = viewLayers;
+            viewImage.layers = viewLayers;
+            break;
+        case GL_TEXTURE_3D:
+            viewImage.layers = 1;
+            break;
+        case GL_TEXTURE_1D:
+            viewImage.height = 1;
+            viewImage.depth = 1;
+            viewImage.layers = 1;
+            break;
+        default:
+            // Two-dimensional, rectangle, two-dimensional multisample and
+            // the faces of a cube map: one image of one layer.
+            viewImage.depth = 1;
+            viewImage.layers = 1;
+            break;
+    }
+    return &viewImage;
+}
+
 }  // namespace appgl
