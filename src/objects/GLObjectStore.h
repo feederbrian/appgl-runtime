@@ -1987,6 +1987,12 @@ struct GLProgramObject {
     // APPGL_ENABLE_METAL_VIEWPORT_INDEX). Cache invalidates when env
     // toggles or viewport-array binding diverges.
     bool gsPassThroughVertexMSLViewportArray = false;
+    // The clip-control Y sign the cached MSL was synthesised for
+    // (synthesisePassThroughVertexMSL's clipControlYSign): false when a
+    // replay drawn in place of the program's own vertex function took that
+    // function's lack of it. A replay that asks for the other value
+    // synthesises the MSL again.
+    bool gsPassThroughVertexMSLClipControlYSign = true;
     ShaderReflection gsPassThroughReflection;
     // Rewritten FS MSL for GS-emulated draws that require routing a
     // GS-supplied gl_PrimitiveID override through a flat user varying

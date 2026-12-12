@@ -2984,6 +2984,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         bool gsPassThroughVertexMslUsesArgumentBuffer;
         bool gsPassThroughVertexMSLLayered;
         bool gsPassThroughVertexMSLViewportArray;
+        bool gsPassThroughVertexMSLClipControlYSign;
         ShaderReflection gsPassThroughReflection;
         std::string gsPassThroughFragmentMSL;
         bool gsPassThroughFragmentMslUsesArgumentBuffer;
@@ -3022,6 +3023,8 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                   object.gsPassThroughVertexMSLLayered),
               gsPassThroughVertexMSLViewportArray(
                   object.gsPassThroughVertexMSLViewportArray),
+              gsPassThroughVertexMSLClipControlYSign(
+                  object.gsPassThroughVertexMSLClipControlYSign),
               gsPassThroughReflection(object.gsPassThroughReflection),
               gsPassThroughFragmentMSL(object.gsPassThroughFragmentMSL),
               gsPassThroughFragmentMslUsesArgumentBuffer(
@@ -3062,6 +3065,8 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 gsPassThroughVertexMSLLayered;
             object.gsPassThroughVertexMSLViewportArray =
                 gsPassThroughVertexMSLViewportArray;
+            object.gsPassThroughVertexMSLClipControlYSign =
+                gsPassThroughVertexMSLClipControlYSign;
             object.gsPassThroughReflection = gsPassThroughReflection;
             object.gsPassThroughFragmentMSL = gsPassThroughFragmentMSL;
             object.gsPassThroughFragmentMslUsesArgumentBuffer =
