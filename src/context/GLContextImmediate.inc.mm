@@ -12282,8 +12282,13 @@ void GLContext::endImmediate() {
                     const float wa = ea / area;
                     const float wb = eb / area;
                     const float wc = ec / area;
+                    // Vertices of one depth give that depth at every
+                    // fragment (GL 4.6 section 14.6.1, equation 14.10);
+                    // the rounded weights need not sum to one exactly.
                     const GLfloat incomingDepth = std::clamp(
-                        a.z * wa + b.z * wb + c.z * wc,
+                        (a.z == b.z && b.z == c.z)
+                            ? a.z
+                            : a.z * wa + b.z * wb + c.z * wc,
                         0.0f,
                         1.0f);
                     const std::size_t offset =
@@ -16097,6 +16102,17 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	                    hasDepthPlane = true;
 	                }
 	            }
+	        }
+	        // A polygon's depth at a fragment is interpolated from its
+	        // vertices' depths (GL 4.6 section 14.6.1, equation 14.10), so
+	        // corners of one depth give that depth at every fragment. The
+	        // plane above is solved from rounded window coordinates and can
+	        // miss it by a unit in the last place, enough to fail an EQUAL
+	        // test the GPU draw passes: corners of one depth keep it as it is.
+	        if (wv[1].z == wv[0].z && wv[2].z == wv[0].z &&
+	            wv[3].z == wv[0].z) {
+	            hasDepthPlane = false;
+	            depthC = wv[0].z;
 	        }
 	        auto incomingDepthAt = [&](GLint gx, GLint gy) {
 	            const float px = static_cast<float>(gx) + 0.5f;
