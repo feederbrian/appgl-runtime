@@ -53,6 +53,9 @@ struct StoragePlan {
 // when counts up to `offeredMaxSamples` are offered. A request the device
 // stores keeps the device's storage; a larger one up to the offered maximum is
 // emulated with K slices of deviceMaxSamples samples; any other is refused.
+// While counts above the device's are offered, a request of 5 or 6 is stored
+// as exactly 6 samples, two slices of 4 whose second holds 2 GL samples,
+// whatever the device's largest count.
 StoragePlan planStorage(std::int32_t requested,
                         std::int32_t deviceMaxSamples,
                         std::int32_t offeredMaxSamples);

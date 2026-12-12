@@ -175,6 +175,14 @@ largest count H for each GL layer. Draws, clears, resolves, blits and copies
 cover every slice of a layer, and `glGetMultisamplefv(GL_SAMPLE_POSITION)`
 reports the positions of the samples of each such count.
 
+The option also stores a request of 5 or 6 samples as exactly 6, on a GPU
+that stores 4 samples and on one that stores 8: two slices of 4 for each GL
+layer, the second holding the last 2 samples. `GL_TEXTURE_SAMPLES`,
+`GL_RENDERBUFFER_SAMPLES`, `GL_SAMPLES`, `textureSamples()` and
+`gl_NumSamples` report 6, and a draw writes no sample past the sixth. Where
+the GPU stores 8 samples, a 6-sample texture is not served on an image unit,
+although `GL_MAX_IMAGE_SAMPLES` (8 there) admits it.
+
 | Flag | Type | Default | Environment |
 | --- | --- | --- | --- |
 | `sample-count-emulation` | bool | `false` | `APPGL_SAMPLE_COUNT_EMULATION` |
