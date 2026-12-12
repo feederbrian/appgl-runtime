@@ -11721,6 +11721,29 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            // GL_INTEL_shader_integer_functions2: multiply32x16(x, y) is x
+            // times the low 16 bits of y, sign-extended for the signed
+            // operation and zero-extended for the unsigned one, modulo 2^32.
+            // The operation takes 32-bit operands only.
+            case spv::OpIMul32x16INTEL:
+            case spv::OpUMul32x16INTEL: {
+                Value a, b;
+                if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("Mul32x16INTEL: unknown operand"); break; }
+                if (intScalarByteSizeForType(w[0]) >= 8) { bail("Mul32x16INTEL: operand wider than 32 bits"); break; }
+                Value r = a;
+                r.has64 = false;
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    const std::uint32_t low = static_cast<std::uint32_t>(b.i[k]) & 0xFFFFu;
+                    // (low ^ 0x8000) - 0x8000 sign-extends 16 bits in unsigned arithmetic.
+                    const std::uint32_t y = opcode == spv::OpIMul32x16INTEL
+                        ? (low ^ 0x8000u) - 0x8000u
+                        : low;
+                    r.i[k] = static_cast<std::int32_t>(static_cast<std::uint32_t>(a.i[k]) * y);
+                }
+                valueStore_[w[1]] = r;
+                pc += wc;
+                break;
+            }
             case spv::OpSNegate: {
                 Value a;
                 if (!tryGetValue(w[2], a)) { bail("OpSNegate: unknown operand"); break; }
@@ -13209,6 +13232,9 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpISubBorrow:
         case spv::OpUMulExtended:
         case spv::OpSMulExtended:
+        // multiply32x16 (GL_INTEL_shader_integer_functions2)
+        case spv::OpIMul32x16INTEL:
+        case spv::OpUMul32x16INTEL:
         // ─ Bit ops ─
         case spv::OpNot:
         // OpTranspose is an allowlist/interpreter desync: the interpreter has
