@@ -1066,8 +1066,8 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // power of two, an image of N samples kept as N / maxSamples slices of
     // the device's count (SampleCountEmulation.h). GL_MAX_SAMPLES,
     // GL_MAX_FRAMEBUFFER_SAMPLES and the sample limits of multisample
-    // textures then report the largest count offered; the image limit and
-    // the default framebuffer stay the device's.
+    // textures then report the largest count offered; the image limit stays
+    // the device's, and the default framebuffer may have an offered count.
     // Read here once: every other part asks these limits or
     // planSampleStorage.
     deviceMaxSamples_ = static_cast<GLint>(maxSamples);

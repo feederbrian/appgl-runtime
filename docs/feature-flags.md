@@ -196,8 +196,11 @@ samples than the device stores is refused as before. While it is on,
 count offered, the `GL_SAMPLES` lists of `glGetInternalformativ` add the
 offered counts, and a framebuffer without attachments may take any of them as
 its `GL_FRAMEBUFFER_DEFAULT_SAMPLES` (a request between two counts takes the
-larger); `GL_MAX_IMAGE_SAMPLES` and the default framebuffer's sample count stay
-the device's.
+larger); `GL_MAX_IMAGE_SAMPLES` stays the device's. A multisample default
+framebuffer may also have any offered count that is a power of two: its
+images are kept as an emulated image's are, and presenting or reading it
+resolves its samples. A default framebuffer asked for with any other count
+has one sample, as before.
 `sample-count-emulation-max-samples` names the largest count offered (0 takes
 the option's own); it has no effect while `sample-count-emulation` is off, and
 a value at or below the device's count offers no count above it.

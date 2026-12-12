@@ -1273,22 +1273,35 @@ std::uint64_t envUInt64OrDefault(const char* primaryName,
     return static_cast<std::uint64_t>(parsed);
 }
 
-// The sample count of the default framebuffer: the count the environment
-// asks for when the device stores it, a power of two from 2 up to the
-// device's GL_MAX_SAMPLES; any other request gives one sample. The device
-// is an id<MTLDevice>.
-GLsizei defaultFramebufferMsaaSamplesFromEnv(void* metalDevice) {
+// The storage of the default framebuffer's multisample images: the count
+// the environment asks for when it is a power of two from 2 up that the
+// storage plan of `capabilities` gives exactly, a count the device stores
+// or, with the sample-count-emulation option, one it emulates. Any other
+// request gives one sample (samples 0), a count between two offered ones
+// included.
+sample_emulation::StoragePlan defaultFramebufferStorageFromEnv(
+    const GLCapabilities& capabilities) {
+    const sample_emulation::StoragePlan oneSample{0, 1, 1};
     const std::uint64_t requested = envUInt64OrDefault(
         "APPGL_DEFAULT_FB_MSAA_SAMPLES",
         "APPGL_DEFAULT_FRAMEBUFFER_MSAA_SAMPLES",
         1);
-    const std::uint64_t largest = static_cast<std::uint64_t>(
-        std::max<GLint64>(deviceMaxSampleCount(metalDevice), 1));
     const bool powerOfTwo =
         requested >= 2 && (requested & (requested - 1)) == 0;
-    return (powerOfTwo && requested <= largest)
-        ? static_cast<GLsizei>(requested)
-        : 1;
+    if (!powerOfTwo ||
+        requested > static_cast<std::uint64_t>(
+                        sample_emulation::kMaxEmulatedSamples)) {
+        return oneSample;
+    }
+    const sample_emulation::StoragePlan plan =
+        capabilities.planSampleStorage(static_cast<GLsizei>(requested));
+    if (!plan.accepted() ||
+        plan.samples != static_cast<std::int32_t>(requested) ||
+        (!plan.emulated() &&
+         plan.hostSamples > capabilities.deviceMaxSamples())) {
+        return oneSample;
+    }
+    return plan;
 }
 
 bool samplerGpuOrderSkipEnabled() {
@@ -11232,8 +11245,14 @@ struct GLContext::Impl {
         layer = (__bridge CAMetalLayer*)rawLayer;
         appgl::diagnostics::diagnosticOptions();
         device = MTLCreateSystemDefaultDevice();
-        defaultFramebufferMsaaSamples =
-            defaultFramebufferMsaaSamplesFromEnv((__bridge void*)device);
+        // The limits come first: the default framebuffer's sample count is
+        // one the storage plan gives (with the sample-count-emulation option,
+        // also a count above the device's).
+        capabilities = std::make_unique<GLCapabilities>((__bridge void*)device);
+        capabilities->setContextFlags(contextFlags);
+        const sample_emulation::StoragePlan defaultFramebufferPlan =
+            device != nil ? defaultFramebufferStorageFromEnv(*capabilities)
+                          : sample_emulation::StoragePlan{0, 1, 1};
         if (layer != nil && device != nil) {
             layer.device = device;
             layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -11254,24 +11273,19 @@ struct GLContext::Impl {
         } else {
             rendererString = "AppGL on Metal (No Metal Device)";
         }
-        // The storage of the window's multisample images: a count the device
-        // stores, or none.
-        sample_emulation::StoragePlan defaultFramebufferPlan{0, 1, 1};
-        if (defaultFramebufferMsaaSamples > 1) {
-            defaultFramebufferPlan = sample_emulation::StoragePlan{
-                defaultFramebufferMsaaSamples, defaultFramebufferMsaaSamples, 1};
-        }
         frameGraph = std::make_unique<MetalFrameGraph>(ownerContext,
                                                        (__bridge void*)layer,
                                                        (__bridge void*)device,
                                                        (__bridge void*)commandQueue,
                                                        commandSubmission.get(),
                                                        defaultFramebufferPlan);
+        // SAMPLES of the window is the count its images hold.
+        const std::uint32_t windowSamples = frameGraph->defaultFramebufferGLSamples();
+        defaultFramebufferMsaaSamples =
+            windowSamples > 1u ? static_cast<GLsizei>(windowSamples) : 1;
         if (!defaultFramebufferHasAlpha()) {
             frameGraph->holdDefaultFramebufferAlpha();
         }
-        capabilities = std::make_unique<GLCapabilities>((__bridge void*)device);
-        capabilities->setContextFlags(contextFlags);
         // Must match GL_MAX_VERTEX_ATTRIBS reported via GLCapabilities (32).
         // CTS cull_distance uses 17+ attributes (8 clip + 8 cull + 1 pos),
         // and the default of 16 caused every glVertexAttribPointer call on
