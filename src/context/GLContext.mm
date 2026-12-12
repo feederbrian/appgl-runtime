@@ -71771,13 +71771,18 @@ bool GLContext::Impl::tryFillRectangleVertexReplay(GLenum mode,
         program->vertexSpirv, &program->vertexReflection, *program);
     const auto vsImgMap = buildStorageImageMap(
         program->vertexSpirv, &program->vertexReflection, *program);
+    // The rectangles are drawn by the program's own fragment stage on the
+    // GPU, so a storage block only that stage references is bound for it as
+    // for any draw: only the blocks the vertex stage references must be
+    // ones the replay runs with.
     appgl::EmulatedDraw ed = appgl::emulateVsOnlyDrawForTf(
         *program, *vao, *objects, *state, GL_TRIANGLES,
         static_cast<GLsizei>(triangles.size()), /*first=*/0,
         instanceCount, baseInstance, triangles.data(),
         vsTexMap.empty() ? nullptr : &vsTexMap,
         vsImgMap.empty() ? nullptr : &vsImgMap,
-        /*includeRasterVaryings=*/true);
+        /*includeRasterVaryings=*/true,
+        /*storageBlocksOfVertexStageOnly=*/true);
     if (!ed.ok) {
         return refuse("vertex-stage-not-interpreted");
     }
