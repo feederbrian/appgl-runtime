@@ -45371,8 +45371,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         // GL 4.6 core section 15.3: a draw that counts its fragment shader
         // invocations takes the counting variant of its function, as on the
-        // translated route, its counter bound below. This route draws into a
-        // target of one sample.
+        // translated route, its counter bound below. A draw into a target of
+        // more than one sample is left uncounted.
         std::string tessCountingFragmentMSL;
         NSInteger tessFragmentInvocationCounterSlot = -1;
         if (info.fragmentInvocationCounter != nullptr) {
@@ -45421,6 +45421,19 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         pipeDesc.vertexFunction = tesFn;
         pipeDesc.fragmentFunction = fsFn;
         pipeDesc.colorAttachments[0].pixelFormat = colorFormat;
+        // GL 4.6 core sections 14.6.6 and 17.3.10: a draw into a framebuffer
+        // whose images hold more than one sample covers, tests and writes
+        // each of their samples. The pipeline takes the sample count of the
+        // images the pass below attaches, which Metal requires to agree: a
+        // framebuffer object's colour image, or the window's image of one
+        // sample. The pipeline is built for each draw, so no pipeline of
+        // another count is reused.
+        pipeDesc.rasterSampleCount =
+            info.fboColorTexture != nullptr
+                ? std::max<NSUInteger>(
+                      ((__bridge id<MTLTexture>)info.fboColorTexture).sampleCount,
+                      1u)
+                : 1u;
         if (info.fboColorTexture == nullptr && defaultFramebufferAlphaHeld) {
             // A window without alpha bitplanes: its stored alpha stays one.
             pipeDesc.colorAttachments[0].writeMask =
