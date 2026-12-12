@@ -33,6 +33,7 @@
 #include "../shader/TessellationEmulator.h"
 #include "../shader/GLSLReflection.h"
 #include "../shader/ShaderTranslator.h"
+#include "../shader/VertexStageCost.h"
 #include "../state/GLStateTracker.h"
 #include "../state/IndexExpansion.h"
 #include "../state/MatrixStateMirror.h"

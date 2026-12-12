@@ -133,6 +133,7 @@ set(APPGL_SOURCES
   src/shader/ShaderTranslator.cpp
   src/shader/StorageImageAliasing.cpp
   src/shader/TessellationEmulator.cpp
+  src/shader/VertexStageCost.cpp
   src/state/GLStateTracker.cpp
   src/state/IndexExpansion.cpp
   src/state/MatrixStateMirror.cpp

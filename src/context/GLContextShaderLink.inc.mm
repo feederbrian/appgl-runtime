@@ -3484,6 +3484,9 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         // `needsCullDistancePrepass` at relink. Recomputed below post
         // VS-stage SPIR-V availability + GS/tess-presence detection.
         programObject->needsCullDistancePrepass = false;
+        // Recomputed below for a program of a vertex and a fragment stage.
+        programObject->vertexStageCostEstimate = 0;
+        programObject->vertexStageOnCpu = false;
     };
 
     // GL 4.6 core section 7.3 names "No shader objects are attached to
@@ -12663,6 +12666,37 @@ bool GLContext::linkProgramExecutable(GLuint program) {
             // !gsPresent && !hasTessellation here; if a later relink
             // attaches GS or tess, line 21430's reset clears this flag.
             programObject->needsCullDistancePrepass = vsCullPrepass;
+            // The work one vertex invocation does for certain, read from the
+            // vertex SPIR-V the CPU interpreter would run.
+            if (!programObject->vertexSpirv.empty()) {
+                const appgl::VertexStageCost vertexCost = appgl::estimateVertexStageCost(
+                    programObject->vertexSpirv.data(), programObject->vertexSpirv.size(),
+                    programObject->vertexSpirvEntryPoint.empty()
+                        ? nullptr : &programObject->vertexSpirvEntryPoint,
+                    programObject->vertexSpirvSpecializationConstants.empty()
+                        ? nullptr : &programObject->vertexSpirvSpecializationConstants);
+                const std::uint64_t cpuThreshold = appgl::vertexStageCpuThreshold();
+                programObject->vertexStageCostEstimate = vertexCost.instructions;
+                programObject->vertexStageOnCpu = vertexCost.parsed && cpuThreshold != 0 &&
+                                                  vertexCost.instructions >= cpuThreshold;
+                if (programObject->vertexStageOnCpu) {
+                    std::fprintf(stderr,
+                                 "[APPGL][VERTEX-CPU] program=%u estimate=%llu threshold=%llu: caught at link\n",
+                                 program, static_cast<unsigned long long>(vertexCost.instructions),
+                                 static_cast<unsigned long long>(cpuThreshold));
+                }
+                if (std::getenv("APPGL_TRACE_VERTEX_STAGE_COST") != nullptr) {
+                    std::fprintf(stderr,
+                                 "[APPGL][VERTEX-COST] program=%u parsed=%d estimate=%llu loops=%u "
+                                 "counted=%u most-iterations=%llu threshold=%llu on-cpu=%d\n",
+                                 program, vertexCost.parsed ? 1 : 0,
+                                 static_cast<unsigned long long>(vertexCost.instructions),
+                                 vertexCost.loops, vertexCost.countedLoops,
+                                 static_cast<unsigned long long>(vertexCost.mostIterations),
+                                 static_cast<unsigned long long>(cpuThreshold),
+                                 programObject->vertexStageOnCpu ? 1 : 0);
+                }
+            }
             // Sprint 15 Q3-Option-B Phase 1 [metal-tf-vs]: VS-as-compute
             // MSL emit + PSO build for VS+FS+TF programs (no GS, no
             // tess). Sister-pattern reuse of the existing metal-tess-TF

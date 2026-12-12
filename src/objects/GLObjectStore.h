@@ -1959,6 +1959,14 @@ struct GLProgramObject {
     //      Metal draw with a filtered index buffer.
     bool needsCullDistancePrepass = false;
 
+    // The work one vertex invocation of a program of a vertex and a
+    // fragment stage does for certain, estimated from its vertex SPIR-V when
+    // it links (estimateVertexStageCost), and whether that estimate reaches
+    // vertexStageCpuThreshold(): such a program's draws run its vertex stage
+    // on the CPU.
+    std::uint64_t vertexStageCostEstimate = 0;
+    bool vertexStageOnCpu = false;
+
     // Cached synthesised pass-through VS for the GS-emulation draw
     // path. Built lazily on the first emulated draw (the layout is
     // fixed at link time by the GS output SPIR-V, which doesn't
