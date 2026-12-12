@@ -12,6 +12,7 @@
 #include "../../include/AppGL/glcorearb.h"
 #include "AppGLCommandReasons.h"
 #include "AppGLSubmissionGroups.h"
+#include "SampleCountEmulation.h"
 #include "../shader/ShaderTranslator.h"
 #include "../state/MatrixStateMirror.h"
 
@@ -2016,12 +2017,17 @@ struct MetalTessDrawInfo {
 
 class MetalFrameGraph {
 public:
+    // `defaultFramebuffer` is the storage of the default framebuffer's
+    // multisample images: none (zero samples), a count the device stores,
+    // or an emulated count (SampleCountEmulation.h), whose colour and depth
+    // and stencil images are then kept as an emulated image is.
     MetalFrameGraph(GLContext* context,
                     void* layer,
                     void* device,
                     void* commandQueue,
                     MetalCommandSubmission* commandSubmission,
-                    std::uint32_t defaultFramebufferSamples = 1);
+                    const sample_emulation::StoragePlan& defaultFramebuffer =
+                        sample_emulation::StoragePlan{0, 1, 1});
     ~MetalFrameGraph();
 
     MetalFrameGraph(const MetalFrameGraph&) = delete;
@@ -2472,6 +2478,9 @@ public:
                                                      bool alphaOne = false);
     bool resolveDefaultFramebufferMsaaColor();
     std::uint32_t defaultFramebufferSampleCount() const;
+    // SAMPLES of the default framebuffer as its images hold it: an emulated
+    // count, a count the device stores, or 0 for one sample.
+    std::uint32_t defaultFramebufferGLSamples() const;
 
     // Compile a compute shader's MSL source into a retained
     // MTLComputePipelineState and return it as a type-erased void*

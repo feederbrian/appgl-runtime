@@ -14404,18 +14404,37 @@ struct MetalFrameGraph::Impl {
          void* rawDevice,
          void* rawCommandQueue,
          MetalCommandSubmission* rawCommandSubmission,
-         std::uint32_t rawDefaultFramebufferSamples)
+         const sample_emulation::StoragePlan& defaultFramebufferPlan)
         : owner(ownerContext),
           layer((__bridge CAMetalLayer*)rawLayer),
           device((__bridge id<MTLDevice>)rawDevice),
           commandQueue((__bridge id<MTLCommandQueue>)rawCommandQueue),
-          commandSubmission(rawCommandSubmission),
-          defaultFramebufferSamples(
-              (rawDefaultFramebufferSamples > 1u &&
-               [(__bridge id<MTLDevice>)rawDevice
-                   supportsTextureSampleCount:rawDefaultFramebufferSamples])
-                  ? rawDefaultFramebufferSamples
-                  : 1u) {
+          commandSubmission(rawCommandSubmission) {
+        // The window's multisample images: the plan's Metal sample count,
+        // which the device stores; for an emulated count also the layout its
+        // images are kept and recorded in (ensureDrawableResources). A count
+        // the device cannot store gives the window one sample.
+        const std::uint32_t hostSamples = defaultFramebufferPlan.hostSamples > 0
+            ? static_cast<std::uint32_t>(defaultFramebufferPlan.hostSamples)
+            : 1u;
+        if (hostSamples > 1u && device != nil &&
+            [device supportsTextureSampleCount:hostSamples]) {
+            if (!defaultFramebufferPlan.emulated()) {
+                defaultFramebufferSamples = hostSamples;
+            } else if (const std::uint32_t pattern =
+                           sample_emulation::samplePatternId(
+                               defaultFramebufferPlan.samples,
+                               defaultFramebufferPlan.hostSamples)) {
+                defaultFramebufferSamples = hostSamples;
+                defaultFramebufferLayout.samples =
+                    static_cast<std::uint32_t>(defaultFramebufferPlan.samples);
+                defaultFramebufferLayout.hostSamples = hostSamples;
+                defaultFramebufferLayout.layers =
+                    static_cast<std::uint32_t>(defaultFramebufferPlan.layers);
+                defaultFramebufferLayout.glLayers = 1u;
+                defaultFramebufferLayout.pattern = pattern;
+            }
+        }
 #if !__has_feature(objc_arc)
         [layer retain];
 #endif
@@ -14728,22 +14747,51 @@ struct MetalFrameGraph::Impl {
         return texture;
     }
 
+    // A window of an emulated count keeps each of its multisample images as
+    // an emulated image is: a multisample array of K slices of the device's
+    // count H, recorded with the window's layout (SampleCountEmulation.h).
+    // Its colour is also read by the emulated resolve, which reads its
+    // source in a fragment function.
+    void applyDefaultFramebufferStorage(MTLTextureDescriptor* descriptor,
+                                        bool color) const {
+        if (!defaultFramebufferEmulated()) {
+            return;
+        }
+        descriptor.textureType = MTLTextureType2DMultisampleArray;
+        descriptor.sampleCount = defaultFramebufferLayout.hostSamples;
+        descriptor.arrayLength = defaultFramebufferLayout.layers;
+        if (color) {
+            descriptor.usage |= MTLTextureUsageShaderRead;
+        }
+    }
+
+    void recordDefaultFramebufferStorage(id<MTLTexture> texture) const {
+        if (texture != nil && defaultFramebufferEmulated()) {
+            sample_emulation::recordImageLayout((__bridge void*)texture,
+                                                defaultFramebufferLayout);
+        }
+    }
+
     id<MTLTexture> newDefaultMsaaColorTexture(MTLTextureDescriptor* descriptor) {
+        applyDefaultFramebufferStorage(descriptor, true);
         id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
         if (texture != nil) {
             ++defaultMsaaColorTextureRebuilds;
             defaultMsaaColorTextureAllocatedBytes += metalAllocatedSize(texture);
         }
+        recordDefaultFramebufferStorage(texture);
         return texture;
     }
 
     id<MTLTexture> newDefaultMsaaDepthStencilTexture(MTLTextureDescriptor* descriptor) {
         addDefaultDepthStencilReadUsage(descriptor);
+        applyDefaultFramebufferStorage(descriptor, false);
         id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
         if (texture != nil) {
             ++defaultMsaaDepthStencilTextureRebuilds;
             defaultMsaaDepthStencilTextureAllocatedBytes += metalAllocatedSize(texture);
         }
+        recordDefaultFramebufferStorage(texture);
         return texture;
     }
 
@@ -14906,6 +14954,32 @@ struct MetalFrameGraph::Impl {
 
     bool defaultFramebufferMsaaEnabled() const {
         return defaultFramebufferSamples > 1u;
+    }
+
+    // The window's sample count is emulated: its multisample colour and
+    // depth and stencil images are kept as an emulated image is, K slices
+    // of the device's count, and every route that draws, clears or writes
+    // them covers the K slices or refuses the draw by name.
+    bool defaultFramebufferEmulated() const {
+        return defaultFramebufferLayout.layers > 1u;
+    }
+
+    // A draw that names no framebuffer-object image draws into the window.
+    // The window's multisample images when it holds an emulated count, for a
+    // draw into it; null for any other draw or window.
+    void* emulatedWindowColorImage(bool framebufferObjectDraw) {
+        if (framebufferObjectDraw || !defaultFramebufferEmulated()) {
+            return nullptr;
+        }
+        ensureDrawableResources();
+        return (__bridge void*)defaultMsaaColorTexture;
+    }
+    void* emulatedWindowDepthStencilImage(bool framebufferObjectDraw) {
+        if (framebufferObjectDraw || !defaultFramebufferEmulated()) {
+            return nullptr;
+        }
+        ensureDrawableResources();
+        return (__bridge void*)defaultMsaaDepthStencilTexture;
     }
 
     // Apple-family GPUs read colour attachments inside the fragment
@@ -16059,6 +16133,13 @@ struct MetalFrameGraph::Impl {
             pass.stencilAttachment.loadAction = (pendingClearMask & GL_STENCIL_BUFFER_BIT) ? MTLLoadActionClear : MTLLoadActionLoad;
             pass.stencilAttachment.clearStencil = pendingClearStencil;
         }
+        // A window of an emulated count: the pass holds the K slices, and its
+        // load actions clear every one of them.
+        if (defaultFramebufferEmulated()) {
+            pass.renderTargetArrayLength = defaultFramebufferLayout.layers;
+            sample_emulation::traceRoute("clear", (__bridge void*)colorTexture,
+                                         0, defaultFramebufferLayout.layers);
+        }
 
         noteDrawablePassOpenForSurvival(pass);  // S25 W2.1 survival (obs-only)
         id<MTLRenderCommandEncoder> encoder =
@@ -16143,39 +16224,51 @@ struct MetalFrameGraph::Impl {
             return false;
         }
 
-        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
-        pass.colorAttachments[0].texture = colorTexture;
-        pass.colorAttachments[0].level = 0;
-        pass.colorAttachments[0].slice = 0;
-        pass.colorAttachments[0].depthPlane = 0;
-        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        noteDrawablePassOpenForSurvival(pass);
-        id<MTLRenderCommandEncoder> encoder =
-            [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
-        if (encoder == nil) {
-            return false;
+        // A window of an emulated count is cleared in each of its K slices.
+        std::uint32_t firstSlice = 0;
+        std::uint32_t sliceCount = 1;
+        sample_emulation::glLayerSlices((__bridge void*)colorTexture, 0,
+                                        &firstSlice, &sliceCount);
+        for (std::uint32_t s = firstSlice; s < firstSlice + sliceCount; ++s) {
+            MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+            pass.colorAttachments[0].texture = colorTexture;
+            pass.colorAttachments[0].level = 0;
+            pass.colorAttachments[0].slice = s;
+            pass.colorAttachments[0].depthPlane = 0;
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            noteDrawablePassOpenForSurvival(pass);
+            id<MTLRenderCommandEncoder> encoder =
+                [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
+            if (encoder == nil) {
+                return false;
+            }
+            [encoder setRenderPipelineState:pso];
+            [encoder setViewport:(MTLViewport){
+                0.0, 0.0,
+                static_cast<double>(targetWidth),
+                static_cast<double>(targetHeight),
+                0.0, 1.0
+            }];
+            // Metal's scissor origin is the top-left corner.
+            [encoder setScissorRect:(MTLScissorRect){
+                static_cast<NSUInteger>(minX),
+                static_cast<NSUInteger>(targetHeight - maxY),
+                static_cast<NSUInteger>(maxX - minX),
+                static_cast<NSUInteger>(maxY - minY)
+            }];
+            [encoder setFragmentBytes:rgba length:sizeof(float) * 4u atIndex:0];
+            [encoder setCullMode:MTLCullModeNone];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                        vertexStart:0
+                        vertexCount:3];
+            [encoder endEncoding];
         }
-        [encoder setRenderPipelineState:pso];
-        [encoder setViewport:(MTLViewport){
-            0.0, 0.0,
-            static_cast<double>(targetWidth),
-            static_cast<double>(targetHeight),
-            0.0, 1.0
-        }];
-        // Metal's scissor origin is the top-left corner.
-        [encoder setScissorRect:(MTLScissorRect){
-            static_cast<NSUInteger>(minX),
-            static_cast<NSUInteger>(targetHeight - maxY),
-            static_cast<NSUInteger>(maxX - minX),
-            static_cast<NSUInteger>(maxY - minY)
-        }];
-        [encoder setFragmentBytes:rgba length:sizeof(float) * 4u atIndex:0];
-        [encoder setCullMode:MTLCullModeNone];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle
-                    vertexStart:0
-                    vertexCount:3];
-        [encoder endEncoding];
+        if (sliceCount > 1) {
+            sample_emulation::traceRoute("color-region-clear",
+                                         (__bridge void*)colorTexture,
+                                         firstSlice, sliceCount);
+        }
         resetCachedEncoderState();
         readbackSourceTexture = colorTexture;
         readbackSourceIsBGRA =
@@ -16332,37 +16425,51 @@ struct MetalFrameGraph::Impl {
             pass.stencilAttachment.loadAction = MTLLoadActionLoad;
             pass.stencilAttachment.storeAction = MTLStoreActionStore;
         }
-        id<MTLRenderCommandEncoder> encoder =
-            [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
-        if (encoder == nil) {
-            return false;
+        // A window of an emulated count is cleared in each of its K slices.
+        std::uint32_t firstSlice = 0;
+        std::uint32_t sliceCount = 1;
+        sample_emulation::glLayerSlices((__bridge void*)target, 0, &firstSlice,
+                                        &sliceCount);
+        for (std::uint32_t s = firstSlice; s < firstSlice + sliceCount; ++s) {
+            pass.depthAttachment.slice = s;
+            pass.stencilAttachment.slice = s;
+            id<MTLRenderCommandEncoder> encoder =
+                [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
+            if (encoder == nil) {
+                return false;
+            }
+            [encoder setRenderPipelineState:pso];
+            [encoder setDepthStencilState:dsState];
+            [encoder setViewport:(MTLViewport){
+                0.0, 0.0,
+                static_cast<double>(targetWidth),
+                static_cast<double>(targetHeight),
+                0.0, 1.0
+            }];
+            // Metal's scissor origin is the top-left corner.
+            [encoder setScissorRect:(MTLScissorRect){
+                static_cast<NSUInteger>(minX),
+                static_cast<NSUInteger>(targetHeight - maxY),
+                static_cast<NSUInteger>(maxX - minX),
+                static_cast<NSUInteger>(maxY - minY)
+            }];
+            if (writeStencil) {
+                [encoder setStencilReferenceValue:(clearStencil & 0xFFu)];
+            }
+            [encoder setFragmentBuffer:unusedValues offset:0 atIndex:0];
+            [encoder setFragmentBuffer:unusedValues offset:0 atIndex:1];
+            [encoder setFragmentBytes:&params length:sizeof(params) atIndex:2];
+            [encoder setCullMode:MTLCullModeNone];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                        vertexStart:0
+                        vertexCount:3];
+            [encoder endEncoding];
         }
-        [encoder setRenderPipelineState:pso];
-        [encoder setDepthStencilState:dsState];
-        [encoder setViewport:(MTLViewport){
-            0.0, 0.0,
-            static_cast<double>(targetWidth),
-            static_cast<double>(targetHeight),
-            0.0, 1.0
-        }];
-        // Metal's scissor origin is the top-left corner.
-        [encoder setScissorRect:(MTLScissorRect){
-            static_cast<NSUInteger>(minX),
-            static_cast<NSUInteger>(targetHeight - maxY),
-            static_cast<NSUInteger>(maxX - minX),
-            static_cast<NSUInteger>(maxY - minY)
-        }];
-        if (writeStencil) {
-            [encoder setStencilReferenceValue:(clearStencil & 0xFFu)];
+        if (sliceCount > 1) {
+            sample_emulation::traceRoute("depth-stencil-region-clear",
+                                         (__bridge void*)target, firstSlice,
+                                         sliceCount);
         }
-        [encoder setFragmentBuffer:unusedValues offset:0 atIndex:0];
-        [encoder setFragmentBuffer:unusedValues offset:0 atIndex:1];
-        [encoder setFragmentBytes:&params length:sizeof(params) atIndex:2];
-        [encoder setCullMode:MTLCullModeNone];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle
-                    vertexStart:0
-                    vertexCount:3];
-        [encoder endEncoding];
         resetCachedEncoderState();
         return true;
     }
@@ -16409,7 +16516,8 @@ struct MetalFrameGraph::Impl {
             void* const targets[] = {info.fboColorTexture,
                                      info.fboDepthStencilTexture,
                                      info.fboStencilTexture};
-            if (drawWritesEmulatedImages(targets, 3, nullptr, nullptr)) {
+            if (drawWritesEmulatedImages(targets, 3, nullptr, nullptr) ||
+                (!isFBODraw && defaultFramebufferEmulated())) {
                 sample_emulation::noteRefusedRoute("solid-colour");
                 return true;
             }
@@ -16794,6 +16902,9 @@ struct MetalFrameGraph::Impl {
         // input of the fragment function the sample qualifier (the
         // per-sample variant of the serial encoder, forcePerSampleFS).
         bool perSampleShading = false;
+        // The images are the window's (a draw into a window of an emulated
+        // count).
+        bool window = false;
 
         sample_emulation::DrawForm form(bool layered,
                                         bool multisampleRasterization) const {
@@ -16812,8 +16923,13 @@ struct MetalFrameGraph::Impl {
 
     // `attachmentlessStandIn`: the stand-in of a framebuffer without images
     // at an emulated count (attachmentlessEmulatedStandIn), or nullptr.
+    // `windowColor` and `windowDepthStencil`: the window's images, for a draw
+    // into a window of an emulated count (emulatedWindowColorImage), or
+    // nullptr.
     static EmulatedDrawTargets emulatedDrawTargets(const TranslatedDrawInfo& info,
-                                                   void* attachmentlessStandIn = nullptr) {
+                                                   void* attachmentlessStandIn = nullptr,
+                                                   void* windowColor = nullptr,
+                                                   void* windowDepthStencil = nullptr) {
         EmulatedDrawTargets targets;
         if (!sample_emulation::anyEmulatedImage()) {
             return targets;
@@ -16853,9 +16969,12 @@ struct MetalFrameGraph::Impl {
         }
         add(info.fboDepthStencilTexture);
         add(info.fboStencilTexture);
+        add(windowColor);
+        add(windowDepthStencil);
         if (!targets.emulated) {
             return targets;
         }
+        targets.window = windowColor != nullptr;
         targets.pattern = sample_emulation::samplePatternById(targets.layout.pattern);
         // The condition of forcePerSampleFS: an emulated image is stored with
         // the device's count of two or more samples.
@@ -17702,6 +17821,12 @@ struct MetalFrameGraph::Impl {
             return true;
         }
         const std::uint32_t host = targets.layout.hostSamples;
+        // A pending clear of the window is a load action, which a pass on one
+        // slice would take for that slice alone: it lands on every slice
+        // first.
+        if (targets.window && hasPendingClear) {
+            flushPendingClear();
+        }
         const TranslatedDrawInfo pristine = info;
         bool ok = true;
         bool encodedAny = false;
@@ -17770,8 +17895,16 @@ struct MetalFrameGraph::Impl {
         // an image, its stand-in.
         id<MTLTexture> attachmentlessEmulatedTarget =
             attachmentlessEmulatedStandIn(info);
+        // A draw into a window of an emulated count draws as into an emulated
+        // image, the window's (the same test as the pass's, below).
+        const bool framebufferObjectTarget =
+            info.fboColorTexture != nullptr ||
+            info.fboDepthStencilTexture != nullptr ||
+            hasAdditionalColorTargets(info) || info.fboAttachmentless;
         const EmulatedDrawTargets emulatedTargets = emulatedDrawTargets(
-            info, (__bridge void*)attachmentlessEmulatedTarget);
+            info, (__bridge void*)attachmentlessEmulatedTarget,
+            emulatedWindowColorImage(framebufferObjectTarget),
+            emulatedWindowDepthStencilImage(framebufferObjectTarget));
         if (emulatedTargets.emulated) {
             if (const char* refusal = emulatedDrawRefusal(info, emulatedTargets)) {
                 sample_emulation::noteRefusedRoute(refusal);
@@ -21390,10 +21523,12 @@ struct MetalFrameGraph::Impl {
                 }
                 return static_cast<NSUInteger>(first);
             };
+            // The window has one layer; one of an emulated count is attached
+            // from its first slice, or at the slice a pass of one slice draws.
             const NSUInteger color0Slice = isFBODraw
                 ? passSlice(info.fboColorTexture,
                             static_cast<NSUInteger>(info.fboColorSlices[0]))
-                : 0;
+                : passSlice((__bridge void*)colorTexture, 0);
             pass.colorAttachments[0].level = isFBODraw
                 ? static_cast<NSUInteger>(info.fboColorLevels[0])
                 : 0;
@@ -21522,6 +21657,15 @@ struct MetalFrameGraph::Impl {
                     emulatedPassLayers(emulatedTargets));
                 pass.renderTargetArrayLength = slices;
                 rateMapLayerCount = slices;
+            } else if (emulatedTargets.window && info.emulatedSampleSlice < 0) {
+                // A pass of the window that draws in no slice (rasterizer
+                // discard) still holds all of them: its load actions clear
+                // every slice, and the layered draws that follow it in the
+                // pass write every slice.
+                const NSUInteger slices = static_cast<NSUInteger>(
+                    emulatedPassLayers(emulatedTargets));
+                pass.renderTargetArrayLength = slices;
+                rateMapLayerCount = slices;
             }
             if (passDepthStencil != nil) {
                 // CKPT168 (Sprint 14 Day 15): attach to depth/stencil
@@ -21563,6 +21707,9 @@ struct MetalFrameGraph::Impl {
                         pass.depthAttachment.slice = passSlice(
                             (__bridge void*)passDepthStencil,
                             static_cast<NSUInteger>(info.fboDepthStencilSlice));
+                    } else {
+                        pass.depthAttachment.slice =
+                            passSlice((__bridge void*)passDepthStencil, 0);
                     }
                     pass.depthAttachment.storeAction = MTLStoreActionStore;
                     if (!isFBODraw && hasPendingClear && (pendingClearMask & GL_DEPTH_BUFFER_BIT)) {
@@ -21589,6 +21736,9 @@ struct MetalFrameGraph::Impl {
                             static_cast<NSUInteger>(passStencil != nil
                                 ? info.fboStencilSlice
                                 : info.fboDepthStencilSlice));
+                    } else {
+                        pass.stencilAttachment.slice = passSlice(
+                            (__bridge void*)pass.stencilAttachment.texture, 0);
                     }
                     pass.stencilAttachment.storeAction = MTLStoreActionStore;
                     if (!isFBODraw && hasPendingClear && (pendingClearMask & GL_STENCIL_BUFFER_BIT)) {
@@ -38517,6 +38667,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             flushPendingClear();
         }
         id<MTLTexture> target = defaultDepthStencilRenderTargetTexture();
+        // A window of an emulated count takes the values in every slice
+        // (the writer below addresses one slice).
+        if (defaultFramebufferEmulated()) {
+            return writeDepthStencilRegionPixels(
+                (__bridge void*)target, 0u, x, y, width, height,
+                writeDepth ? depthPixels : nullptr, writeDepth, 1.0f,
+                nullptr, stencilValue, writeStencil, true);
+        }
         return writeDepthStencilRegion((__bridge void*)target,
                                        x, y, width, height,
                                        depthPixels, writeDepth,
@@ -38744,14 +38902,43 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         std::uint32_t sampleMask = 0xFFFFFFFFu;
     };
 
+    // A fixed-function or pixel-rectangle draw that names no image of a
+    // framebuffer object draws into the window: true when it does and the
+    // window holds an emulated count.
+    bool drawIntoEmulatedWindow(const ImmediateDrawInfo& state) const {
+        if (!defaultFramebufferEmulated() || state.fboColorTexture != nullptr ||
+            state.fboDepthStencilTexture != nullptr ||
+            state.fboStencilTexture != nullptr) {
+            return false;
+        }
+        for (void* extra : state.fboExtraColorTextures) {
+            if (extra != nullptr) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // The layout of the emulated images a fixed-function or pixel-rectangle
-    // draw writes, the images `state` names: layers 0 when it writes none.
+    // draw writes, the images `state` names or the window's: layers 0 when it
+    // writes none.
     // False when the draw cannot be made in slices: its images do not hold
     // one layout, the layout has no sample table, or the device's sample
     // positions cannot be programmed.
     bool emulatedDrawLayout(const ImmediateDrawInfo& state,
                             sample_emulation::ImageLayout* layout) const {
         *layout = sample_emulation::ImageLayout{};
+        // A draw into a window of an emulated count writes the window's
+        // images, which hold its layout.
+        if (drawIntoEmulatedWindow(state)) {
+            if (sample_emulation::samplePatternById(
+                    defaultFramebufferLayout.pattern) == nullptr ||
+                !device.programmableSamplePositionsSupported) {
+                return false;
+            }
+            *layout = defaultFramebufferLayout;
+            return true;
+        }
         void* const targets[] = {
             state.fboColorTexture,
             state.fboExtraColorTextures[0],
@@ -38918,6 +39105,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         note(state.fboDepthStencilTexture, state.fboDepthStencilSlice);
         if (state.fboStencilTexture != state.fboDepthStencilTexture) {
             note(state.fboStencilTexture, state.fboStencilSlice);
+        }
+        if (drawIntoEmulatedWindow(state)) {
+            note((__bridge void*)defaultMsaaColorTexture, 0);
+            note((__bridge void*)defaultMsaaDepthStencilTexture, 0);
         }
     }
 
@@ -39109,6 +39300,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         if (layout.layers == 0) {
             return encodePixelRectangleDrawPass(info, nullptr);
+        }
+        // A pending clear of the window is a load action, which the pass on
+        // slice 0 would take for that slice alone: it lands on every slice
+        // first.
+        if (drawIntoEmulatedWindow(info.state) && hasPendingClear) {
+            flushPendingClear();
         }
         for (std::uint32_t k = 0; k < layout.layers; ++k) {
             const EmulatedSlicePass slice = emulatedSlicePass(
@@ -39925,6 +40122,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         if (layout.layers == 0) {
             return encodeImmediateModeDrawPass(info, nullptr);
+        }
+        // A pending clear of the window lands on every slice first (as for
+        // a pixel rectangle).
+        if (drawIntoEmulatedWindow(info) && hasPendingClear) {
+            flushPendingClear();
         }
         for (std::uint32_t k = 0; k < layout.layers; ++k) {
             const EmulatedSlicePass slice = emulatedSlicePass(
@@ -44911,7 +45113,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             void* const targets[] = {info.fboColorTexture,
                                      info.fboDepthStencilTexture,
                                      info.fboStencilTexture};
-            if (drawWritesEmulatedImages(targets, 3, nullptr, nullptr)) {
+            // A draw with no colour image of a framebuffer object is drawn
+            // into the window (below).
+            if (drawWritesEmulatedImages(targets, 3, nullptr, nullptr) ||
+                (info.fboColorTexture == nullptr &&
+                 defaultFramebufferEmulated())) {
                 sample_emulation::noteRefusedRoute("metal-tessellation");
                 return true;
             }
@@ -47224,7 +47430,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 state.fboAdditionalColorTextures[6],
                 state.fboDepthStencilTexture,
                 state.fboStencilTexture};
-            if (drawWritesEmulatedImages(targets, 10, nullptr, nullptr)) {
+            // A draw that names no image of a framebuffer object is drawn
+            // into the window (below).
+            const bool windowDraw =
+                state.fboColorTexture == nullptr &&
+                state.fboDepthStencilTexture == nullptr &&
+                !hasAdditionalColorTargets(state) && !state.fboAttachmentless;
+            if (drawWritesEmulatedImages(targets, 10, nullptr, nullptr) ||
+                (windowDraw && defaultFramebufferEmulated())) {
                 sample_emulation::noteRefusedRoute("mesh-tasks");
                 materializeAllPendingFboClears();
                 return refuse("sample-count-emulation",
@@ -49600,6 +49813,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         return defaultFramebufferSamples;
     }
 
+    // SAMPLES of the window as its images hold them: the emulated count N,
+    // or the count the device stores, or 0 for a window of one sample.
+    std::uint32_t defaultFramebufferGLSamples() const {
+        if (defaultFramebufferEmulated()) {
+            return defaultFramebufferLayout.samples;
+        }
+        return defaultFramebufferSamples > 1u ? defaultFramebufferSamples : 0u;
+    }
+
 private:
     void ensureDrawableResources() {
         if (device == nil) {
@@ -49670,11 +49892,16 @@ private:
 
         const MTLPixelFormat defaultMsaaColorFormat =
             usesOffscreenTarget ? MTLPixelFormatRGBA8Unorm : MTLPixelFormatBGRA8Unorm;
+        // A window of an emulated count keeps K slices (newDefaultMsaa*).
+        const NSUInteger defaultMsaaSlices = defaultFramebufferEmulated()
+            ? static_cast<NSUInteger>(defaultFramebufferLayout.layers)
+            : 1u;
         const bool needsDefaultMsaaColorRebuild =
             defaultMsaaColorTexture == nil ||
             defaultMsaaColorTexture.width != static_cast<NSUInteger>(drawableWidth) ||
             defaultMsaaColorTexture.height != static_cast<NSUInteger>(drawableHeight) ||
             defaultMsaaColorTexture.sampleCount != defaultFramebufferSamples ||
+            defaultMsaaColorTexture.arrayLength != defaultMsaaSlices ||
             defaultMsaaColorTexture.pixelFormat != defaultMsaaColorFormat;
         if (needsDefaultMsaaColorRebuild) {
             id<MTLTexture> replacement = nil;
@@ -49697,7 +49924,8 @@ private:
             defaultMsaaDepthStencilTexture == nil ||
             defaultMsaaDepthStencilTexture.width != static_cast<NSUInteger>(drawableWidth) ||
             defaultMsaaDepthStencilTexture.height != static_cast<NSUInteger>(drawableHeight) ||
-            defaultMsaaDepthStencilTexture.sampleCount != defaultFramebufferSamples;
+            defaultMsaaDepthStencilTexture.sampleCount != defaultFramebufferSamples ||
+            defaultMsaaDepthStencilTexture.arrayLength != defaultMsaaSlices;
         if (needsDefaultMsaaDepthStencilRebuild) {
             id<MTLTexture> replacement = nil;
             @autoreleasepool {
@@ -49856,6 +50084,10 @@ private:
     id<MTLCommandQueue> commandQueue = nil;
     MetalCommandSubmission* commandSubmission = nullptr;
     std::uint32_t defaultFramebufferSamples = 1;
+    // The layout of the window's multisample images when its sample count
+    // is emulated (SampleCountEmulation.h); layers 0 for a window the device
+    // stores. defaultFramebufferSamples is then the Metal count H.
+    sample_emulation::ImageLayout defaultFramebufferLayout;
     id<MTLTexture> depthStencilTexture = nil;
     id<MTLTexture> offscreenColorTexture = nil;
     id<MTLTexture> defaultMsaaColorTexture = nil;
@@ -54281,10 +54513,10 @@ MetalFrameGraph::MetalFrameGraph(GLContext* context,
                                  void* device,
                                  void* commandQueue,
                                  MetalCommandSubmission* commandSubmission,
-                                 std::uint32_t defaultFramebufferSamples)
+                                 const sample_emulation::StoragePlan& defaultFramebuffer)
     : impl_(std::make_unique<Impl>(context, layer, device, commandQueue,
                                    commandSubmission,
-                                   defaultFramebufferSamples)) {
+                                   defaultFramebuffer)) {
     // S25 W2: in BOUNDED-window mode (on-degraded / at-frame), defer the start to
     // Impl::present — don't open a whole-lifetime capture at launch.
     {
@@ -54794,6 +55026,10 @@ bool MetalFrameGraph::resolveDefaultFramebufferMsaaColor() {
 
 std::uint32_t MetalFrameGraph::defaultFramebufferSampleCount() const {
     return impl_->defaultFramebufferSampleCount();
+}
+
+std::uint32_t MetalFrameGraph::defaultFramebufferGLSamples() const {
+    return impl_->defaultFramebufferGLSamples();
 }
 
 // Building a library or a pipeline state creates autoreleased objects:

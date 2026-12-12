@@ -11254,13 +11254,19 @@ struct GLContext::Impl {
         } else {
             rendererString = "AppGL on Metal (No Metal Device)";
         }
+        // The storage of the window's multisample images: a count the device
+        // stores, or none.
+        sample_emulation::StoragePlan defaultFramebufferPlan{0, 1, 1};
+        if (defaultFramebufferMsaaSamples > 1) {
+            defaultFramebufferPlan = sample_emulation::StoragePlan{
+                defaultFramebufferMsaaSamples, defaultFramebufferMsaaSamples, 1};
+        }
         frameGraph = std::make_unique<MetalFrameGraph>(ownerContext,
                                                        (__bridge void*)layer,
                                                        (__bridge void*)device,
                                                        (__bridge void*)commandQueue,
                                                        commandSubmission.get(),
-                                                       static_cast<std::uint32_t>(
-                                                           defaultFramebufferMsaaSamples));
+                                                       defaultFramebufferPlan);
         if (!defaultFramebufferHasAlpha()) {
             frameGraph->holdDefaultFramebufferAlpha();
         }
