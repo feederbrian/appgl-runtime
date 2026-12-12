@@ -42859,6 +42859,22 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                                         const std::uint32_t* indices,
                                         GLsizei instanceCount,
                                         GLuint baseInstance);
+    // A program whose vertex stage does more work for one vertex than a GPU
+    // runs without interruption (GLProgramObject::vertexStageOnCpu): a
+    // triangle-mode draw runs that stage on the CPU interpreter, once for
+    // each vertex the triangles read, and encodeEmulatedGsDraw draws the
+    // replay. `indices` (null for consecutive vertices from `first`) are
+    // vertex numbers, the base vertex added. True when the draw was encoded,
+    // or held no triangle; false, with nothing drawn, when the caller's own
+    // route draws it. One line names the route once for each program, and
+    // each reason a draw kept its own route.
+    bool encodeVertexStageOnCpuDraw(GLProgramObject& program,
+                                    GLuint programName,
+                                    GLVertexArrayObject& vao,
+                                    GLenum mode, GLint first, GLsizei count,
+                                    const std::uint32_t* indices,
+                                    GLsizei instanceCount,
+                                    GLuint baseInstance);
 
     // GL_NV_fill_rectangle: a draw of triangles in the FILL_RECTANGLE_NV
     // polygon mode whose last vertex processing stage is the vertex shader of
@@ -69158,6 +69174,163 @@ bool GLContext::Impl::encodeConservativeVertexReplay(GLProgramObject& program,
                      programName, mode, ed.vertexCount);
     }
     return encodeEmulatedGsDraw(program, programName, ed);
+}
+
+bool GLContext::Impl::encodeVertexStageOnCpuDraw(GLProgramObject& program,
+                                                 GLuint programName,
+                                                 GLVertexArrayObject& vao,
+                                                 GLenum mode, GLint first, GLsizei count,
+                                                 const std::uint32_t* indices,
+                                                 GLsizei instanceCount,
+                                                 GLuint baseInstance) {
+    if (!program.vertexStageOnCpu) {
+        return false;
+    }
+    // A GPU ends a vertex invocation that runs too long and discards the
+    // draw's work, so such a stage runs here. One line for each program and
+    // what happened to its draws.
+    auto report = [&](const std::string& what) {
+        static std::mutex reportedMutex;
+        static std::set<std::pair<GLuint, std::string>> reported;
+        bool firstReport = false;
+        {
+            std::lock_guard<std::mutex> lock(reportedMutex);
+            firstReport = reported.insert({programName, what}).second;
+        }
+        if (firstReport) {
+            std::fprintf(stderr, "[APPGL][VERTEX-CPU] program=%u estimate=%llu: %s\n", programName,
+                         static_cast<unsigned long long>(program.vertexStageCostEstimate), what.c_str());
+        }
+    };
+    // APPGL_VERTEX_STAGE_CPU_ONLY=1, a switch for measurements: a draw of
+    // such a program that the replay does not take is not drawn at all.
+    static const bool cpuOnly = std::getenv("APPGL_VERTEX_STAGE_CPU_ONLY") != nullptr;
+    auto decline = [&](const std::string& why) {
+        if (cpuOnly) {
+            report("not drawn (" + why + ")");
+            return true;
+        }
+        report("drawn by the GPU (" + why + ")");
+        return false;
+    };
+    // The stages, states and draws the replay does not carry keep the
+    // draw's own route, as for the conservative replay above.
+    if (state->currentProgram() == 0) return decline("program-pipeline");
+    {
+        const GLsizei samples = drawFramebufferSamples();
+        if (samples > 1 && device != nil &&
+            ![device supportsTextureSampleCount:static_cast<NSUInteger>(samples)]) {
+            return decline("sample-count-not-stored");
+        }
+    }
+    if (program.vertexSpirv.empty() || program.fragmentMSL.empty()) return decline("no-stages");
+    if (program.gsPresent || program.hasTessellation) return decline("geometry-or-tessellation");
+    if (program.needsCullDistancePrepass) return decline("cull-distance");
+    if (program.vertexReflection.writesBuffersOrImages) return decline("vertex-stage-side-effects");
+    if (program.vertexMslWritesViewportArrayIndex &&
+        viewportBroadcastCopyBufferSlot(&program.vertexMSL) >= 0) {
+        return decline("viewport-mask");
+    }
+    if (transformFeedbackActive || state->isEnabled(GL_RASTERIZER_DISCARD)) {
+        return decline("transform-feedback-or-discard");
+    }
+    for (GLuint plane = 0; plane < 8; ++plane) {
+        if (state->isEnabled(GL_CLIP_DISTANCE0 + plane)) return decline("clip-distance");
+    }
+    bool clientArrays = legacyVertexArray.enabled || legacyColorArray.enabled ||
+                        legacySecondaryColorArray.enabled || legacyNormalArray.enabled ||
+                        legacyFogCoordArray.enabled || legacyIndexArray.enabled ||
+                        legacyEdgeFlagArray.enabled;
+    for (const auto& texCoordArray : legacyTexCoordArrays) {
+        clientArrays = clientArrays || texCoordArray.enabled;
+    }
+    if (clientArrays) return decline("client-arrays");
+    std::vector<std::uint32_t> list;
+    if (!appglConservativeTriangleList(
+            mode, first, count, indices,
+            state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION, list)) {
+        return decline("mode");
+    }
+    if (list.empty()) {
+        return true;  // fewer vertices than a triangle: nothing to draw
+    }
+    // The stage runs once for each vertex number the triangles read; its
+    // outputs are then laid out in the triangles' order.
+    std::vector<std::uint32_t> vertices(list);
+    std::sort(vertices.begin(), vertices.end());
+    vertices.erase(std::unique(vertices.begin(), vertices.end()), vertices.end());
+    const GLsizei instances = std::max<GLsizei>(1, instanceCount);
+    // The interpreter's time grows with every vertex it runs: a draw whose
+    // estimated work over all its vertices passes this many instructions
+    // keeps its route rather than stall the application for seconds.
+    constexpr std::uint64_t kCpuDrawBudget = 1ull << 27;
+    const std::uint64_t runs =
+        static_cast<std::uint64_t>(vertices.size()) * static_cast<std::uint64_t>(instances);
+    if (program.vertexStageCostEstimate != 0 &&
+        runs > kCpuDrawBudget / program.vertexStageCostEstimate) {
+        return decline("cost");
+    }
+    if (pushSynthesizedMatrixUniforms(
+            program, matrixState,
+            state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+            vertexColorClampActive())) {
+        program.markUniformsDirty();
+    }
+    const auto vsTexMap = buildSampledTextureMap(
+        program.vertexSpirv, &program.vertexReflection, program);
+    const auto vsImgMap = buildStorageImageMap(
+        program.vertexSpirv, &program.vertexReflection, program);
+    appgl::EmulatedDraw ed = appgl::emulateVsOnlyDrawForTf(
+        program, vao, *objects, *state,
+        GL_TRIANGLES, static_cast<GLsizei>(vertices.size()), /*first=*/0,
+        instances, baseInstance,
+        vertices.data(),
+        vsTexMap.empty() ? nullptr : &vsTexMap,
+        vsImgMap.empty() ? nullptr : &vsImgMap,
+        /*includeRasterVaryings=*/true,
+        /*storageBlocksOfVertexStageOnly=*/true);
+    if (!ed.ok) {
+        return decline("vertex-stage-not-run: " + ed.diagnostic);
+    }
+    const std::size_t floats = ed.floatsPerVertex;
+    const std::size_t perInstance = list.size();
+    if (floats == 0 ||
+        ed.expandedVertexData.size() != vertices.size() * static_cast<std::size_t>(instances) * floats) {
+        return decline("vertex-stage-output-size");
+    }
+    const bool haveDoubles = ed.expandedVertexDoubleData.size() == ed.expandedVertexData.size();
+    std::vector<float> data(perInstance * static_cast<std::size_t>(instances) * floats);
+    std::vector<double> doubles(haveDoubles ? data.size() : 0);
+    for (std::size_t instance = 0; instance < static_cast<std::size_t>(instances); ++instance) {
+        for (std::size_t k = 0; k < perInstance; ++k) {
+            const std::size_t at = static_cast<std::size_t>(
+                std::lower_bound(vertices.begin(), vertices.end(), list[k]) - vertices.begin());
+            const std::size_t from = (instance * vertices.size() + at) * floats;
+            const std::size_t to = (instance * perInstance + k) * floats;
+            std::copy_n(ed.expandedVertexData.begin() + static_cast<std::ptrdiff_t>(from), floats,
+                        data.begin() + static_cast<std::ptrdiff_t>(to));
+            if (haveDoubles) {
+                std::copy_n(ed.expandedVertexDoubleData.begin() + static_cast<std::ptrdiff_t>(from), floats,
+                            doubles.begin() + static_cast<std::ptrdiff_t>(to));
+            }
+        }
+    }
+    ed.expandedVertexData = std::move(data);
+    ed.expandedVertexDoubleData = std::move(doubles);
+    ed.vertexStreams.clear();
+    ed.vertexCount = perInstance * static_cast<std::size_t>(instances);
+    ed.topology = GL_TRIANGLES;
+    if (std::getenv("APPGL_TRACE_VERTEX_STAGE_COST") != nullptr) {
+        std::fprintf(stderr,
+                     "[APPGL][VERTEX-COST] draw program=%u mode=0x%x vertices-run=%zu instances=%d "
+                     "replayed=%zu\n",
+                     programName, mode, vertices.size(), static_cast<int>(instances), ed.vertexCount);
+    }
+    if (!encodeEmulatedGsDraw(program, programName, ed)) {
+        return decline("replay-not-encoded");
+    }
+    report("the vertex stage runs on the CPU");
+    return true;
 }
 
 // Sprint 17 Day 7+ Bank-Group-H Path B Component D-γ — see header

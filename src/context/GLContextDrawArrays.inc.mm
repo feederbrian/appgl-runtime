@@ -484,6 +484,19 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             return true;
         }
     }
+    // A vertex stage that does more work for one vertex than the GPU runs
+    // without interruption runs on the CPU (encodeVertexStageOnCpuDraw); a
+    // draw it does not take keeps its route below.
+    if (program != nullptr && program->vertexStageOnCpu) {
+        GLVertexArrayObject* cpuStageVao = impl_->currentVertexArrayOrDefault();
+        if (cpuStageVao != nullptr &&
+            impl_->encodeVertexStageOnCpuDraw(
+                *program, programName, *cpuStageVao, mode, first, count,
+                /*indices=*/nullptr, /*instanceCount=*/1, /*baseInstance=*/0)) {
+            impl_->updatePrimitiveCountersForNonGsDraw(mode, count, 1);
+            return true;
+        }
+    }
     // The draw of routeLegacyClientArrayWithGenericArrays: elements first ..
     // first + count - 1 (section 10.4) through the current program, the
     // vertex, colour, secondary colour and unit 0 coordinate arrays in the
@@ -4248,6 +4261,17 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         if (conservativeVao != nullptr &&
             impl_->encodeConservativeVertexReplay(
                 *program, programName, *conservativeVao, mode, first, count,
+                /*indices=*/nullptr, instancecount, baseinstance)) {
+            return true;
+        }
+    }
+    // The vertex stage on the CPU, as in drawArrays, once for each instance
+    // from baseinstance (the primitive counters were credited above).
+    if (program != nullptr && program->vertexStageOnCpu) {
+        GLVertexArrayObject* cpuStageVao = impl_->currentVertexArrayOrDefault();
+        if (cpuStageVao != nullptr &&
+            impl_->encodeVertexStageOnCpuDraw(
+                *program, programName, *cpuStageVao, mode, first, count,
                 /*indices=*/nullptr, instancecount, baseinstance)) {
             return true;
         }

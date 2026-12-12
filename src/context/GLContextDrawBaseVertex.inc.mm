@@ -777,6 +777,21 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
             return true;
         }
     }
+    // The vertex stage on the CPU, as in drawArrays: the triangles of the
+    // indices as the draw reads them, the base vertex added.
+    if (program != nullptr && program->vertexStageOnCpu) {
+        GLVertexArrayObject* cpuStageVao = impl_->currentVertexArrayOrDefault();
+        std::vector<std::uint32_t> cpuStageList;
+        if (cpuStageVao != nullptr &&
+            appglConservativeElementList(mode, type, effectiveType, effectivePtr, count,
+                                         basevertex, *impl_->state, cpuStageList) &&
+            impl_->encodeVertexStageOnCpuDraw(
+                *program, programName, *cpuStageVao, GL_TRIANGLES, 0,
+                static_cast<GLsizei>(cpuStageList.size()), cpuStageList.data(),
+                /*instanceCount=*/1, /*baseInstance=*/0)) {
+            return true;
+        }
+    }
 
     // Tessellation-emulation hook for base-vertex indexed draws. Metal has no
     // tessellation stages, so AppGL emulates them on the CPU; this hook exists
@@ -1604,6 +1619,21 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
             impl_->encodeConservativeVertexReplay(
                 *program, programName, *conservativeVao, GL_TRIANGLES, 0,
                 static_cast<GLsizei>(conservativeList.size()), conservativeList.data(),
+                instancecount, baseinstance)) {
+            return true;
+        }
+    }
+    // The vertex stage on the CPU, as in drawElementsBaseVertex, once for
+    // each instance from baseinstance.
+    if (program != nullptr && program->vertexStageOnCpu) {
+        GLVertexArrayObject* cpuStageVao = impl_->currentVertexArrayOrDefault();
+        std::vector<std::uint32_t> cpuStageList;
+        if (cpuStageVao != nullptr &&
+            appglConservativeElementList(mode, type, effectiveType, effectivePtr, count,
+                                         basevertex, *impl_->state, cpuStageList) &&
+            impl_->encodeVertexStageOnCpuDraw(
+                *program, programName, *cpuStageVao, GL_TRIANGLES, 0,
+                static_cast<GLsizei>(cpuStageList.size()), cpuStageList.data(),
                 instancecount, baseinstance)) {
             return true;
         }
