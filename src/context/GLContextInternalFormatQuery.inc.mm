@@ -472,8 +472,16 @@ void ifqSampleCounts(const GLCapabilities* caps, GLenum target, std::vector<GLin
     out.clear();
     if (!ifqIsMultisampleTarget(target) && target != GL_RENDERBUFFER) return;
     const GLint maxSamples = ifqLimit(caps, GL_MAX_SAMPLES);
-    for (GLint n : {32, 16, 8, 4, 2, 1}) {
+    // 6 is supported where the option stores a request of 6 as exactly 6
+    // (GL 4.6 core section 22.3.2: SAMPLES lists every supported count).
+    bool six = false;
+    if (caps != nullptr) {
+        const sample_emulation::StoragePlan plan = caps->planSampleStorage(6);
+        six = plan.accepted() && plan.samples == 6;
+    }
+    for (GLint n : {32, 16, 8, 6, 4, 2, 1}) {
         if (n > maxSamples) continue;
+        if (n == 6 && !six) continue;
         if (n == 1 && ifqIsMultisampleTarget(target)) continue;
         out.push_back(n);
     }
