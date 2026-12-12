@@ -25975,8 +25975,12 @@ struct GLContext::Impl {
                     const std::size_t slices =
                         static_cast<std::size_t>(emulatedLayout.layers) *
                         emulatedLayout.glLayers;
+                    // The last slice of a layer may hold fewer than H of
+                    // its samples: only those are copied.
                     if (texelBytes != 0u && sliceBytes != 0u &&
-                        hostSamples * emulatedLayout.layers == slot.samples &&
+                        emulatedLayout.layers > 0 &&
+                        slot.samples > hostSamples * (emulatedLayout.layers - 1) &&
+                        slot.samples <= hostSamples * emulatedLayout.layers &&
                         mtlTex.arrayLength >= slices && device != nil &&
                         commandQueue != nil) {
                         id<MTLBuffer> staging = [device
@@ -26019,6 +26023,9 @@ struct GLContext::Impl {
                                                     static_cast<std::size_t>(layer) *
                                                         emulatedLayout.layers +
                                                     k;
+                                                const std::size_t held = std::min<std::size_t>(
+                                                    hostSamples,
+                                                    slot.samples - k * hostSamples);
                                                 std::memcpy(
                                                     slot.data.data() +
                                                         layer * imageBytes +
@@ -26032,7 +26039,7 @@ struct GLContext::Impl {
                                                         (height - 1u - y) *
                                                             sliceRowBytes +
                                                         x * hostTexelBytes,
-                                                    hostTexelBytes);
+                                                    held * texelBytes);
                                             }
                                         }
                                     }

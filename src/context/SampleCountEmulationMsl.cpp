@@ -417,13 +417,35 @@ bool namesInUse(const std::string& text) {
            text.find("_appgl_SampleEmulation") != kNone;
 }
 
+// K slices of H samples hold N GL samples, the last slice at least one of
+// them: N is above (K - 1) * H and at most K * H.
 bool formIsKnown(const DrawForm& form) {
     return form.pattern != nullptr && form.layers >= 2 && form.hostSamples >= 2 &&
-           form.samples == form.layers * form.hostSamples &&
+           form.samples > (form.layers - 1) * form.hostSamples &&
+           form.samples <= form.layers * form.hostSamples &&
            form.pattern->samples == form.samples &&
            form.pattern->hostSamples == form.hostSamples &&
            form.pattern->layers == form.layers && form.samples <= 32 &&
            form.hostSamples <= 8;
+}
+
+// The GL samples the last slice holds: H unless N leaves it partly unused.
+std::uint32_t formLastSliceSamples(const DrawForm& form) {
+    return form.samples - (form.layers - 1) * form.hostSamples;
+}
+
+bool lastSliceShort(const DrawForm& form) {
+    return formLastSliceSamples(form) < form.hostSamples;
+}
+
+// The samples of the invocation's slice that hold GL samples, as an
+// expression of the slice (kLayer): every sample but in the last slice of a
+// count that leaves it partly unused.
+std::string sliceSampleMaskExpression(const DrawForm& form) {
+    const std::uint32_t hostMask = (1u << form.hostSamples) - 1u;
+    const std::uint32_t lastMask = (1u << formLastSliceSamples(form)) - 1u;
+    return "(" + std::string(kLayer) + " == " + unsignedLiteral(form.layers - 1) + " ? " +
+           unsignedLiteral(lastMask) + " : " + unsignedLiteral(hostMask) + ")";
 }
 
 // The slices' offsets, in pixels, x to the right and y down.
@@ -664,7 +686,12 @@ std::string fragmentMslWithEmulatedSampleInputs(const std::string& fragmentMsl,
                                     : "[[sample_mask, post_depth_coverage]]";
     if (const Parameter* mask = parameterWith(entry, maskAttribute)) {
         renames.emplace_back(maskAttribute, kMaskInput);
-        prologue += "\n    uint " + mask->name + " = " + kMaskInput + " << " + shift + ";";
+        // A last slice partly unused: its other samples, which hold no GL
+        // sample, are not GL coverage.
+        const std::string covered = form.multisampleRasterization && lastSliceShort(form)
+            ? "(" + std::string(kMaskInput) + " & " + sliceSampleMaskExpression(form) + ")"
+            : std::string(kMaskInput);
+        prologue += "\n    uint " + mask->name + " = " + covered + " << " + shift + ";";
     }
     for (const auto& rename : renames) {
         Entry current;
@@ -871,6 +898,158 @@ std::string fragmentMslWithEmulatedSampleInputs(const std::string& fragmentMsl,
     return text;
 }
 
+namespace {
+
+constexpr const char kMaskOutputType[] = "_ap_emu_mask_out";
+constexpr const char kMaskOutput[] = "_ap_emu_mask";
+constexpr const char kSampleGuardInput[] = "_ap_emu_sample_guard";
+
+// `text` with every `return;` of main0's body made `return <value>;`, and the
+// same statement added at the body's end: a function that returned nothing
+// returns `value`.
+bool returnValueFromVoid(std::string& text, const Entry& entry,
+                         const std::string& value) {
+    static constexpr const char kReturn[] = "return;";
+    static constexpr std::size_t kLength = sizeof(kReturn) - 1;
+    const std::string statement = "return " + value + ";";
+    std::string body;
+    std::size_t copied = entry.bodyOpen;
+    for (std::size_t at = text.find(kReturn, entry.bodyOpen);
+         at != kNone && at < entry.bodyClose; at = text.find(kReturn, at + kLength)) {
+        if (at > 0 && identifierChar(text[at - 1])) {
+            continue;
+        }
+        body.append(text, copied, at - copied);
+        body += statement;
+        copied = at + kLength;
+    }
+    body.append(text, copied, entry.bodyClose - copied);
+    body += "    " + statement + "\n";
+    text.replace(entry.bodyOpen, entry.bodyClose - entry.bodyOpen, body);
+    // The return type, just before the entry function's name.
+    std::size_t typeEnd = entry.openParen - std::strlen("main0");
+    while (typeEnd > 0 && text[typeEnd - 1] == ' ') {
+        --typeEnd;
+    }
+    std::size_t typeBegin = typeEnd;
+    while (typeBegin > 0 && identifierChar(text[typeBegin - 1])) {
+        --typeBegin;
+    }
+    if (text.compare(typeBegin, typeEnd - typeBegin, "void") != 0) {
+        return false;
+    }
+    text.replace(typeBegin, typeEnd - typeBegin, kMaskOutputType);
+    return true;
+}
+
+// The sample mask of a draw into images whose last slice holds fewer GL
+// samples than the slice has samples (an image of 6 samples in two slices
+// of 4): every fragment function writes the samples of its slice that hold
+// GL samples and no others, a function without a sample mask output gets
+// one, and one that returns nothing returns a structure that holds it. A
+// function that runs once a sample does nothing for a sample that holds no
+// GL sample: the invocation is discarded as soon as its slice is known, so
+// that its side effects are not made (GL runs no invocation for a sample
+// the image does not have).
+std::string fragmentMslWithShortSliceMask(const std::string& fragmentMsl,
+                                          const DrawForm& form,
+                                          const char** declined) {
+    auto decline = [&](const char* why) {
+        if (declined != nullptr) {
+            *declined = why;
+        }
+        return std::string();
+    };
+    const std::string sliceMask = sliceSampleMaskExpression(form);
+    std::string text = fragmentMsl;
+    Entry entry;
+    if (!findEntry(text, "fragment", &entry)) {
+        return decline("entry-function");
+    }
+
+    // The mask output.
+    if (entry.returnType == "void") {
+        if (!returnValueFromVoid(text, entry,
+                                 std::string(kMaskOutputType) + "{" + sliceMask + "}")) {
+            return decline("entry-function");
+        }
+    } else {
+        std::size_t structOpen = kNone;
+        std::size_t structClose = kNone;
+        if (!findStruct(text, entry.returnType, &structOpen, &structClose)) {
+            return decline("output-structure");
+        }
+        std::string mask = memberWith(text, structOpen, structClose, "[[sample_mask]]");
+        std::string statement;
+        if (mask.empty()) {
+            // Written after every other output, before each return.
+            mask = kMaskOutput;
+            statement = "out." + mask + " = " + sliceMask + ";";
+        } else {
+            statement = "out." + mask + " = (out." + mask + " >> (" + kLayer + " * " +
+                        unsignedLiteral(form.hostSamples) + ")) & " + sliceMask + ";";
+        }
+        if (!wrapReturns(text, entry.bodyOpen, entry.bodyClose, statement)) {
+            return decline("returns");
+        }
+        if (mask == kMaskOutput) {
+            text.insert(structClose, "    uint " + std::string(kMaskOutput) +
+                                         " [[sample_mask]];\n");
+        }
+    }
+
+    // The guard of a function that runs once a sample.
+    if (!findEntry(text, "fragment", &entry)) {
+        return decline("entry-function");
+    }
+    const Parameter* sampleId = parameterWith(entry, "[[sample_id]]");
+    const bool perSample =
+        sampleId != nullptr || text.find(", sample_perspective") != kNone ||
+        text.find(", sample_no_perspective") != kNone ||
+        hasParameterAttributePrefix(entry, "[[color(");
+    if (form.multisampleRasterization && perSample) {
+        const std::string sampleName = sampleId != nullptr ? sampleId->name
+                                                           : std::string(kSampleGuardInput);
+        const std::string layerLine = "const uint " + std::string(kLayer) + " = ";
+        const std::size_t lineAt = text.find(layerLine, entry.bodyOpen);
+        const std::size_t lineEnd = lineAt == kNone ? kNone : text.find(';', lineAt);
+        if (lineAt == kNone || lineEnd == kNone || lineEnd > entry.bodyClose) {
+            return decline("sample-inputs");
+        }
+        text.insert(lineEnd + 1, "\n    if (" + std::string(kLayer) + " == " +
+                                     unsignedLiteral(form.layers - 1) + " && " +
+                                     sampleName + " >= " +
+                                     unsignedLiteral(formLastSliceSamples(form)) +
+                                     ") { discard_fragment(); return {}; }");
+        if (sampleId == nullptr) {
+            std::string added = ", uint " + std::string(kSampleGuardInput) + " [[sample_id]]";
+            if (entry.parameters.empty()) {
+                added.erase(0, 2);
+            }
+            text.insert(entry.closeParen, added);
+        }
+    }
+
+    // The structure a function that returned nothing returns, and the mark
+    // of a rewritten text.
+    if (!findEntry(text, "fragment", &entry)) {
+        return decline("entry-function");
+    }
+    const std::size_t declarationAt = declarationPoint(text, entry.openParen);
+    if (declarationAt == kNone) {
+        return decline("namespace-line");
+    }
+    std::string declarations = std::string(kMaskMarker) + "\n";
+    if (entry.returnType == kMaskOutputType) {
+        declarations += "struct " + std::string(kMaskOutputType) + "\n{\n    uint " +
+                        kMaskOutput + " [[sample_mask]];\n};\n";
+    }
+    text.insert(declarationAt, declarations);
+    return text;
+}
+
+}  // namespace
+
 std::string fragmentMslWithEmulatedSampleMask(const std::string& fragmentMsl,
                                               const DrawForm& form,
                                               const char** declined) {
@@ -898,6 +1077,9 @@ std::string fragmentMslWithEmulatedSampleMask(const std::string& fragmentMsl,
             *declined = "sample-inputs";
         }
         return std::string();
+    }
+    if (lastSliceShort(form)) {
+        return fragmentMslWithShortSliceMask(fragmentMsl, form, declined);
     }
     if (entry.returnType == "void") {
         return fragmentMsl;

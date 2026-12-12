@@ -3764,13 +3764,23 @@ static void APIENTRY glGetMultisamplefv(GLenum pname, GLuint index, GLfloat *val
     // multisample depth texture has sample positions too.
     const GLint samples =
         static_cast<GLint>(ctx->drawFramebufferSampleCount());
-    // A sample count above the device's is one the sample-count-emulation
-    // option stores in slices of the device's count; its positions are the
-    // table of that pair.
+    // A sample count the sample-count-emulation option stores in slices of
+    // a count the device stores (every count above the device's, and a
+    // count it does not store) has the positions of that pair's table.
     const GLint deviceSamples = ctx->capabilities().deviceMaxSamples();
+    GLint sliceSamples = 0;
     if (deviceSamples >= 2 && samples > deviceSamples) {
+        sliceSamples = deviceSamples;
+    } else if (samples > 1) {
+        const appgl::sample_emulation::StoragePlan plan =
+            ctx->capabilities().planSampleStorage(static_cast<GLsizei>(samples));
+        if (plan.emulated() && plan.samples == samples) {
+            sliceSamples = plan.hostSamples;
+        }
+    }
+    if (sliceSamples >= 2) {
         float position[2] = {0.0f, 0.0f};
-        if (!appgl::sample_emulation::samplePositionGL(samples, deviceSamples,
+        if (!appgl::sample_emulation::samplePositionGL(samples, sliceSamples,
                                                        index, position)) {
             ctx->pushError(GL_INVALID_VALUE);
             return;

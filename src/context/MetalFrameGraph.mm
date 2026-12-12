@@ -16948,12 +16948,12 @@ struct MetalFrameGraph::Impl {
         }
         const std::int32_t samples =
             static_cast<std::int32_t>(info.fboDefaultSamples);
-        if (samples <= deviceStoredSampleCount) {
-            return nil;
-        }
-        // The count is one the storage plan gave, so it is offered.
+        // The count is one the storage plan gave, so it is offered: planned
+        // again with every count the option can offer, it takes the storage
+        // it was given, native or emulated (a count below the device's that
+        // the device does not store is emulated too).
         const sample_emulation::StoragePlan plan = sample_emulation::planStorage(
-            samples, deviceStoredSampleCount, samples);
+            samples, deviceStoredSampleCount, sample_emulation::kMaxEmulatedSamples);
         if (!plan.emulated() || plan.samples != samples) {
             return nil;
         }
@@ -35748,7 +35748,7 @@ struct AppGLEmulatedSampleParams {
     uint flipV;
     uint firstSlice;
     uint slices;
-    uint pad0;
+    uint samples;   // N, the GL layer's samples: the last slice may hold fewer than H
     uint pad1;
     uint pad2;
 };
@@ -35794,7 +35794,16 @@ static bool appgl_emulated_source_texel(float4 position,
     return true;
 }
 
-// The resolve of a GL layer: the mean of the samples of its slices.
+// The GL samples of a layer: N, sample i being sample i % H of slice i / H
+// (the last slice may hold fewer than H).
+static uint appgl_emulated_layer_samples(constant AppGLEmulatedSampleParams& p,
+                                         uint hostSamples)
+{
+    return p.samples != 0u ? min(p.samples, p.slices * hostSamples)
+                           : p.slices * hostSamples;
+}
+
+// The resolve of a GL layer: the mean of its samples.
 fragment float4 appgl_emulated_resolve_float_fs(
     AppGLEmulatedSampleVSOut in [[stage_in]],
     texture2d_ms_array<float, access::read> src [[texture(0)]],
@@ -35806,13 +35815,15 @@ fragment float4 appgl_emulated_resolve_float_fs(
         return float4(0.0);
     }
     const uint samples = src.get_num_samples();
+    const uint count = appgl_emulated_layer_samples(p, samples);
     float4 sum = float4(0.0);
     for (uint k = 0u; k < p.slices; ++k) {
-        for (uint j = 0u; j < samples; ++j) {
+        const uint inSlice = min(samples, count - k * samples);
+        for (uint j = 0u; j < inSlice; ++j) {
             sum += src.read(texel, p.firstSlice + k, j);
         }
     }
-    return sum / float(p.slices * samples);
+    return sum / float(count);
 }
 
 // An integer format is not averaged: the value of sample 0.
@@ -35857,7 +35868,7 @@ fragment AppGLEmulatedDepthOut appgl_emulated_depth_resolve_fs(
         return out;
     }
     const uint samples = src.get_num_samples();
-    const uint count = p.slices * samples;
+    const uint count = appgl_emulated_layer_samples(p, samples);
     float best = src.read(texel, p.firstSlice, 0u);
     uint bestCount = 0u;
     for (uint i = 0u; i < count; ++i) {
@@ -35909,7 +35920,7 @@ fragment AppGLEmulatedStencilOut appgl_emulated_stencil_resolve_fs(
         return out;
     }
     const uint samples = src.get_num_samples();
-    const uint count = p.slices * samples;
+    const uint count = appgl_emulated_layer_samples(p, samples);
     uint best = src.read(texel, p.firstSlice, 0u).r;
     uint bestCount = 0u;
     for (uint i = 0u; i < count; ++i) {
@@ -36039,7 +36050,9 @@ fragment AppGLEmulatedStencilOut appgl_emulated_stencil_copy_fs(
         std::uint32_t flipV = 0;
         std::uint32_t firstSlice = 0;
         std::uint32_t slices = 0;
-        std::uint32_t pad[3] = {0, 0, 0};
+        // N, the GL samples of a layer; 0 counts every sample of the slices.
+        std::uint32_t samples = 0;
+        std::uint32_t pad[2] = {0, 0};
     };
 
     // The resolve of GL layer `glLayer` of the emulated image `src` into
@@ -36087,6 +36100,7 @@ fragment AppGLEmulatedStencilOut appgl_emulated_stencil_copy_fs(
         params.height = static_cast<std::uint32_t>(height);
         params.firstSlice = static_cast<std::uint32_t>(firstSlice);
         params.slices = layout.layers;
+        params.samples = layout.samples;
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor new];
         ScopedOwnedObjCObject passRelease(pass);
         pass.colorAttachments[0].texture = dst;
@@ -36142,7 +36156,8 @@ using namespace metal;
 struct AppGLSamplePlanesParams {
     uint layers;    // K, slices of each GL layer
     uint glLayers;  // L
-    uint pad0;
+    uint samples;   // N, the planes of each GL layer (the last slice may
+                    // hold fewer than H samples); 0 for K * H
     uint pad1;
 };
 
@@ -36153,7 +36168,8 @@ static bool appgl_sample_planes_texel(uint3 g, uint width, uint height,
                                       thread uint& slice,
                                       thread uint& sample)
 {
-    const uint samples = p.layers * hostSamples;
+    const uint samples = p.samples != 0u ? min(p.samples, p.layers * hostSamples)
+                                         : p.layers * hostSamples;
     if (g.x >= width || g.y >= height || g.z >= p.glLayers * samples) {
         return false;
     }
@@ -36297,7 +36313,8 @@ kernel void appgl_sample_planes_depth(
         if (compute == nil) {
             return false;
         }
-        const std::uint32_t params[4] = {layout.layers, layout.glLayers, 0u, 0u};
+        const std::uint32_t params[4] = {layout.layers, layout.glLayers,
+                                         layout.samples, 0u};
         [compute setComputePipelineState:pipeline];
         [compute setTexture:src atIndex:0];
         [compute setTexture:planes atIndex:1];
@@ -36391,6 +36408,7 @@ kernel void appgl_sample_planes_depth(
             params.flipV = flipV ? 1u : 0u;
             params.firstSlice = static_cast<std::uint32_t>(k);
             params.slices = copy ? 1u : srcLayout.layers;
+            params.samples = copy ? 0u : srcLayout.samples;
             const NSUInteger dstSlice = copy ? k : 0u;
             MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor new];
             ScopedOwnedObjCObject passRelease(pass);
@@ -38752,7 +38770,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         if (!uniform || found.layers < 2 || found.hostSamples < 2 ||
             found.hostSamples > 8 ||
-            found.layers * found.hostSamples != found.samples ||
+            found.samples <= (found.layers - 1) * found.hostSamples ||
+            found.samples > found.layers * found.hostSamples ||
             sample_emulation::samplePatternById(found.pattern) == nullptr ||
             !device.programmableSamplePositionsSupported) {
             return false;
@@ -38789,6 +38808,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         const sample_emulation::SamplePattern* pattern =
             sample_emulation::samplePatternById(layout.pattern);
         const std::uint32_t h = layout.hostSamples;
+        // The slice's samples that hold GL samples: all H but in the last
+        // slice of a count that leaves it partly unused, whose other samples
+        // take the position of its first and are not written (the mask).
+        const std::uint32_t valid = slice + 1 == layout.layers
+            ? std::max<std::uint32_t>(sample_emulation::lastSliceSamples(layout), 1u)
+            : h;
         pass.slice = slice;
         pass.layers = layout.layers;
         pass.hostSamples = h;
@@ -38818,19 +38843,20 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                     16;
             };
             bool onGrid = true;
-            for (std::uint32_t j = 0; j < h; ++j) {
+            for (std::uint32_t j = 0; j < valid; ++j) {
                 const std::int32_t x = programmedAt(2 * j) + offsetX - belowX;
                 const std::int32_t y =
                     programmedAt(2 * j + 1) + offsetY - belowY;
                 onGrid = onGrid && x >= 0 && x <= 240 && y >= 0 && y <= 240;
             }
             for (std::uint32_t j = 0; j < h; ++j) {
+                const std::uint32_t at = j < valid ? j : 0u;
                 const std::int32_t x = onGrid
-                    ? programmedAt(2 * j) + offsetX - belowX
-                    : programmedAt(2 * j);
+                    ? programmedAt(2 * at) + offsetX - belowX
+                    : programmedAt(2 * at);
                 const std::int32_t y = onGrid
-                    ? programmedAt(2 * j + 1) + offsetY - belowY
-                    : programmedAt(2 * j + 1);
+                    ? programmedAt(2 * at + 1) + offsetY - belowY
+                    : programmedAt(2 * at + 1);
                 pass.positions[j] = MTLSamplePositionMake(
                     static_cast<float>(x) / 256.0f,
                     static_cast<float>(y) / 256.0f);
@@ -38844,6 +38870,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         const std::uint32_t firstBit = slice * h;
         pass.sampleMask = firstBit < 32u ? (sampleMask >> firstBit) : 0u;
+        if (valid < h) {
+            pass.sampleMask &= sample_emulation::sliceSampleMask(layout, slice);
+        }
         return pass;
     }
 

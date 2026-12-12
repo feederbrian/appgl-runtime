@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #include <objc/runtime.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -61,6 +62,14 @@ constexpr SamplePattern kPatterns[] = {
     {32, 8, 4,
      {4, 6, 5, 11, 6, 8, 7, 4, 8, 7, 9, 10, 10, 5, 11, 9},
      {-56, -56, 72, -56, -56, 72, 72, 72}},
+    // 6 samples from two slices of 4, the second holding GL samples 4 and 5
+    // in its first two samples: the six positions on the 1/16 grid, in six
+    // distinct columns and rows of the pixel. The second slice's last two
+    // samples are no GL samples (lastSliceSamples), and one of them falls
+    // outside the pixel; nothing is written to or read from them.
+    {6, 4, 2,
+     {8, 2, 10, 8, 5, 13, 13, 15},
+     {-64, -16, 64, 32}},
 };
 constexpr std::uint32_t kPatternCount =
     static_cast<std::uint32_t>(sizeof(kPatterns) / sizeof(kPatterns[0]));
@@ -155,6 +164,24 @@ StoragePlan planStorage(std::int32_t requested,
     plan.hostSamples = 0;
     plan.layers = 1;
     return plan;
+}
+
+std::uint32_t lastSliceSamples(const ImageLayout& layout) {
+    if (layout.layers == 0 || layout.hostSamples == 0) {
+        return 0;
+    }
+    const std::uint32_t before = (layout.layers - 1) * layout.hostSamples;
+    if (layout.samples <= before) {
+        return 0;
+    }
+    return std::min(layout.samples - before, layout.hostSamples);
+}
+
+std::uint32_t sliceSampleMask(const ImageLayout& layout, std::uint32_t slice) {
+    const std::uint32_t samples = slice + 1 == layout.layers
+        ? lastSliceSamples(layout)
+        : layout.hostSamples;
+    return samples >= 32 ? 0xFFFFFFFFu : ((1u << samples) - 1u);
 }
 
 const SamplePattern* samplePattern(std::int32_t samples,

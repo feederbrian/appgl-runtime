@@ -10,6 +10,13 @@
 // sample j of slice l * K + k. Every pass that draws into, clears, copies or
 // resolves a GL layer of such an image covers its K slices.
 //
+// A count that is not a multiple of the slices' count keeps its last slice
+// partly unused: an image of N samples has K = N / H rounded up slices, and
+// the last holds N - (K - 1) * H of its GL samples, its first ones. The
+// slice's other samples hold no GL sample: a draw leaves them unwritten (its
+// fragments' sample mask excludes them), and nothing that reads the image
+// (resolves, sample copies, texel fetches) counts them.
+//
 // This header is plain C++: the capabilities, the state queries and the
 // frame graph all read it. The record of each emulated image, the sample
 // tables and the attach form are defined in SampleCountEmulation.mm.
@@ -34,7 +41,7 @@ struct StoragePlan {
     // an image of one sample, 0 when the request is refused.
     std::int32_t hostSamples = 0;
     // The Metal slices of each GL layer: 1 for an image the device stores,
-    // samples / hostSamples for an emulated one.
+    // samples / hostSamples rounded up for an emulated one.
     std::int32_t layers = 1;
 
     bool accepted() const { return hostSamples > 0; }
@@ -57,7 +64,7 @@ StoragePlan planStorage(std::int32_t requested,
 struct SamplePattern {
     std::uint8_t samples = 0;      // N
     std::uint8_t hostSamples = 0;  // H
-    std::uint8_t layers = 0;       // K = N / H
+    std::uint8_t layers = 0;       // K = N / H, rounded up
     // The H positions each pass is programmed with, x and y pairs in
     // sixteenths of a pixel from the pixel's top-left corner, as Metal
     // counts them (0 to 15).
@@ -93,10 +100,19 @@ struct ImageLayout {
     std::uint32_t samples = 0;      // N, the image's GL sample count
     std::uint32_t hostSamples = 0;  // H, the Metal texture's sample count
     std::uint32_t layers = 0;       // K, Metal slices a GL layer
+                                    // (N / H rounded up)
     std::uint32_t glLayers = 0;     // L, GL layers of the image (1 for a
                                     // renderbuffer or a two-dimensional image)
     std::uint32_t pattern = 0;      // samplePatternId(samples, hostSamples)
 };
+
+// The GL samples the last slice of a GL layer of `layout` holds, its first
+// ones: hostSamples when the count fills every slice, fewer when it leaves
+// the last slice partly unused; 0 for a layout of no slices.
+std::uint32_t lastSliceSamples(const ImageLayout& layout);
+// The samples of slice `slice` of a GL layer (counted within the layer, 0
+// to K - 1) that hold GL samples, as a mask of the slice's own samples.
+std::uint32_t sliceSampleMask(const ImageLayout& layout, std::uint32_t slice);
 
 // Records `layout` for the Metal texture `texture` (an id<MTLTexture>) for as
 // long as the texture lives. A texture view made over every slice of the

@@ -3,9 +3,10 @@
 // The shader text of a draw into an emulated multisample image
 // (SampleCountEmulation.h).
 //
-// An image of N samples is stored as K = N / H slices of H samples for each
-// GL layer, and GL sample i = k * H + j is sample j of slice k. A draw covers
-// the K slices of a layer in one of two forms:
+// An image of N samples is stored as K = N / H (rounded up) slices of H
+// samples for each GL layer, and GL sample i = k * H + j is sample j of slice
+// k; the last slice may hold fewer than H GL samples. A draw covers the K
+// slices of a layer in one of two forms:
 //
 // - layered: one render pass attaches the K slices and every draw is drawn
 //   K times as instances; instance k writes slice k and moves its geometry by
@@ -115,7 +116,13 @@ std::string fragmentMslWithEmulatedSampleInputs(const std::string& fragmentMsl,
 // written to the H samples of the invocation's slice: bits k * H to
 // k * H + H - 1. The last rewrite of a fragment function made by
 // fragmentMslWithEmulatedSampleInputs, after every rewrite that writes the
-// mask. A function without a sample mask output is returned as it is.
+// mask. A function without a sample mask output is returned as it is,
+// except where the last slice holds fewer GL samples than it has samples
+// (N not a multiple of H): there every function writes the samples of its
+// slice that hold GL samples and no others (one without a mask output gets
+// one, one that returns nothing returns it), and the invocation of a
+// function that runs once a sample does nothing for the slice's other
+// samples.
 std::string fragmentMslWithEmulatedSampleMask(const std::string& fragmentMsl,
                                               const DrawForm& form,
                                               const char** declined);
