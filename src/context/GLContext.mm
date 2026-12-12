@@ -21599,6 +21599,29 @@ struct GLContext::Impl {
             return texObj.metalTexture;
         }
 
+        // GL 4.6 core section 11.1.3.5: a lookup of a depth texture expands
+        // the depth value D to the base colour (D, 0, 0, 1), which the
+        // texture swizzle (and, in the compatibility profile, the depth
+        // texture mode above) then rearranges. Metal returns (D, D, D, 1)
+        // for a texel read of a multisample depth texture, and the
+        // single-channel copy below is made for single-sample textures
+        // only, so a multisample depth texture is read through a view of
+        // its own storage whose swizzle carries the expansion. A lookup of
+        // the stencil index of a combined depth-stencil texture is left as
+        // it is.
+        if (baseTex.sampleCount > 1 &&
+            isDepthFormat(texObj.desc.internalFormat) &&
+            !(isPackedDepthStencilInternalFormat(texObj.desc.internalFormat) &&
+              texObj.params.depthStencilTextureMode == GL_STENCIL_INDEX)) {
+            const std::array<GLint, 4> depthBase = {
+                GL_RED, GL_ZERO, GL_ZERO, GL_ONE
+            };
+            for (GLint& component : effectiveSwizzle) {
+                component =
+                    composeLegacyCompatSamplingSwizzle(component, depthBase);
+            }
+        }
+
         const bool isMSTarget =
             texObj.target == GL_TEXTURE_2D_MULTISAMPLE ||
             texObj.target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
