@@ -243,6 +243,9 @@ constexpr std::uint32_t kSpvStorageClassAtomicCounter = 10;
 constexpr std::uint32_t kAtomicCounterStorageBindingBase = 0x10000000u;
 constexpr std::uint32_t kGLTexture1DArray = 0x8C18u;
 constexpr std::uint32_t kGLTextureCubeMapArray = 0x9009u;
+// SPIR-V's OpTypeImage opcode and its Dim1D dimensionality.
+constexpr std::uint32_t kSpvOpTypeImage = 25u;
+constexpr std::uint32_t kSpvDim1D = 0u;
 
 bool spirvTypeNameLooksAtomicCounterBlock(const SpirvModule& mod,
                                           std::uint32_t typeId) {
@@ -1645,6 +1648,17 @@ private:
     std::unordered_map<std::uint32_t, ImageTexelPointer> imageTexelPointers_;
     std::unordered_map<ImageTexelKey, std::uint32_t, ImageTexelKeyHash>
         imageAtomicRawOverrides_;
+    // The form of a storage image variable's type (its OpTypeImage, through
+    // any arrays of images): a one-dimensional array image names its layer
+    // in the second component of a load, store or atomic coordinate (GL 4.6
+    // core table 8.25), where the slot keeps its layers as slices of one
+    // row. Read from the module once per variable.
+    struct StorageImageForm {
+        bool oneDimensionalArray = false;
+    };
+    StorageImageForm storageImageForm(std::uint32_t varId) const;
+    mutable std::unordered_map<std::uint32_t, StorageImageForm>
+        storageImageForms_;
     const std::vector<PendingImageWrite>* priorImageWrites_ = nullptr;
     struct StorageBufferVarMeta {
         std::uint32_t binding = 0;
@@ -3567,6 +3581,50 @@ bool Interpreter::storeSSBOScalarRaw(const AccessChainResult& ac,
     return true;
 }
 
+Interpreter::StorageImageForm Interpreter::storageImageForm(
+    std::uint32_t varId) const
+{
+    auto cached = storageImageForms_.find(varId);
+    if (cached != storageImageForms_.end()) return cached->second;
+    StorageImageForm form;
+    std::uint32_t typeId = 0;
+    auto vIt = module_.variables.find(varId);
+    if (vIt != module_.variables.end()) {
+        auto pIt = module_.types.find(vIt->second.typeId);
+        if (pIt != module_.types.end() &&
+            pIt->second.kind == TypeInfo::Kind::Pointer) {
+            typeId = pIt->second.pointeeType;
+            // An array of images: the type of its elements.
+            for (int depth = 0; depth < 8; ++depth) {
+                auto aIt = module_.types.find(typeId);
+                if (aIt == module_.types.end() ||
+                    (aIt->second.kind != TypeInfo::Kind::Array &&
+                     aIt->second.kind != TypeInfo::Kind::RuntimeArray)) {
+                    break;
+                }
+                typeId = aIt->second.componentType;
+            }
+        }
+    }
+    // OpTypeImage: result id, sampled type, Dim, Depth, Arrayed, MS, ...
+    // Types precede the first function.
+    const std::vector<std::uint32_t>& words = module_.words;
+    for (std::size_t i = 5; typeId != 0 && i < words.size();) {
+        const std::uint32_t wc = words[i] >> 16;
+        const std::uint32_t op = words[i] & 0xFFFFu;
+        if (wc == 0 || op == spv::OpFunction) break;
+        if (op == kSpvOpTypeImage && wc >= 8 && i + 6 < words.size() &&
+            words[i + 1] == typeId) {
+            form.oneDimensionalArray =
+                words[i + 3] == kSpvDim1D && words[i + 5] != 0;
+            break;
+        }
+        i += wc;
+    }
+    storageImageForms_[varId] = form;
+    return form;
+}
+
 bool Interpreter::resolveImageTexelPointer(std::uint32_t imageId,
                                            std::uint32_t coordId,
                                            ImageTexelPointer& out)
@@ -3646,9 +3704,15 @@ bool Interpreter::loadImageScalarRaw(const ImageTexelPointer& ptr,
     if (ptr.coord[0] < 0 || ptr.coord[1] < 0 || ptr.coord[2] < 0) {
         return true;
     }
+    // A one-dimensional array image's layer is the coordinate's second
+    // component.
+    const bool layerInY =
+        storageImageForm(ptr.handle.arrayVarId).oneDimensionalArray;
     const std::uint32_t x = static_cast<std::uint32_t>(ptr.coord[0]);
-    const std::uint32_t y = static_cast<std::uint32_t>(ptr.coord[1]);
-    const std::uint32_t z = static_cast<std::uint32_t>(ptr.coord[2]);
+    const std::uint32_t y =
+        layerInY ? 0u : static_cast<std::uint32_t>(ptr.coord[1]);
+    const std::uint32_t z = static_cast<std::uint32_t>(
+        layerInY ? ptr.coord[1] : ptr.coord[2]);
     const std::uint32_t layers =
         slot.layerFaces != 0 ? slot.layerFaces
                              : (slot.depth != 0 ? slot.depth : 1u);
@@ -3728,9 +3792,13 @@ bool Interpreter::storeImageScalarRaw(const ImageTexelPointer& ptr,
     if (ptr.coord[0] < 0 || ptr.coord[1] < 0 || ptr.coord[2] < 0) {
         return true;
     }
+    const bool layerInY =
+        storageImageForm(ptr.handle.arrayVarId).oneDimensionalArray;
     const std::uint32_t x = static_cast<std::uint32_t>(ptr.coord[0]);
-    const std::uint32_t y = static_cast<std::uint32_t>(ptr.coord[1]);
-    const std::uint32_t z = static_cast<std::uint32_t>(ptr.coord[2]);
+    const std::uint32_t y =
+        layerInY ? 0u : static_cast<std::uint32_t>(ptr.coord[1]);
+    const std::uint32_t z = static_cast<std::uint32_t>(
+        layerInY ? ptr.coord[1] : ptr.coord[2]);
     const std::uint32_t layers =
         slot.layerFaces != 0 ? slot.layerFaces
                              : (slot.depth != 0 ? slot.depth : 1u);
@@ -10081,9 +10149,14 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         // accept float (truncates).
                         return static_cast<std::int32_t>(coord.f[idx]);
                     };
+                    // A one-dimensional array image's layer is the
+                    // coordinate's second component.
+                    const bool layerInY =
+                        h.isStorage &&
+                        storageImageForm(h.arrayVarId).oneDimensionalArray;
                     const std::int32_t iu = pickI(0);
-                    const std::int32_t iv = pickI(1);
-                    const std::int32_t il = pickI(2);
+                    const std::int32_t iv = layerInY ? 0 : pickI(1);
+                    const std::int32_t il = layerInY ? pickI(1) : pickI(2);
                     if (iu >= 0 &&
                         static_cast<std::uint32_t>(iu) < slot.width) {
                         u = static_cast<std::uint32_t>(iu);
@@ -10100,9 +10173,11 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         static_cast<std::uint32_t>(il) < addressableLayers) {
                         layer = static_cast<std::uint32_t>(il);
                     }
-                    readCoord[0] = iu;
-                    readCoord[1] = iv;
-                    readCoord[2] = il;
+                    // The coordinate as the shader gave it: the form the
+                    // stores of the draw are recorded in.
+                    readCoord[0] = pickI(0);
+                    readCoord[1] = pickI(1);
+                    readCoord[2] = pickI(2);
                     readCoordInRange =
                         iu == static_cast<std::int32_t>(u) &&
                         iv == static_cast<std::int32_t>(v) &&
