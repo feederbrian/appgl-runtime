@@ -3515,7 +3515,7 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         desc.depth = volumeTexture ? static_cast<NSUInteger>(allocationDepth) : 1u;
         desc.arrayLength = arrayLength;
         desc.mipmapLevelCount = allocationMipCount;
-        desc.usage = MTLTextureUsageShaderRead;
+        desc.usage = compressedBlockStorageUsage(internalformat);
         desc.storageMode = MTLStorageModeShared;
         desc.swizzle = blockSwizzle;
         id<MTLTexture> newTex = [mtlDevice newTextureWithDescriptor:desc];

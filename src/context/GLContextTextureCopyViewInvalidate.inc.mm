@@ -2223,7 +2223,8 @@ bool GLContext::textureView(GLuint texture, GLenum target, GLuint origtexture, G
             (__bridge id<MTLTexture>)origObj->metalTexture;
         const MTLPixelFormat viewPixelFormat = textureViewPixelFormat(
             baseTex.pixelFormat, origObj->desc.internalFormat,
-            internalformat);
+            internalformat, impl_->blockPixelFormatForInternalFormat(internalformat),
+            (baseTex.usage & MTLTextureUsagePixelFormatView) != 0);
         if (viewPixelFormat == MTLPixelFormatInvalid) {
             return true;
         }

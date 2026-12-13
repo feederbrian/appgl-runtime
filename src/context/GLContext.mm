@@ -7443,6 +7443,31 @@ static int compressedRedOrRedGreenComponentCount(GLenum internalFormat) {
     }
 }
 
+// The usage of a Metal texture keeping the blocks of a compressed internal
+// format: sampled, and viewed in another block pixel format when the
+// format's view class (GL 4.6 core table 8.22) holds a format whose blocks
+// read in another pixel format than the sRGB or linear form of its own (the
+// unsigned and signed RGTC and EAC formats, the BPTC float formats). Metal
+// makes such a view only of a texture made with
+// MTLTextureUsagePixelFormatView.
+static MTLTextureUsage compressedBlockStorageUsage(GLenum internalFormat) {
+    switch (internalFormat) {
+        case GL_COMPRESSED_RED_RGTC1:
+        case GL_COMPRESSED_SIGNED_RED_RGTC1:
+        case GL_COMPRESSED_RG_RGTC2:
+        case GL_COMPRESSED_SIGNED_RG_RGTC2:
+        case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+        case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
+        case GL_COMPRESSED_R11_EAC:
+        case GL_COMPRESSED_SIGNED_R11_EAC:
+        case GL_COMPRESSED_RG11_EAC:
+        case GL_COMPRESSED_SIGNED_RG11_EAC:
+            return MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+        default:
+            return MTLTextureUsageShaderRead;
+    }
+}
+
 static bool metalPixelFormatIsBlockCompressed(MTLPixelFormat format) {
     switch (format) {
         case MTLPixelFormatBC1_RGBA: case MTLPixelFormatBC1_RGBA_sRGB:
@@ -7529,12 +7554,33 @@ static MTLPixelFormat metalPixelFormatWithSRGBDecode(MTLPixelFormat format,
 // texture's format. Invalid when the view's format names no pixel format.
 static MTLPixelFormat textureViewPixelFormat(MTLPixelFormat storage,
                                              GLenum storageInternalFormat,
-                                             GLenum viewInternalFormat) {
-    const MTLPixelFormat named = metalRenderbufferFormat(viewInternalFormat);
+                                             GLenum viewInternalFormat,
+                                             MTLPixelFormat viewBlockFormat,
+                                             bool storageViewsOtherFormats) {
+    MTLPixelFormat named = metalRenderbufferFormat(viewInternalFormat);
+    // A compressed format a renderbuffer names no pixel format for is named
+    // by the block pixel format the device's format table gives it
+    // (viewBlockFormat: Invalid for an uncompressed format, or a format the
+    // device keeps no blocks of).
+    if (named == MTLPixelFormatInvalid &&
+        metalPixelFormatIsBlockCompressed(viewBlockFormat)) {
+        named = viewBlockFormat;
+    }
     if (named == MTLPixelFormatInvalid || storage == MTLPixelFormatInvalid ||
-        named == storage ||
-        metalPixelFormatIsBlockCompressed(named) ==
-            metalPixelFormatIsBlockCompressed(storage)) {
+        named == storage) {
+        return named;
+    }
+    if (metalPixelFormatIsBlockCompressed(named) ==
+        metalPixelFormatIsBlockCompressed(storage)) {
+        // A view of blocks in another block pixel format than their sRGB or
+        // linear form is made by Metal only of a texture made with
+        // MTLTextureUsagePixelFormatView (storageViewsOtherFormats); of any
+        // other texture it would abort the process, so none is made.
+        if (metalPixelFormatIsBlockCompressed(named) && !storageViewsOtherFormats &&
+            metalPixelFormatWithSRGBDecode(storage, true) != named &&
+            metalPixelFormatWithSRGBDecode(storage, false) != named) {
+            return MTLPixelFormatInvalid;
+        }
         return named;
     }
     const bool viewDecodes = isSRGBTextureFormat(viewInternalFormat);
@@ -8527,12 +8573,42 @@ bool isSupportedInternalTextureFormat(const GLCapabilities& caps, GLenum interna
     return caps.isSupportedInternalFormat(internalFormat);
 }
 
+// ARB_texture_view's view classes of the S3TC formats, each a format and
+// its sRGB form, while EXT_texture_compression_s3tc and EXT_texture_sRGB are
+// offered: VIEW_CLASS_S3TC_DXT1_RGB, _DXT1_RGBA, _DXT3_RGBA and _DXT5_RGBA.
+// 0 for any other format.
+static int s3tcViewClass(GLenum internalFormat) {
+    switch (internalFormat) {
+        case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+            return 1;
+        case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
+            return 2;
+        case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
+            return 3;
+        case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
+            return 4;
+        default:
+            return 0;
+    }
+}
+
 bool textureViewInternalFormatsCompatible(GLenum originalFormat, GLenum viewFormat) {
     const TextureViewClass originalClass =
         textureViewClassForInternalFormat(originalFormat);
     const TextureViewClass viewClass =
         textureViewClassForInternalFormat(viewFormat);
     if (originalClass == TextureViewClass::Undefined) {
+        const int s3tcClass = s3tcViewClass(originalFormat);
+        if (s3tcClass != 0 && s3tcClass == s3tcViewClass(viewFormat) &&
+            extensions::ExtensionRegistry::isExtensionActive(
+                "GL_EXT_texture_compression_s3tc") &&
+            extensions::ExtensionRegistry::isExtensionActive("GL_EXT_texture_sRGB")) {
+            return true;
+        }
         return originalFormat == viewFormat;
     }
     return originalClass == viewClass;
@@ -19246,6 +19322,21 @@ struct GLContext::Impl {
     // none. A format the device has no block pixel format for is not in
     // the format table and keeps the texture it has. Returns true when the
     // texture's Metal texture has the block pixel format afterwards.
+    // The block pixel format the device's format table names for a
+    // compressed internal format; Invalid for any other format or a format
+    // the device keeps no blocks of.
+    MTLPixelFormat blockPixelFormatForInternalFormat(GLenum internalFormat) const {
+        if (capabilities == nullptr) {
+            return MTLPixelFormatInvalid;
+        }
+        const auto fmtCap = capabilities->format(internalFormat);
+        if (!fmtCap.has_value() || !fmtCap->compressed) {
+            return MTLPixelFormatInvalid;
+        }
+        const MTLPixelFormat format = static_cast<MTLPixelFormat>(fmtCap->metalPixelFormat);
+        return metalPixelFormatIsBlockCompressed(format) ? format : MTLPixelFormatInvalid;
+    }
+
     bool adoptCompressedBlockStorage(GLTextureObject& object, GLuint texName) {
         if (device == nil || capabilities == nullptr ||
             object.viewSourceTexture != 0 || object.sparseTexture) {
@@ -19378,7 +19469,7 @@ struct GLContext::Impl {
         desc.depth = 1u;
         desc.arrayLength = current.arrayLength;
         desc.mipmapLevelCount = mipCount;
-        desc.usage = MTLTextureUsageShaderRead;
+        desc.usage = compressedBlockStorageUsage(internalFormat);
         desc.storageMode = MTLStorageModeShared;
         // LATC and the 3DC format keep luminance in the red channel of their
         // blocks and alpha in green, as compressedTexImage swizzles them.
@@ -21676,7 +21767,9 @@ struct GLContext::Impl {
 
         const MTLPixelFormat viewPixelFormat = textureViewPixelFormat(
             baseTex.pixelFormat, rootObj->desc.internalFormat,
-            viewObj.desc.internalFormat);
+            viewObj.desc.internalFormat,
+            blockPixelFormatForInternalFormat(viewObj.desc.internalFormat),
+            (baseTex.usage & MTLTextureUsagePixelFormatView) != 0);
         if (viewPixelFormat == MTLPixelFormatInvalid) {
             return false;
         }
