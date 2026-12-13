@@ -1701,7 +1701,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     impl_->keepDrawFramebufferDepthStencilRowOrder(
-        impl_->state->clipOrigin() != GL_UPPER_LEFT,
+        true,
         Impl::drawStateWritesDepth(setup.info),
         Impl::drawStateWritesStencil(setup.info),
         "solid-colour-draw");

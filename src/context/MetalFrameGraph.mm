@@ -39901,12 +39901,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             return false;
         }
         // The whole target is the viewport: the quad's corners are window
-        // coordinates. Window y grows upward from the bottom of the target
-        // for a LOWER_LEFT clip origin, as in encodeImmediateModeDraw. The
-        // corners are not clip coordinates, so no clip origin applies to
-        // them (GL 4.6 compatibility section 18.1.2); the default
-        // framebuffer keeps its rows top-first under both origins.
-        const bool flipY = state.clipOrigin != GL_UPPER_LEFT || !isFBODraw;
+        // coordinates, and window y grows upward from the bottom of the
+        // target. The corners are not clip coordinates, so no clip origin
+        // applies to them (GL 4.6 compatibility section 18.1.2), and every
+        // target keeps its rows top-first under both origins, as in
+        // encodeImmediateModeDraw.
         {
             MTLViewport vp;
             vp.originX = 0.0;
@@ -39988,8 +39987,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         [encoder setVertexBytes:identity.m.data() length:sizeof(float) * 16 atIndex:1];
         const std::uint32_t clipDepthMode = static_cast<std::uint32_t>(GL_ZERO_TO_ONE);
         [encoder setVertexBytes:&clipDepthMode length:sizeof(clipDepthMode) atIndex:2];
-        const std::uint32_t clipOrigin = static_cast<std::uint32_t>(
-            flipY ? GL_LOWER_LEFT : state.clipOrigin);
+        const std::uint32_t clipOrigin = static_cast<std::uint32_t>(GL_LOWER_LEFT);
         [encoder setVertexBytes:&clipOrigin length:sizeof(clipOrigin) atIndex:3];
 
         // The fragment state block of the fixed-function functions
@@ -40188,7 +40186,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         params.zoom[1] = info.zoomY;
         params.size[0] = static_cast<std::uint32_t>(info.width);
         params.size[1] = static_cast<std::uint32_t>(info.height);
-        params.flipY = flipY ? 1u : 0u;
+        params.flipY = 1u;   // the target's rows run top-first (above)
         params.targetHeight = static_cast<float>(rtHeight);
         for (std::size_t c = 0; c < 4; ++c) {
             params.rasterColor[c] = info.rasterColor[c];
@@ -40339,13 +40337,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         const bool isFBODraw =
             info.fboColorTexture != nullptr || info.fboDepthStencilTexture != nullptr;
         // GL 4.6 core section 13.8: the UPPER_LEFT origin is yd's sign, which
-        // the vertex function applies (appgl_immediate_vs). The default
-        // framebuffer keeps its rows top-first under both origins, so a draw
-        // into it converts its viewport and the rows of its polygon stipple
-        // as under LOWER_LEFT, and its winding follows the negation (section
+        // the vertex function applies (appgl_immediate_vs), and nothing else.
+        // Every target keeps its rows top-first under both origins, so the
+        // draw converts its viewport and the rows of its polygon stipple as
+        // under LOWER_LEFT, and its winding follows the negation (section
         // 14.6.1).
-        const bool upperLeftInClipSpace =
-            info.clipOrigin == GL_UPPER_LEFT && !isFBODraw;
+        const bool upperLeftInClipSpace = info.clipOrigin == GL_UPPER_LEFT;
         if (!isFBODraw) {
             ensureDrawableResources();
         }
@@ -40740,9 +40737,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
 
         attachFragmentShadingRateMap(pass, info.fragmentShadingRate, colorTexture, 1);
-        // The pass's sample positions. The vertex function negates y under
-        // UPPER_LEFT, where the viewport of a framebuffer object is not
-        // converted: either way a pixel's rows run as in a top-first store.
+        // The pass's sample positions: a pixel's rows run as in a top-first
+        // store under both origins.
         // A pass on one slice of emulated images takes that slice and its
         // positions.
         if (slice != nullptr) {
@@ -40903,8 +40899,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         float viewportOffsetY = 0.0f;
         bool viewportMapped = false;
         if (info.viewportWidth > 0 && info.viewportHeight > 0 && rtWidth > 0 &&
-            rtHeight > 0 &&
-            (info.clipOrigin != GL_UPPER_LEFT || upperLeftInClipSpace)) {
+            rtHeight > 0) {
             const double fullX = static_cast<double>(info.viewportX);
             const double fullY = static_cast<double>(info.viewportY);
             const double fullW = static_cast<double>(info.viewportWidth);
@@ -40975,12 +40970,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             if (glW > 0 && glH > 0) {
                 MTLViewport vp;
                 vp.originX = static_cast<double>(glX);
-                const bool flipY = info.clipOrigin != GL_UPPER_LEFT ||
-                    upperLeftInClipSpace;
-                vp.originY = flipY
-                    ? static_cast<double>(rtHeight) - static_cast<double>(glY) -
-                          static_cast<double>(glH)
-                    : static_cast<double>(glY);
+                vp.originY = static_cast<double>(rtHeight) -
+                    static_cast<double>(glY) - static_cast<double>(glH);
                 vp.width = static_cast<double>(glW);
                 vp.height = static_cast<double>(glH);
                 vp.znear = info.depthRangeNear;
@@ -41282,20 +41273,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         textureState.clampColor = info.clampFragmentColor ? 1u : 0u;
         // Polygon stipple: render target row y holds window y
         // stippleRowBase - y under the viewport this draw sets (rows run
-        // down from the top while the clip origin is LOWER_LEFT, and in the
-        // default framebuffer under both origins; under UPPER_LEFT in a
-        // framebuffer object the viewport's rows are mirrored about its
-        // centre).
+        // down from the top under both origins).
         if (info.polygonStippleEnabled) {
-            GLint rowBase = static_cast<GLint>(rtHeight) - 1;
-            if (info.clipOrigin == GL_UPPER_LEFT && !upperLeftInClipSpace) {
-                const GLint glY = std::max<GLint>(0, info.viewportY);
-                const GLint availH = std::max<GLint>(
-                    0, static_cast<GLint>(rtHeight) - glY);
-                const GLint glH = std::min<GLint>(
-                    static_cast<GLint>(info.viewportHeight), availH);
-                rowBase = 2 * glY + glH - 1;
-            }
+            const GLint rowBase = static_cast<GLint>(rtHeight) - 1;
             textureState.stippleEnabled = 1u;
             textureState.stippleRowBase = rowBase;
             std::memcpy(textureState.stipple, info.polygonStipple.data(),

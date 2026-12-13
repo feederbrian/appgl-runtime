@@ -1304,7 +1304,7 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     impl_->keepDrawFramebufferDepthStencilRowOrder(
-        impl_->state->clipOrigin() != GL_UPPER_LEFT,
+        true,
         Impl::drawStateWritesDepth(setup.info),
         Impl::drawStateWritesStencil(setup.info),
         "solid-colour-draw");
@@ -2524,7 +2524,7 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     impl_->keepDrawFramebufferDepthStencilRowOrder(
-        impl_->state->clipOrigin() != GL_UPPER_LEFT,
+        true,
         Impl::drawStateWritesDepth(setup.info),
         Impl::drawStateWritesStencil(setup.info),
         "solid-colour-draw");

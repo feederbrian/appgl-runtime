@@ -13033,8 +13033,9 @@ struct GLContext::Impl {
     // A fixed-function draw (the immediate encoder) renders the colour
     // attachments of a framebuffer object in the render target's row order,
     // as glClear and a program's draw do, and those mark the levels they
-    // write. Under the LOWER_LEFT clip origin that order runs from the top,
-    // so the level of each texture attachment the draw writes is marked as
+    // write. That order runs from the top under both clip origins (the
+    // encoder takes UPPER_LEFT as yd's sign in clip space), so the level of
+    // each texture attachment the draw writes is marked as
     // framebuffer-written (its texel row y kept in row height - 1 - y), the
     // mark ReadPixels, GetTexImage, the copies and the samplers read, as
     // clearColorAttachment sets it. slotCount is the number of leading draw
@@ -13043,7 +13044,6 @@ struct GLContext::Impl {
     // written.
     void markImmediateDrawColorRows(std::size_t slotCount) const {
         if (state == nullptr || objects == nullptr) return;
-        if (state->clipOrigin() == GL_UPPER_LEFT) return;
         const GLuint drawFboName = state->boundDrawFramebuffer();
         if (drawFboName == 0) return;
         const GLFramebufferObject* fbo =
@@ -13094,8 +13094,9 @@ struct GLContext::Impl {
     void markBoundDrawFramebufferWritesForMetalDraw(
         const MetalDrawInfo& info,
         std::uint32_t extraBits = 0) const {
-        const bool framebufferReadbackYFlip =
-            state != nullptr && state->clipOrigin() != GL_UPPER_LEFT;
+        // The route stores a framebuffer object's rows top-first under both
+        // clip origins, and marks them so.
+        const bool framebufferReadbackYFlip = true;
         markBoundDrawFramebufferWrites(
             extraBits,
             info.depthTestEnabled && info.depthWriteMask,
@@ -13103,20 +13104,6 @@ struct GLContext::Impl {
             framebufferReadbackYFlip);
     }
 
-    // Whether a reader turns the rows of a framebuffer object's image over
-    // (the image stores them top-first). The window coordinates of a read do
-    // not depend on the clip origin (GL 4.6 core sections 13.8 and 18.2), so
-    // the order is the image's. Under LOWER_LEFT the marks the writes that
-    // rendered into the image left (lowerLeftMarks) give it; under
-    // UPPER_LEFT the order the image's last writer recorded
-    // (recordedTopFirst): a draw that maps the origin in clip space stores and
-    // records its rows top-first, and the writers that keep window order
-    // under that origin record window order.
-    bool readsRowsTopFirst(bool lowerLeftMarks, bool recordedTopFirst) const {
-        return state == nullptr || state->clipOrigin() != GL_UPPER_LEFT
-            ? lowerLeftMarks
-            : recordedTopFirst;
-    }
 
     // GL_EXT_depth_bounds_test: whether the test applies to the fragments of
     // a draw issued now: it is enabled, primitives are rasterized, and the
@@ -18581,8 +18568,7 @@ struct GLContext::Impl {
                             useNativePath &&
                             (image.desc.internalFormat == GL_DEPTH24_STENCIL8 ||
                              image.desc.internalFormat == GL_DEPTH32F_STENCIL8) &&
-                            state != nullptr &&
-                            state->clipOrigin() != GL_UPPER_LEFT;
+                            state != nullptr;
                         for (NSUInteger layer = 0; layer < layers; ++layer) {
                             const std::uint8_t* layerBytes =
                                 bytes + layer * imageStride;
@@ -19084,8 +19070,7 @@ struct GLContext::Impl {
                     useNativePath &&
                     (image.desc.internalFormat == GL_DEPTH24_STENCIL8 ||
                      image.desc.internalFormat == GL_DEPTH32F_STENCIL8) &&
-                    state != nullptr &&
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                    state != nullptr;
                 for (NSUInteger layer = 0; layer < layers; ++layer) {
                     const auto* layerBytes = uploadBytes + static_cast<std::size_t>(layer * bytesPerImage);
                     std::vector<std::uint8_t> flippedLayerBytes;
@@ -32526,7 +32511,9 @@ struct GLContext::Impl {
                                               legacyLanes)) {
             return false;
         }
-        const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+        // A framebuffer object's rows are stored top-first under both clip
+        // origins (the window coordinates of the box do not depend on it).
+        const bool lowerLeft = true;
         const GLint storageMinY =
             lowerLeft ? (renderbuffer.height - maxY) : minY;
         void* metalTexture = linearRenderTargetViewForSRGBAttachment(
@@ -32790,13 +32777,13 @@ struct GLContext::Impl {
             canonicalizeFboStorageRGBAF(clearInternalFormat, textureColor);
             (void)packLegacyIntegerBaseStorageLanes(
                 clearInternalFormat, textureColor);
+            // The clear stores the level's rows top-first under both clip
+            // origins (the box rows below), and marks them so.
             setTextureLevelFramebufferYFlipped(
                 *texture,
                 resolved.level,
-                state->clipOrigin() == GL_LOWER_LEFT);
-            if (state->clipOrigin() == GL_LOWER_LEFT) {
-                texture->wasFramebufferRenderedTo = true;
-            }
+                true);
+            texture->wasFramebufferRenderedTo = true;
             // Defer readback-orientation marking until scissor state is
             // known below. Full-surface clears need only the framebuffer
             // readback marker above; only scissor clears need the
@@ -32983,7 +32970,7 @@ struct GLContext::Impl {
             // must unflip. Do not mark full-surface clears: DSA multisample
             // storage clears then overwrites the texture via ordinary draws,
             // and a sticky flip flag corrupts the final glGetTexImage.
-            if (clearScissorActive && state->clipOrigin() == GL_LOWER_LEFT) {
+            if (clearScissorActive) {
                 texture->wasViewportRenderedTo = true;
             }
             GLsizei scissorMinX = 0, scissorMaxX = sourceWidth;
@@ -33652,8 +33639,7 @@ struct GLContext::Impl {
                                 }
                             }
                             renderbuffer->colorShadowAuthoritative = true;
-                            renderbuffer->framebufferReadbackYFlip =
-                                state->clipOrigin() != GL_UPPER_LEFT;
+                            renderbuffer->framebufferReadbackYFlip = true;
                         } else {
                             renderbuffer->colorShadowAuthoritative = false;
                         }
@@ -33701,8 +33687,7 @@ struct GLContext::Impl {
                             renderbufferRgba[0], renderbufferRgba[1],
                             renderbufferRgba[2], renderbufferRgba[3]
                         };
-                        renderbuffer->framebufferReadbackYFlip =
-                            state->clipOrigin() != GL_UPPER_LEFT;
+                        renderbuffer->framebufferReadbackYFlip = true;
                         renderbuffer->colorShadowAuthoritative = false;
                         clearRenderbufferColorShadowCoverage(*renderbuffer);
                         return true;
@@ -33754,8 +33739,7 @@ struct GLContext::Impl {
                                 mipmapLevel:0
                                   withBytes:region.data()
                                 bytesPerRow:static_cast<NSUInteger>(regionWidth) * 4u];
-                    renderbuffer->framebufferReadbackYFlip =
-                        state->clipOrigin() != GL_UPPER_LEFT;
+                    renderbuffer->framebufferReadbackYFlip = true;
                     invalidateRenderbufferColorShadow(*renderbuffer);
                     recordCpuSideClear(
                         scissorNativeClearStart,
@@ -33794,7 +33778,8 @@ struct GLContext::Impl {
             const auto renderbufferCpuClearStart = clearSizing
                 ? glDrawProfileNow()
                 : GLDrawProfileTimePoint{};
-            const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+            // Top-first under both clip origins.
+            const bool lowerLeft = true;
             for (GLint glY = minY; glY < maxY; ++glY) {
                 const GLint storageY = lowerLeft ? (renderbuffer->height - 1 - glY) : glY;
                 for (GLint x = minX; x < maxX; ++x) {
@@ -34789,12 +34774,12 @@ struct GLContext::Impl {
                     // order the clear stores its own in, which it records.
                     (void)keepDepthStencilLevelRowOrder(
                         *texture, attachment.object, attachment.level,
-                        state->clipOrigin() != GL_UPPER_LEFT,
+                        true,
                         "scissored-clear");
                     (void)primeDepthStencilShadowFromMetal(
                         *texture, attachment.level);
                 }
-                const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+                const bool lowerLeft = true;   // top-first under both origins
                 for (GLsizei layerIndex = firstLayer;
                      layerIndex < lastLayer; ++layerIndex) {
                     for (GLint glY = minY; glY < maxY; ++glY) {
@@ -34937,8 +34922,7 @@ struct GLContext::Impl {
             if (!clearScissorActive &&
                 frameGraph->clearLayeredTextureDepth(renderbuffer->metalTexture, 0, depth)) {
                 renderbuffer->wasMetalDepthRendered = true;
-                renderbuffer->framebufferReadbackYFlip =
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                renderbuffer->framebufferReadbackYFlip = true;
                 metalClearApplied = true;
                 if (metalTex.sampleCount <= 1) {
                     return true;
@@ -34954,8 +34938,7 @@ struct GLContext::Impl {
             if (mirrorDepthRenderbufferRegionToMetal(
                     *renderbuffer, minX, minY, regionWidth, regionHeight,
                     region.data())) {
-                renderbuffer->framebufferReadbackYFlip =
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                renderbuffer->framebufferReadbackYFlip = true;
                 return true;
             }
         }
@@ -34994,8 +34977,7 @@ struct GLContext::Impl {
                 *renderbuffer, minX, minY, regionWidth, regionHeight,
                 region.data());
         if (mirroredDepth) {
-            renderbuffer->framebufferReadbackYFlip =
-                state->clipOrigin() != GL_UPPER_LEFT;
+            renderbuffer->framebufferReadbackYFlip = true;
         }
         if (!mirroredDepth) {
             renderbuffer->wasMetalDepthRendered = false;
@@ -35094,12 +35076,12 @@ struct GLContext::Impl {
                     // order the clear stores its own in, which it records.
                     (void)keepDepthStencilLevelRowOrder(
                         *texture, attachment.object, attachment.level,
-                        state->clipOrigin() != GL_UPPER_LEFT,
+                        true,
                         "scissored-clear");
                     (void)primeDepthStencilShadowFromMetal(
                         *texture, attachment.level);
                 }
-                const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+                const bool lowerLeft = true;   // top-first under both origins
                 const std::uint8_t stencil =
                     static_cast<std::uint8_t>(value & 0xff);
                 for (GLsizei layerIndex = firstLayer;
@@ -35374,8 +35356,6 @@ struct GLContext::Impl {
         NSUInteger metalMipLevel = 0;
         NSUInteger metalSlice = 0;
         bool sourceNeedsFboYFlip = true;
-        // The row order the source's last writer recorded (readsRowsTopFirst).
-        bool sourceRecordedTopFirst = true;
         GLenum sourceInternalFormat = 0;
         auto framebufferReadbackFlipHeight =
             [&](GLsizei attachmentHeight) -> GLsizei {
@@ -35468,8 +35448,6 @@ struct GLContext::Impl {
                        texture->wasViewportRenderedTo)
                     : (texture->wasFramebufferRenderedTo ||
                        texture->wasViewportRenderedTo);
-            sourceRecordedTopFirst = textureLevelRowsFramebufferYFlipped(
-                *texture, resolved.level, resolved.layer);
             // If no Metal texture, try CPU shadow
             const bool hasLazyCanonicalClearShadow =
                 texture->colorShadowAuthoritative &&
@@ -35543,8 +35521,7 @@ struct GLContext::Impl {
                 }
                 if (shadowImage->rgba8.empty()) return false;
                 const std::uint8_t* source = shadowImage->rgba8.data();
-                const bool yFlipCpuReadback = readsRowsTopFirst(
-                    sourceNeedsFboYFlip, sourceRecordedTopFirst);
+                const bool yFlipCpuReadback = sourceNeedsFboYFlip;
                 const GLsizei yFlipHeight =
                     framebufferReadbackFlipHeight(sourceHeight);
                 auto* out = static_cast<std::uint8_t*>(pixels);
@@ -35582,9 +35559,7 @@ struct GLContext::Impl {
                 metalTex = (__bridge id<MTLTexture>)rb->metalTexture;
             }
             sourceNeedsFboYFlip = rb->framebufferReadbackYFlip;
-            sourceRecordedTopFirst = rb->framebufferReadbackYFlip;
-            const bool yFlipCpuReadback = readsRowsTopFirst(
-                sourceNeedsFboYFlip, sourceRecordedTopFirst);
+            const bool yFlipCpuReadback = sourceNeedsFboYFlip;
             const GLsizei yFlipHeight =
                 framebufferReadbackFlipHeight(sourceHeight);
             const bool preferRenderbufferShadow =
@@ -35741,8 +35716,7 @@ struct GLContext::Impl {
             }
         }
 
-        const bool yFlipReadback = readsRowsTopFirst(
-            sourceNeedsFboYFlip, sourceRecordedTopFirst);
+        const bool yFlipReadback = sourceNeedsFboYFlip;
         const GLsizei yFlipHeight =
             framebufferReadbackFlipHeight(sourceHeight);
         if (readTex.pixelFormat == MTLPixelFormatR8Unorm) {
@@ -36931,9 +36905,7 @@ struct GLContext::Impl {
             if (renderbuffer->metalTexture != nullptr &&
                 renderbuffer->wasMetalDepthRendered) {
                 id<MTLTexture> metalTex = (__bridge id<MTLTexture>)renderbuffer->metalTexture;
-                const bool yFlipDepthReadback = readsRowsTopFirst(
-                    renderbuffer->framebufferReadbackYFlip,
-                    renderbuffer->framebufferReadbackYFlip);
+                const bool yFlipDepthReadback = renderbuffer->framebufferReadbackYFlip;
                 if (readDepthFromMetalTexture(metalTex, /*mipLevel*/0, /*sourceSlice*/0,
                                               x, y, width, height, pixels,
                                               yFlipDepthReadback,
@@ -37057,16 +37029,9 @@ struct GLContext::Impl {
                 // Pixel transfers use lower-left window coordinates even
                 // under UPPER_LEFT clip control. Pure single-sample stencil
                 // uploads/scissors use the canonical Metal top-left storage.
-                // The packed and multisample paths read the rows in the
-                // order the renderbuffer's last writer recorded under
-                // UPPER_LEFT (readsRowsTopFirst), top-first under LOWER_LEFT.
-                const bool pureSingleSampleStencil =
-                    metalTex.pixelFormat == MTLPixelFormatStencil8 &&
-                    metalTex.sampleCount == 1;
-                const bool yFlipStencilReadback =
-                    pureSingleSampleStencil ||
-                    readsRowsTopFirst(
-                        true, renderbuffer->framebufferReadbackYFlip);
+                // The packed and multisample paths read the rows top-first
+                // too: every writer stores them so under both origins.
+                const bool yFlipStencilReadback = true;
                 if (readStencilFromMetalTexture(metalTex, /*mipLevel*/0,
                                                 /*sourceSlice*/0,
                                                 x, y, width, height, pixels,
@@ -37390,7 +37355,7 @@ struct GLContext::Impl {
                              static_cast<std::size_t>(minX)) * 4u,
                         static_cast<std::size_t>(regionWidth) * 4u);
         }
-        const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+        const bool lowerLeft = true;   // top-first under both origins
         if (!frameGraph->writeMultisampleColorRegion(
                 renderbuffer.metalTexture, 0u, minX, minY,
                 regionWidth, regionHeight, region.data(), lowerLeft)) {
@@ -37429,7 +37394,7 @@ struct GLContext::Impl {
         if (renderbuffer.rgba8.size() < imageBytes) {
             return false;
         }
-        const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+        const bool lowerLeft = true;   // top-first under both origins
         const bool copyRowsFlipped =
             renderbuffer.framebufferReadbackYFlip && lowerLeft;
         std::vector<std::uint8_t> image(imageBytes);
@@ -37489,10 +37454,10 @@ struct GLContext::Impl {
         }
         const GLsizei regionWidth = maxX - minX;
         const GLsizei regionHeight = maxY - minY;
-        // The CPU copy stores window row y at row height - 1 - y under the
-        // lower-left clip origin and at row y under the upper-left one (the
-        // write above); the Metal rows follow the same order.
-        const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+        // The CPU copy stores window row y at row height - 1 - y under both
+        // clip origins (the write above); the Metal rows follow the same
+        // order.
+        const bool lowerLeft = true;
         std::vector<std::uint8_t> region(
             static_cast<std::size_t>(regionWidth) *
             static_cast<std::size_t>(regionHeight) * 4u);
@@ -37634,13 +37599,12 @@ struct GLContext::Impl {
             dest = level->second.rgba8.data();
             destWidth = sourceWidth;
             destHeight = sourceHeight;
+            // Stored top-first under both clip origins (the rows below).
             setTextureLevelFramebufferYFlipped(
                 *writableTexture,
                 writableLevel,
-                state->clipOrigin() == GL_LOWER_LEFT);
-            if (state->clipOrigin() == GL_LOWER_LEFT) {
-                writableTexture->wasFramebufferRenderedTo = true;
-            }
+                true);
+            writableTexture->wasFramebufferRenderedTo = true;
         } else if (attachment.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
             GLRenderbufferObject* renderbuffer = objects->renderbuffers().get(attachment.object);
             if (renderbuffer == nullptr || !renderbuffer->storageDefined || !isColorFormat(renderbuffer->internalFormat)) {
@@ -37691,8 +37655,7 @@ struct GLContext::Impl {
                                 mipmapLevel:0
                                   withBytes:flipped.data()
                                 bytesPerRow:static_cast<NSUInteger>(width) * 4u];
-                    renderbuffer->framebufferReadbackYFlip =
-                        state->clipOrigin() != GL_UPPER_LEFT;
+                    renderbuffer->framebufferReadbackYFlip = true;
                     invalidateRenderbufferColorShadow(*renderbuffer);
                     return true;
                 }
@@ -37891,8 +37854,7 @@ struct GLContext::Impl {
                 if (dstX < 0 || dstY < 0 || dstX >= destWidth || dstY >= destHeight) {
                     continue;
                 }
-                const GLint storageY = state->clipOrigin() == GL_UPPER_LEFT
-                    ? dstY : (destHeight - 1 - dstY);
+                const GLint storageY = destHeight - 1 - dstY;
                 const std::size_t srcOffset = static_cast<std::size_t>(row * width + col) * 4u;
                 const std::size_t dstOffset =
                     ((static_cast<std::size_t>(destLayer) * static_cast<std::size_t>(destHeight)
@@ -38015,11 +37977,11 @@ struct GLContext::Impl {
                 // the write stores its own in, which it records.
                 (void)keepDepthStencilLevelRowOrder(
                     *texture, attachment.object, attachment.level,
-                    state->clipOrigin() != GL_UPPER_LEFT, "pixel-write");
+                    true, "pixel-write");
                 (void)primeDepthStencilShadowFromMetal(
                     *texture, attachment.level);
             }
-            const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+            const bool lowerLeft = true;   // top-first under both origins
             for (GLsizei row = 0; row < height; ++row) {
                 for (GLsizei col = 0; col < width; ++col) {
                     const GLint dstX = x + col;
@@ -38063,8 +38025,7 @@ struct GLContext::Impl {
             if (renderbuffer->depth32.empty() &&
                 mirrorDepthRenderbufferRegionToMetal(
                     *renderbuffer, x, y, width, height, pixels)) {
-                renderbuffer->framebufferReadbackYFlip =
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                renderbuffer->framebufferReadbackYFlip = true;
                 return true;
             }
             if (renderbuffer->depth32.empty()) {
@@ -38088,8 +38049,7 @@ struct GLContext::Impl {
                 mirrorDepthRenderbufferToMultisampleMetal(*renderbuffer, x, y,
                                                           width, height);
             if (mirroredDepth) {
-                renderbuffer->framebufferReadbackYFlip =
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                renderbuffer->framebufferReadbackYFlip = true;
             }
             if (!mirroredDepth) {
                 renderbuffer->wasMetalDepthRendered = false;
@@ -38131,11 +38091,11 @@ struct GLContext::Impl {
                 // the write stores its own in, which it records.
                 (void)keepDepthStencilLevelRowOrder(
                     *texture, attachment.object, attachment.level,
-                    state->clipOrigin() != GL_UPPER_LEFT, "pixel-write");
+                    true, "pixel-write");
                 (void)primeDepthStencilShadowFromMetal(
                     *texture, attachment.level);
             }
-            const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+            const bool lowerLeft = true;   // top-first under both origins
             for (GLsizei row = 0; row < height; ++row) {
                 for (GLsizei col = 0; col < width; ++col) {
                     const GLint dstX = x + col;
@@ -38210,8 +38170,7 @@ struct GLContext::Impl {
                                                             width, height)) {
                 // The Metal image of the multisample renderbuffer now holds
                 // the CPU copy's values; the readers take it.
-                renderbuffer->framebufferReadbackYFlip =
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                renderbuffer->framebufferReadbackYFlip = true;
                 return true;
             }
             renderbuffer->wasMetalStencilRendered =
@@ -39784,13 +39743,10 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                      (isDepthFormat(levelFormat) || isStencilFormat(levelFormat)))
                         ? textureLevelRowsFramebufferYFlipped(
                               *texture, resolved.level, resolved.layer)
-                        : readsRowsTopFirst(
-                              view.textureObject->wasFramebufferRenderedTo ||
-                                  view.textureObject->wasViewportRenderedTo ||
-                                  texture->wasFramebufferRenderedTo ||
-                                  texture->wasViewportRenderedTo,
-                              textureLevelRowsFramebufferYFlipped(
-                                  *texture, resolved.level, resolved.layer));
+                        : (view.textureObject->wasFramebufferRenderedTo ||
+                           view.textureObject->wasViewportRenderedTo ||
+                           texture->wasFramebufferRenderedTo ||
+                           texture->wasViewportRenderedTo);
                 return view;
             }
             if (attachment.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
@@ -39805,9 +39761,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 view.renderbufferObject = renderbuffer;
                 view.width = renderbuffer->width;
                 view.height = renderbuffer->height;
-                view.yFlip = readsRowsTopFirst(
-                    renderbuffer->framebufferReadbackYFlip,
-                    renderbuffer->framebufferReadbackYFlip);
+                view.yFlip = renderbuffer->framebufferReadbackYFlip;
                 return view;
             }
             return view;
@@ -40044,7 +39998,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 writeWindow.width == dstView.width &&
                 writeWindow.height == dstView.height;
             const bool rowsFlipped = dstView.textureObject != nullptr
-                ? state->clipOrigin() != GL_UPPER_LEFT
+                ? true
                 : dstView.yFlip;
             const GLint metalY = wholeImage || !rowsFlipped
                 ? writeWindow.y
@@ -40645,13 +40599,13 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                     maybeDropStaleDepth32FRgba8ShadowForAttachment(
                         *dstView.textureObject, attachment);
                 }
-                if (state->clipOrigin() != GL_UPPER_LEFT) {
-                    dstView.textureObject->wasFramebufferRenderedTo = true;
-                }
+                // The destination stores its rows top-first under both clip
+                // origins, and is marked so.
+                dstView.textureObject->wasFramebufferRenderedTo = true;
                 setTextureLevelFramebufferYFlipped(
                     *dstView.textureObject,
                     static_cast<GLint>(dstView.level),
-                    state->clipOrigin() != GL_UPPER_LEFT);
+                    true);
                 dstView.textureObject->swizzleDirty = true;
             }
             if (dstView.renderbufferObject != nullptr) {
@@ -40708,7 +40662,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             // destination).
             const bool resolvedRowsFlipped =
                 dstView.textureObject != nullptr
-                    ? state->clipOrigin() != GL_UPPER_LEFT
+                    ? true
                     : srcView.yFlip;
             const bool yFlipCompatible =
                 srcView.yFlip == resolvedRowsFlipped ||
@@ -40768,7 +40722,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 // 18.3.1), as with the float resolve below, which copies the
                 // rows as they are and is taken only when the orders agree.
                 const bool dstRowsFlipped = dstView.textureObject != nullptr
-                    ? state->clipOrigin() != GL_UPPER_LEFT
+                    ? true
                     : srcView.yFlip;
                 if (!encodeIntegerMsaaColorSample0Resolve(
                         cmd,
@@ -40923,7 +40877,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             // own otherwise.
             const bool dstRowsFlipped =
                 dstView.textureObject != nullptr
-                    ? state->clipOrigin() != GL_UPPER_LEFT
+                    ? true
                     : (wholeDestination ? srcView.yFlip : dstView.yFlip);
             const GLint srcCopyX =
                 srcX + static_cast<GLint>(writeWindow.srcOffsetX);
@@ -41221,7 +41175,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             // own otherwise.
             const bool dstRowsFlipped =
                 dstView.textureObject != nullptr || sendDestinationCopy
-                    ? state->clipOrigin() != GL_UPPER_LEFT
+                    ? true
                     : (wholeDestination ? srcView.yFlip : dstView.yFlip);
             const GLint srcCopyX =
                 srcX + static_cast<GLint>(writeWindow.srcOffsetX);
@@ -41581,7 +41535,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                         (void)keepDepthStencilLevelRowOrder(
                             *resolvedDst.storageTexture,
                             resolvedDst.storageName, resolvedDst.level,
-                            state->clipOrigin() != GL_UPPER_LEFT, "blit");
+                            true, "blit");
                     }
                 }
             }
@@ -41966,7 +41920,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             // (GL 4.6 core sections 9.5 and 18.3.1). Multisample images have
             // no upload path, so only single-sample copies reverse.
             const bool dstRowsFlipped = dstView.textureObject != nullptr
-                ? state->clipOrigin() != GL_UPPER_LEFT
+                ? true
                 : dstView.yFlip;
             const bool reverseRows = srcView.yFlip != dstRowsFlipped &&
                 srcView.texture.sampleCount == 1;
@@ -42785,8 +42739,6 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         // wasViewportRenderedTo marker still honored for routed GS/cull
         // producers.
         bool sourceNeedsFboYFlip = true;  // renderbuffers default to FBO-produced
-        // The row order the source's last writer recorded (readsRowsTopFirst).
-        bool sourceRecordedTopFirst = true;
         GLenum sourceInternalFormat = 0;
         auto framebufferReadbackFlipHeight =
             [&](GLsizei attachmentHeight) -> GLsizei {
@@ -42815,7 +42767,6 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             sourceInternalFormat = rb->internalFormat;
             sourceStorageInternalFormat = rb->internalFormat;
             sourceNeedsFboYFlip = rb->framebufferReadbackYFlip;
-            sourceRecordedTopFirst = rb->framebufferReadbackYFlip;
             if (rb->colorShadowAuthoritative &&
                 rb->nativeBpp > 0 &&
                 !rb->nativeData.empty()) {
@@ -42979,8 +42930,6 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                        tex->wasViewportRenderedTo)
                     : (tex->wasFramebufferRenderedTo ||
                        tex->wasViewportRenderedTo);
-            sourceRecordedTopFirst = textureLevelRowsFramebufferYFlipped(
-                *tex, resolved.level, resolved.layer);
         } else {
             return false;
         }
@@ -43398,8 +43347,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         // ordinary draw/clear producers, while still honoring the legacy
         // viewport marker for routed GS/cull producers. glGetTexImage
         // remains governed only by wasViewportRenderedTo.
-        const bool yFlipNativeReadback = readsRowsTopFirst(
-            sourceNeedsFboYFlip, sourceRecordedTopFirst);
+        const bool yFlipNativeReadback = sourceNeedsFboYFlip;
         const GLsizei yFlipHeight =
             framebufferReadbackFlipHeight(sourceHeight);
         for (GLsizei row = 0; row < height; ++row) {

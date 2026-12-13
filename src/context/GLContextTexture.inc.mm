@@ -4056,11 +4056,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                 bufSize,
                 impl_->state->pixelStore(),
                 pixels,
-                impl_->readsRowsTopFirst(
-                    obj->wasFramebufferRenderedTo ||
-                        obj->wasViewportRenderedTo,
-                    textureLevelRowsFramebufferYFlipped(
-                        *obj, level, requestedCubeFaceIndex)))) {
+                (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo))) {
             impl_->drainPendingGpuProducers({
                 {Impl::GpuResourceAccess::Kind::Texture,
                  texture,
@@ -4161,11 +4157,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                                              bufSize,
                                              impl_->state->pixelStore(),
                                              pixels,
-                                             impl_->readsRowsTopFirst(
-                                                 obj->wasFramebufferRenderedTo ||
-                                                     obj->wasViewportRenderedTo,
-                                                 textureLevelRowsFramebufferYFlipped(
-                                                     *obj, level, requestedCubeFaceIndex)))) {
+                                             (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo))) {
                 impl_->drainPendingGpuProducers({
                     {Impl::GpuResourceAccess::Kind::Texture,
                      texture,
@@ -4194,11 +4186,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                                          bufSize,
                                          impl_->state->pixelStore(),
                                          pixels,
-                                         impl_->readsRowsTopFirst(
-                                             obj->wasFramebufferRenderedTo ||
-                                                 obj->wasViewportRenderedTo,
-                                             textureLevelRowsFramebufferYFlipped(
-                                                 *obj, level, requestedCubeFaceIndex)))) {
+                                         (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo))) {
             impl_->drainPendingGpuProducers({
                 {Impl::GpuResourceAccess::Kind::Texture,
                  texture,
@@ -4229,10 +4217,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                                          bufSize,
                                          impl_->state->pixelStore(),
                                          pixels,
-                                         impl_->readsRowsTopFirst(
-                                             true,
-                                             textureLevelRowsFramebufferYFlipped(
-                                                 *obj, level, requestedCubeFaceIndex)))) {
+                                         true)) {
             impl_->drainPendingGpuProducers({
                 {Impl::GpuResourceAccess::Kind::Texture,
                  texture,
@@ -4328,11 +4313,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                                              bufSize,
                                              impl_->state->pixelStore(),
                                              pixels,
-                                             impl_->readsRowsTopFirst(
-                                                 obj->wasFramebufferRenderedTo ||
-                                                     obj->wasViewportRenderedTo,
-                                                 textureLevelRowsFramebufferYFlipped(
-                                                     *obj, level, requestedCubeFaceIndex)))) {
+                                             (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo))) {
                 impl_->drainPendingGpuProducers({
                     {Impl::GpuResourceAccess::Kind::Texture,
                      texture,
@@ -5329,9 +5310,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
             // glReadPixels of the very same attachment. Measured with
             // docs/CTS-RECONCILE-20260825/lane1-repro-readback-orientation.cpp.
             const bool yFlipReadbackPT =
-                impl_->readsRowsTopFirst(
-                    obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo,
-                    textureLevelRowsFramebufferYFlipped(*obj, level, requestedCubeFaceIndex));
+                (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo);
             for (NSUInteger slice = 0; slice < numSlices; ++slice) {
                 const std::uint8_t* sliceRaw = raw.data() + slice * srcSliceBytesPT;
                 std::uint8_t* destSlice = destBasePT + slice * dstSliceBytesAlignedPT;
@@ -5514,9 +5493,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
     // ORIENTATION PARITY (lane 1): same predicate as glReadPixels and
     // glGetTextureSubImage -- see the plain-transfer path above.
     const bool yFlipReadback =
-        impl_->readsRowsTopFirst(
-            obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo,
-            textureLevelRowsFramebufferYFlipped(*obj, level, requestedCubeFaceIndex));
+        (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo);
     const GLenum readbackInternalFormat = [&]() -> GLenum {
         const auto levelIt = obj->levels.find(level);
         if (levelIt != obj->levels.end() && levelIt->second.defined) {

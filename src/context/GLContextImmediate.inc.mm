@@ -3474,8 +3474,10 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
         // takes them below, keep one row order in each level.
         const bool stencilQuad =
             info.kind == Kind::Stencil || info.kind == Kind::DepthStencil;
+        // The quad stores its rows top-first under both clip origins
+        // (encodePixelRectangleDraw: its corners are window coordinates).
         impl_->keepDrawFramebufferDepthStencilRowOrder(
-            state.clipOrigin != GL_UPPER_LEFT,
+            true,
             stencilQuad
                 ? (info.kind == Kind::DepthStencil && state.depthWriteMask)
                 : (state.depthTestEnabled && state.depthWriteMask),
@@ -3512,21 +3514,21 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
         }
     } else {
         impl_->markBoundDrawFramebufferWrites(
-            0, depthWritten, stencilWritten,
-            state.clipOrigin != GL_UPPER_LEFT);
+            0, depthWritten, stencilWritten, true);
         if (!stencilKind) {
             // A framebuffer write leaves an image's rows in render order:
-            // under a LOWER_LEFT clip origin window row 0 is the last row of
-            // the Metal texture. Each colour image the quad drew records that
-            // order (the level and its texture, or the renderbuffer), as the
-            // other framebuffer writes do, so that sampling, GetTexImage and
-            // ReadPixels take its rows the right way up. A texture level
-            // written on the GPU holds its texels in the Metal texture alone,
+            // window row 0 is the last row of the Metal texture, under both
+            // clip origins (the quad's corners are window coordinates). Each
+            // colour image the quad drew records that order (the level and
+            // its texture, or the renderbuffer), as the other framebuffer
+            // writes do, so that sampling, GetTexImage and ReadPixels take
+            // its rows the right way up. A texture level written on the GPU
+            // holds its texels in the Metal texture alone,
             // while GenerateMipmap, partial uploads and the CPU drawing routes
             // read and write the level's CPU copies: those are read back from
             // the texture here, so that a later command finds what the quad
             // drew (GL 4.6 compatibility section 18.1; core section 2.1).
-            const bool lowerLeft = state.clipOrigin != GL_UPPER_LEFT;
+            const bool lowerLeft = true;
             static const bool tracePixelRectangle =
                 appglEnvEnabledDefaultOff("APPGL_TRACE_PIXEL_RECT");
             std::vector<std::pair<GLTextureObject*, GLuint>> drawnTextures;
@@ -11592,7 +11594,11 @@ void GLContext::endImmediate() {
         if (fbo == nullptr) {
             return false;
         }
-        const bool lowerLeft = impl_->state->clipOrigin() != GL_UPPER_LEFT;
+        // The copy keeps a framebuffer object's rows in the order the GPU
+        // draw stores them, top-first under both clip origins (the vertex
+        // function takes UPPER_LEFT as yd's sign; the window coordinates
+        // above carry it), and marks them so.
+        const bool lowerLeft = true;
         bool painted = false;
         for (GLenum drawBuffer : fbo->drawBuffers) {
             if (drawBuffer == GL_NONE) {
@@ -12394,8 +12400,10 @@ void GLContext::endImmediate() {
     // recorded for it.
     bool encodedNothing = false;
     info.encodedNothingOut = &encodedNothing;
+    // The encoder stores the rows of every target top-first under both clip
+    // origins (encodeImmediateModeDrawPass), and the draw is marked so.
     impl_->keepDrawFramebufferDepthStencilRowOrder(
-        info.clipOrigin != GL_UPPER_LEFT,
+        true,
         Impl::drawStateWritesDepth(info),
         Impl::drawStateWritesStencil(info),
         "fixed-function-draw");
@@ -12408,7 +12416,7 @@ void GLContext::endImmediate() {
             0,
             info.depthTestEnabled && info.depthWriteMask,
             info.stencilTestEnabled,
-            info.clipOrigin != GL_UPPER_LEFT);
+            true);
         // The encoder wrote draw buffer 0's target, draw buffer 1's when it
         // is set, and every other draw buffer's unless the colour logical
         // operation is enabled: their rows run as glClear leaves them.
@@ -15865,8 +15873,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             return false;
         }
         info.encodedNothingOut = &batchEncodedNothing;
+        // Stored top-first under both clip origins, as the Begin/End draws.
         impl_->keepDrawFramebufferDepthStencilRowOrder(
-            impl_->state->clipOrigin() != GL_UPPER_LEFT,
+            true,
             Impl::drawStateWritesDepth(info),
             Impl::drawStateWritesStencil(info),
             "fixed-function-draw");
@@ -16438,7 +16447,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	            // mirror above still operates on its pre-draw shadow.
 	            return false;
 	        }
-	        const bool lowerLeft = impl_->state->clipOrigin() != GL_UPPER_LEFT;
+	        // Top-first under both clip origins, as the GPU draw stores them.
+	        const bool lowerLeft = true;
 	        bool painted = false;
         for (GLenum drawBuffer : fbo->drawBuffers) {
             if (drawBuffer == GL_NONE) {
@@ -16719,7 +16729,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             impl_->state->isEnabled(GL_DEPTH_TEST) &&
                 impl_->state->depthState().writeMask != GL_FALSE,
             impl_->state->isEnabled(GL_STENCIL_TEST),
-            impl_->state->clipOrigin() != GL_UPPER_LEFT);
+            true);
         // The encoder wrote draw buffer 0's target, draw buffer 1's when it
         // is set, and every other draw buffer's unless the colour logical
         // operation is enabled, if any batch held a vertex: their rows run
