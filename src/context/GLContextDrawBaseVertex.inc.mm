@@ -996,6 +996,41 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     program = pipelineVertexContainer;
     programName = pipelineVertexContainerName;
 
+    // GL 4.6 section 13.7: the primitives of a program whose vertex shader
+    // writes cull distances are culled on the CPU, as in glDrawElements
+    // (emulateVsCullPrepass), from the vertices the draw reads: its
+    // elements with the base vertex added (section 10.4). The primitive
+    // counters were credited above.
+    if (program != nullptr && program->needsCullDistancePrepass &&
+        program->hasTranslatedPipeline && count > 0 &&
+        effectivePtr != nullptr &&
+        (mode == GL_POINTS || mode == GL_LINES || mode == GL_TRIANGLES ||
+         mode == GL_LINE_STRIP || mode == GL_LINE_LOOP ||
+         mode == GL_TRIANGLE_STRIP || mode == GL_TRIANGLE_FAN)) {
+        std::vector<std::uint32_t> cullElements;
+        if (appglBuildBaseVertexRebasedIndices(effectivePtr, effectiveType,
+                                               count, basevertex,
+                                               cullElements)) {
+            std::vector<std::uint32_t> filteredIdx;
+            std::string cullDiag;
+            const bool prepassOk = appgl::emulateVsCullPrepass(
+                *program, *vao, *impl_->objects, *impl_->state,
+                mode, count, /*first=*/0, cullElements.data(),
+                /*instanceCount=*/1, /*baseInstance=*/0,
+                filteredIdx, &cullDiag);
+            if (prepassOk) {
+                if (filteredIdx.empty() ||
+                    impl_->dispatchCullFilteredDraw(
+                        *program, *vao, programName, mode, filteredIdx)) {
+                    return true;
+                }
+            } else if (!cullDiag.empty()) {
+                APPGL_LOG(SHADER, @"drawElementsBaseVertex cull-prepass: %s",
+                          cullDiag.c_str());
+            }
+        }
+    }
+
     if (program != nullptr && program->hasTranslatedPipeline) {
         if (vao->attributes.empty()) {
             reportTranslatedFallbackOnce(program, programName,
