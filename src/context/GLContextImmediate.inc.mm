@@ -5184,6 +5184,13 @@ bool GLContext::drawPixelsCompat(GLsizei width,
                                 impl_->defaultFramebufferDepth32.data() + srcOffset,
                                 static_cast<std::size_t>(uploadWidth) * sizeof(GLfloat));
                 }
+                // A glClear of the default framebuffer is held until the
+                // next draw encodes it (encodePendingWork); the box is
+                // written after it, as the colour box below and the pixel
+                // route are, or the held clear lands on top of the box and
+                // the draws that follow test the cleared depth.
+                impl_->ensureDefaultDrawableForViewportExtent();
+                impl_->encodePendingWork();
                 (void)impl_->frameGraph->writeDefaultDepthStencilRegion(
                     minX, minY, uploadWidth, uploadHeight,
                     depthUpload.data(), true, 0, false);
@@ -6353,6 +6360,10 @@ bool GLContext::copyPixelsCompat(GLint x,
                 }
             }
             if (!copyStencil || uniformStencil) {
+                // After the held clear (encodePendingWork), as DrawPixels'
+                // box is written.
+                impl_->ensureDefaultDrawableForViewportExtent();
+                impl_->encodePendingWork();
                 (void)impl_->frameGraph->writeDefaultDepthStencilRegion(
                     minX, minY, uploadWidth, uploadHeight,
                     copyDepth ? depthUpload.data() : nullptr,
@@ -6510,6 +6521,10 @@ bool GLContext::copyPixelsCompat(GLint x,
                 }
             }
             if (uniformStencil) {
+                // After the held clear (encodePendingWork), as DrawPixels'
+                // box is written.
+                impl_->ensureDefaultDrawableForViewportExtent();
+                impl_->encodePendingWork();
                 (void)impl_->frameGraph->writeDefaultDepthStencilRegion(
                     minX, minY, uploadWidth, uploadHeight,
                     nullptr, false, stencilValue, true);
