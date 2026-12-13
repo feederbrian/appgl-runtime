@@ -39483,6 +39483,14 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                                     }
                                 }
                             }
+                            // A glClear of the default framebuffer is held
+                            // until the next draw encodes it
+                            // (encodePendingWork): the box is written after
+                            // it, or the held clear lands on top of the box
+                            // and the draws that follow test the cleared
+                            // values.
+                            ensureDefaultDrawableForViewportExtent();
+                            encodePendingWork();
                             if (!copyStencil || uniformStencil) {
                                 (void)frameGraph->writeDefaultDepthStencilRegion(
                                     minX, minY, uploadWidth, uploadHeight,
