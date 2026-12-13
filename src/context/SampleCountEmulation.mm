@@ -139,15 +139,17 @@ StoragePlan planStorage(std::int32_t requested,
         plan.layers = 1;
         return plan;
     }
-    // Six samples, while the option offers counts above the device's: a
-    // request of five or six is stored as exactly six, two slices of four
-    // samples, the second holding GL samples 4 and 5 in its first two (GL
-    // 4.6 core sections 8.8 and 9.2.4: six is then the next larger supported
-    // count). Requests of seven and eight keep eight, on a device that
-    // stores eight too.
+    // Six samples, while the option offers counts above the device's: on a
+    // device that stores four, a request of five or six is stored as
+    // exactly six, two slices of four samples, the second holding GL
+    // samples 4 and 5 in its first two (GL 4.6 core sections 8.8 and 9.2.4:
+    // six is then the next larger supported count). A device that stores
+    // eight stores such a request natively as eight, the next count it
+    // supports, an image every route serves as it is (image units
+    // included). Requests of seven and eight keep eight.
     if ((requested == 5 || requested == 6) &&
         offeredMaxSamples > deviceMaxSamples && deviceMaxSamples >= 4 &&
-        samplePattern(6, 4) != nullptr) {
+        deviceMaxSamples < 8 && samplePattern(6, 4) != nullptr) {
         plan.samples = 6;
         plan.hostSamples = 4;
         plan.layers = 2;
