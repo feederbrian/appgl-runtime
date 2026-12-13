@@ -53594,16 +53594,15 @@ void GLContext::Impl::flushPendingImageWritesForStage(
             }
             continue;
         }
-        // Bound the coord to the texture extent. Defensive — shaders
-        // that compute out-of-range coords spec-wise no-op the store.
-        if (pw.coord[0] < 0) continue;
+        // A store to a texel, layer or face the image does not have is
+        // invalid and has no effect (GL 4.6 section 8.26): one with a
+        // negative coordinate is dropped here, one past the image's extent
+        // below. The coordinate components a store's image type does not
+        // use are zero.
+        if (pw.coord[0] < 0 || pw.coord[1] < 0 || pw.coord[2] < 0) continue;
         NSUInteger writeX = static_cast<NSUInteger>(pw.coord[0]);
-        NSUInteger writeY = pw.coord[1] >= 0
-            ? static_cast<NSUInteger>(pw.coord[1])
-            : 0;
-        NSUInteger writeZ = pw.coord[2] >= 0
-            ? static_cast<NSUInteger>(pw.coord[2])
-            : 0;
+        NSUInteger writeY = static_cast<NSUInteger>(pw.coord[1]);
+        NSUInteger writeZ = static_cast<NSUInteger>(pw.coord[2]);
         NSUInteger sliceLayer = 0;
         bool writeAs3D = false;
         bool writeWithSlice = false;
