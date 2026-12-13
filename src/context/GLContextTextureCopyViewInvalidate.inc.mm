@@ -1867,6 +1867,13 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         return true;
     };
     if (dstTex) {
+        // Copied blocks are the image of a compressed level that held none:
+        // a texture whose images hold blocks or nothing samples them from a
+        // Metal texture of the format's block pixel format, which takes them
+        // in place below.
+        if (copyBlocks && dstIsCompressed) {
+            (void)impl_->adoptCompressedBlockStorage(*dstTex, writtenTextureName);
+        }
         // Rows above were written in the destination's own declared
         // orientation; inheriting the source's flag would re-mirror them.
         setTextureLevelFramebufferYFlipped(

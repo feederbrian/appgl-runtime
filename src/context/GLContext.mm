@@ -19199,6 +19199,198 @@ struct GLContext::Impl {
         return true;
     }
 
+    // A level of a compressed format that TexStorage* or a TexImage* with no
+    // pixels made holds no image until a writer stores one
+    // (GLTextureImageLevel::rowsOrderFree), and the Metal texture those
+    // calls make for it is a placeholder of 8-bit RGBA texels. The blocks
+    // CompressedTexSubImage* or CopyImageSubData store in such a level are
+    // its image (GL 4.6 core sections 8.7 and 18.3), and they are sampled
+    // from a Metal texture of the format's block pixel format, the storage
+    // CompressedTexImage* makes. While every image of the texture holds
+    // blocks or nothing, the texture takes such a Metal texture, of the
+    // shape it has, holding the blocks each level keeps; the levels drop
+    // their placeholder texels, as the levels of a compressed upload hold
+    // none. A format the device has no block pixel format for is not in
+    // the format table and keeps the texture it has. Returns true when the
+    // texture's Metal texture has the block pixel format afterwards.
+    bool adoptCompressedBlockStorage(GLTextureObject& object, GLuint texName) {
+        if (device == nil || capabilities == nullptr ||
+            object.viewSourceTexture != 0 || object.sparseTexture) {
+            return false;
+        }
+        const GLenum internalFormat = object.desc.internalFormat;
+        const auto fmtCap = capabilities->format(internalFormat);
+        if (!fmtCap.has_value() || !fmtCap->compressed) {
+            return false;
+        }
+        const MTLPixelFormat blockFormat =
+            static_cast<MTLPixelFormat>(fmtCap->metalPixelFormat);
+        if (!metalPixelFormatIsBlockCompressed(blockFormat)) {
+            return false;
+        }
+        const CompressedBlockInfo block =
+            compressedBlockInfoForInternalFormat(internalFormat);
+        if (block.bytes == 0 || block.width == 0 || block.height == 0 ||
+            block.depth != 1) {
+            return false;
+        }
+        const GLenum target = object.target != 0 ? object.target : object.desc.target;
+        if (target != GL_TEXTURE_2D && target != GL_TEXTURE_2D_ARRAY &&
+            target != GL_TEXTURE_CUBE_MAP_ARRAY) {
+            return false;
+        }
+        id<MTLTexture> current = metalTextureFromRaw(object.metalTexture);
+        if (current != nil && current.pixelFormat == blockFormat) {
+            return true;
+        }
+        auto holdsBlocksOrNothing = [&](const GLTextureImageLevel& image) {
+            return !image.defined ||
+                   (image.rowsOrderFree && !image.metalColorNewer &&
+                    !image.lazyFboCanonicalClearPending &&
+                    image.desc.internalFormat == internalFormat);
+        };
+        bool anyLevel = false;
+        for (const auto& [levelIndex, image] : object.levels) {
+            if (levelIndex < 0 || !holdsBlocksOrNothing(image)) {
+                return false;
+            }
+            anyLevel = anyLevel || image.defined;
+        }
+        for (const auto& faceLevels : object.cubeFaceLevels) {
+            for (const auto& [levelIndex, image] : faceLevels) {
+                if (levelIndex < 0 || !holdsBlocksOrNothing(image)) {
+                    return false;
+                }
+            }
+        }
+        if (!anyLevel) {
+            return false;
+        }
+        if (current == nil) {
+            // The placeholder the levels describe gives the shape.
+            (void)replaceMetalTexture(object, texName);
+            current = metalTextureFromRaw(object.metalTexture);
+            if (current == nil || current.pixelFormat == blockFormat) {
+                return current != nil;
+            }
+        }
+        const MTLTextureType textureType = current.textureType;
+        if (textureType != MTLTextureType2D &&
+            textureType != MTLTextureType2DArray &&
+            textureType != MTLTextureTypeCubeArray) {
+            return false;
+        }
+        const NSUInteger mipCount = nonZeroMipLevelCount(current.mipmapLevelCount);
+        const NSUInteger slices = textureType == MTLTextureTypeCubeArray
+            ? current.arrayLength * 6u
+            : (textureType == MTLTextureType2DArray ? current.arrayLength : 1u);
+        // Each level's kept blocks: one tight image of block rows a slice,
+        // as the compressed uploads keep them. A level whose blocks do not
+        // cover the level's image in the texture leaves the texture as it is.
+        struct LevelBlocks {
+            NSUInteger mip;
+            NSUInteger width;
+            NSUInteger height;
+            NSUInteger rowBytes;
+            NSUInteger imageBytes;
+            const std::uint8_t* bytes;
+        };
+        std::vector<LevelBlocks> uploads;
+        for (const auto& [levelIndex, image] : object.levels) {
+            if (!image.defined || image.compressedData.empty()) {
+                continue;
+            }
+            const NSUInteger mip = static_cast<NSUInteger>(levelIndex);
+            if (mip >= mipCount) {
+                return false;
+            }
+            const NSUInteger width = mipDimensionAtLevel(current.width, mip);
+            const NSUInteger height = mipDimensionAtLevel(current.height, mip);
+            const NSUInteger rowBytes = ceilDivBlocks(width, block.width) * block.bytes;
+            const NSUInteger imageBytes = rowBytes * ceilDivBlocks(height, block.height);
+            if (image.compressedData.size() != imageBytes * slices) {
+                return false;
+            }
+            uploads.push_back({mip, width, height, rowBytes, imageBytes,
+                               image.compressedData.data()});
+        }
+        MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
+        ScopedOwnedMetalObject descRelease(desc);
+        desc.textureType = textureType;
+        desc.pixelFormat = blockFormat;
+        desc.width = current.width;
+        desc.height = current.height;
+        desc.depth = 1u;
+        desc.arrayLength = current.arrayLength;
+        desc.mipmapLevelCount = mipCount;
+        desc.usage = MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModeShared;
+        // LATC and the 3DC format keep luminance in the red channel of their
+        // blocks and alpha in green, as compressedTexImage swizzles them.
+        desc.swizzle = isCompressedLuminanceBlockFormat(internalFormat)
+            ? MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleRed,
+                                            MTLTextureSwizzleRed, MTLTextureSwizzleOne)
+            : (isCompressedLuminanceAlphaBlockFormat(internalFormat)
+                   ? MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleRed,
+                                                   MTLTextureSwizzleRed, MTLTextureSwizzleGreen)
+                   : MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleGreen,
+                                                   MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha));
+        id<MTLTexture> blockTexture = [device newTextureWithDescriptor:desc];
+        if (blockTexture == nil) {
+            return false;
+        }
+        for (const LevelBlocks& upload : uploads) {
+            for (NSUInteger slice = 0; slice < slices; ++slice) {
+                [blockTexture replaceRegion:MTLRegionMake2D(0, 0, upload.width, upload.height)
+                                mipmapLevel:upload.mip
+                                      slice:slice
+                                  withBytes:upload.bytes + slice * upload.imageBytes
+                                bytesPerRow:upload.rowBytes
+                              bytesPerImage:upload.imageBytes];
+            }
+        }
+        releaseDepthCompareTextureView(object);
+        object.r5DepthCompareViewEvicted = false;
+        releaseRetainedMetalObject(object.metalTexture);
+        object.metalTexture = transferRetainedMetalObject(blockTexture);
+        object.instantiated = true;
+        object.r5PrimaryTextureEvicted = false;
+        releaseRetainedMetalObject(object.metalSwizzledView);
+        object.metalSwizzledView = nullptr;
+        object.swizzleDirty = true;
+        releaseRetainedMetalObject(object.metalSamplingProxy);
+        object.metalSamplingProxy = nullptr;
+        releaseRetainedMetalObject(object.metalLinearRenderView);
+        object.metalLinearRenderView = nullptr;
+        releaseRetainedMetalObject(object.metalSkipDecodeView);
+        object.metalSkipDecodeView = nullptr;
+        releaseRetainedMetalObject(object.skipDecodeViewSource);
+        object.skipDecodeViewSource = nullptr;
+        auto dropPlaceholder = [](GLTextureImageLevel& image) {
+            std::vector<std::uint8_t>().swap(image.rgba8);
+            std::vector<std::uint8_t>().swap(image.nativeData);
+            image.nativeBpp = 0;
+            image.rawUploadData.clear();
+            image.rawUploadBpp = 0;
+            image.exactReadbackData.clear();
+            image.exactReadbackBpp = 0;
+            image.mipShadowEvicted = false;
+            image.mipShadowEvictedRgba8Bytes = 0;
+            image.mipShadowEvictedNativeBytes = 0;
+        };
+        for (auto& [levelIndex, image] : object.levels) {
+            (void)levelIndex;
+            dropPlaceholder(image);
+        }
+        for (auto& faceLevels : object.cubeFaceLevels) {
+            for (auto& [levelIndex, image] : faceLevels) {
+                (void)levelIndex;
+                dropPlaceholder(image);
+            }
+        }
+        return true;
+    }
+
     bool replaceRenderbufferStorage(GLRenderbufferObject& object, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei samples) {
         if (width < 0 || height < 0 || samples < 0 || !isSupportedRenderbufferFormat(internalFormat)) {
             return false;

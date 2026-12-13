@@ -1219,6 +1219,9 @@ bool GLContext::compressedTextureSubImage2D(GLuint texture, GLint level, GLint x
     }
     image.framebufferYFlipped = false;
 
+    // A texture whose images hold these blocks or nothing samples them from
+    // a Metal texture of the format's block pixel format.
+    (void)impl_->adoptCompressedBlockStorage(*obj, texture);
     id<MTLTexture> metalTex = (__bridge id<MTLTexture>)obj->metalTexture;
     if (metalTex != nil && impl_->capabilities != nullptr) {
         auto fmtCap = impl_->capabilities->format(obj->desc.internalFormat);
@@ -1475,6 +1478,9 @@ bool GLContext::compressedTextureSubImage3D(GLuint texture, GLint level, GLint x
     }
     image.framebufferYFlipped = false;
 
+    // A texture whose images hold these blocks or nothing samples them from
+    // a Metal texture of the format's block pixel format.
+    (void)impl_->adoptCompressedBlockStorage(*obj, texture);
     id<MTLTexture> metalTex = (__bridge id<MTLTexture>)obj->metalTexture;
     if (metalTex != nil && impl_->capabilities != nullptr) {
         auto fmtCap = impl_->capabilities->format(obj->desc.internalFormat);
