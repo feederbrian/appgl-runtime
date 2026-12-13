@@ -34872,8 +34872,19 @@ struct GLContext::Impl {
                 renderbufferColorShadowCoversReadRect(
                     *rb, x, y, width, height, yFlipCpuReadback);
             if (metalTex == nil || preferRenderbufferShadow) {
-                if (rb->rgba8.empty()) return false;
-                const std::uint8_t* source = rb->rgba8.data();
+                // The CPU copy's 8-bit unsigned pixels hold no integer
+                // format's values. Its native pixels of RGBA8UI are those
+                // values, four bytes a pixel in the copy's own layout, the
+                // form these four bytes take.
+                const bool readNativeCopy =
+                    sourceInternalFormat == GL_RGBA8UI &&
+                    rb->nativeBpp == 4u &&
+                    rb->nativeData.size() >=
+                        static_cast<std::size_t>(sourceWidth) *
+                        static_cast<std::size_t>(sourceHeight) * 4u;
+                if (rb->rgba8.empty() && !readNativeCopy) return false;
+                const std::uint8_t* source =
+                    readNativeCopy ? rb->nativeData.data() : rb->rgba8.data();
                 auto* out = static_cast<std::uint8_t*>(pixels);
                 for (GLsizei row = 0; row < height; ++row) {
                     for (GLsizei col = 0; col < width; ++col) {
