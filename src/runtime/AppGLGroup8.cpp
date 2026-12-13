@@ -1386,6 +1386,12 @@ static void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLenum i
         ctx->pushError(GL_INVALID_OPERATION);
         return;
     }
+    // GL 4.6 core section 8.7: INVALID_ENUM for an internal format that is
+    // not a specific compressed format, and nothing is specified.
+    if (!ctx->compressedImageFormatAccepted(target, internalformat)) {
+        ctx->pushError(GL_INVALID_ENUM);
+        return;
+    }
     // GL 4.6 core section 8.19.1: no image is specified again on a texture
     // with immutable storage.
     if (compressedImageTextureIsImmutable(ctx, target)) {
@@ -1439,6 +1445,13 @@ static void APIENTRY glCompressedTexImage2D(GLenum target, GLint level, GLenum i
     // 3DFX_texture_compression_FXT1: an FXT1 image has no border.
     if (border != 0 && ctx->fxt1FormatAccepted(internalformat)) {
         ctx->pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    // GL 4.6 core section 8.7: INVALID_ENUM for an internal format that is
+    // not a specific compressed format, and for TEXTURE_RECTANGLE; nothing
+    // is specified.
+    if (!ctx->compressedImageFormatAccepted(target, internalformat)) {
+        ctx->pushError(GL_INVALID_ENUM);
         return;
     }
     // GL 4.6 core section 8.19.1: no image is specified again on a texture

@@ -355,6 +355,12 @@ public:
     // two formats while the extension is offered. Exposed to the same
     // plain-C++ callers as compressedLevelImageSize.
     bool fxt1FormatAccepted(GLenum internalFormat) const;
+    // GL 4.6 core section 8.7: whether CompressedTexImage*D takes
+    // internalFormat for target: a specific compressed internal format the
+    // context offers, never a generic one, and a target other than
+    // TEXTURE_RECTANGLE. Exposed to the same plain-C++ callers as
+    // compressedLevelImageSize.
+    bool compressedImageFormatAccepted(GLenum target, GLenum internalFormat) const;
     // GL_TEXTURE_INTERNAL_FORMAT of a level from its stored and requested
     // internal formats: a generic compressed request stored uncompressed
     // reports the generic's base internal format (GL 4.6 section 8.5).

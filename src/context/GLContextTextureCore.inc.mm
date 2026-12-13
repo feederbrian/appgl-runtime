@@ -3663,6 +3663,36 @@ bool GLContext::astcVolumeFormatAccepted(GLenum internalFormat) const {
     return isASTCVolumeInternalFormat(internalFormat) && astcVolumeFormatsActive();
 }
 
+bool GLContext::compressedImageFormatAccepted(GLenum target,
+                                              GLenum internalFormat) const {
+    if (target == GL_TEXTURE_RECTANGLE || target == GL_PROXY_TEXTURE_RECTANGLE) {
+        return false;
+    }
+    switch (internalFormat) {
+        // The generic compressed internal formats (table 8.14, and those of
+        // the compatibility profile) name no compressed encoding.
+        case GL_COMPRESSED_RED:
+        case GL_COMPRESSED_RG:
+        case GL_COMPRESSED_RGB:
+        case GL_COMPRESSED_RGBA:
+        case GL_COMPRESSED_SRGB:
+        case GL_COMPRESSED_SRGB_ALPHA:
+        case GL_COMPRESSED_ALPHA:
+        case GL_COMPRESSED_LUMINANCE:
+        case GL_COMPRESSED_LUMINANCE_ALPHA:
+        case GL_COMPRESSED_INTENSITY:
+        case GL_COMPRESSED_SLUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
+            return false;
+        default:
+            break;
+    }
+    // The specific formats: those of table 8.14 and of the extensions the
+    // context offers (a format of an extension it does not offer has no
+    // block here).
+    return isCompressedInternalFormat(internalFormat);
+}
+
 void GLContext::astcVolumeImage(GLTextureObject& object, GLenum effectiveTarget, GLint level,
                                 GLenum internalformat, GLsizei width, GLsizei height,
                                 GLsizei depth, GLsizei imageSize, const void* data) {
