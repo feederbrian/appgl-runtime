@@ -118,6 +118,9 @@ struct PendingImageWrite {
     std::uint32_t imageUnit = 0xFFFFFFFFu;
     std::uint32_t stage = 0;
     std::int32_t coord[3] = {0, 0, 0};
+    // The sample a store to a multisample image names (its Sample image
+    // operand); 0 for every other image.
+    std::int32_t sample = 0;
     std::uint32_t value[4] = {0, 0, 0, 0};
     std::uint32_t internalFormat = 0;
     bool valueIsFloat = false;
@@ -387,6 +390,14 @@ struct SampledTextureSlot {
     // Measured across 8 configurations; there is no parameterisation that
     // yields the sample-major arrangement, so do not assume one.
     std::uint32_t sampleStride = 0;
+    // A multisample image bound to an image unit whose texels were read from
+    // its companion array texture (the texture its loads, stores and atomics
+    // use on the GPU): how many of a texel's samples sit side by side along x
+    // (1: a slice for each layer and sample, slice = layer * samples +
+    // sample). `data` then holds the companion's slices of the bound layers,
+    // GL's rows in order, bytesPerRow and bytesPerImage the companion's; the
+    // dimensions stay the image's. 0 for every other slot.
+    std::uint32_t storageSampleColumns = 0;
     std::uint32_t internalFormat = 0;
     std::uint32_t samplerType = 0;
     std::uint32_t textureTarget = 0;

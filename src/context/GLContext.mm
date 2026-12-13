@@ -26970,6 +26970,124 @@ struct GLContext::Impl {
         }
     }
 
+    // A multisample image bound to an image unit is kept, for its loads,
+    // stores and atomics, in its companion array texture: the graphics and
+    // compute routes bind the companion in the image's place (a slice for
+    // each layer and sample, or a texel's samples in consecutive columns;
+    // GL's rows in order). Fills `slot` with the companion's slices of the
+    // layers the unit binds, for the stages the CPU interpreter runs: every
+    // layer when the unit binds them all, else its one layer (a
+    // two-dimensional multisample image, GL 4.6 core section 8.26). A unit
+    // the stage may write gets a companion, as those routes give it one; a
+    // unit it only reads reads the companion an earlier access made, and
+    // without one the slot keeps no texels, as before. Not for an image the
+    // sample-count emulation keeps as slices of a texture with fewer
+    // samples: its slot keeps no texels either. False when the slot was not
+    // filled.
+    // (The unit's fields are passed one by one: ImageBinding is declared
+    // below.)
+    bool fillMultisampleStorageImageSlot(GLuint textureName,
+                                         GLenum access,
+                                         GLboolean layered,
+                                         GLint layer,
+                                         GLTextureObject& texObj,
+                                         std::uint32_t texelBytes,
+                                         appgl::SampledTextureSlot& slot)
+    {
+        if (owner == nullptr || device == nil || commandQueue == nil ||
+            texelBytes == 0 ||
+            sample_emulation::imageLayout(texObj.metalTexture, nullptr)) {
+            return false;
+        }
+        ExtensionContext extensionContext(*owner);
+        extensions::sparse_texture::MultisampleStorageImageSidecarInfo info;
+        const bool haveCompanion = access != GL_READ_ONLY
+            ? extensions::sparse_texture::ensureMultisampleStorageImageSidecar(
+                  extensionContext, texObj, &info)
+            : extensions::sparse_texture::getMultisampleStorageImageSidecar(
+                  extensionContext, texObj, info);
+        if (!haveCompanion || info.metalTexture == nullptr ||
+            info.samples <= 0 || info.columns <= 0 || info.layers <= 0 ||
+            info.samples % info.columns != 0) {
+            return false;
+        }
+        id<MTLTexture> companion = (__bridge id<MTLTexture>)info.metalTexture;
+        const NativeFormatInfo companionFormat =
+            nativeFormatInfo(companion.pixelFormat);
+        if (companionFormat.bytesPerPixel <= 0 ||
+            static_cast<std::uint32_t>(companionFormat.bytesPerPixel) !=
+                texelBytes) {
+            return false;
+        }
+        const NSUInteger slicesPerLayer =
+            static_cast<NSUInteger>(info.samples / info.columns);
+        NSUInteger firstLayer = 0;
+        NSUInteger layerCount = static_cast<NSUInteger>(info.layers);
+        if (texObj.target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY &&
+            layered == GL_FALSE) {
+            if (layer < 0 || layer >= info.layers) return false;
+            firstLayer = static_cast<NSUInteger>(layer);
+            layerCount = 1;
+        }
+        const NSUInteger width = companion.width;
+        const NSUInteger height = std::max<NSUInteger>(companion.height, 1u);
+        const std::size_t rowBytes = static_cast<std::size_t>(width) * texelBytes;
+        const std::size_t sliceBytes = rowBytes * height;
+        const std::size_t sliceCount = layerCount * slicesPerLayer;
+        if (sliceBytes == 0 || sliceCount == 0 ||
+            firstLayer * slicesPerLayer + sliceCount > companion.arrayLength) {
+            return false;
+        }
+        // The GPU work that writes the image finishes first.
+        drainPendingGpuProducers({
+            {GpuResourceAccess::Kind::Texture, textureName, kProducerAll},
+        });
+        id<MTLBuffer> staging =
+            [device newBufferWithLength:sliceBytes * sliceCount
+                                options:MTLResourceStorageModeShared];
+        auto lease = makeCommandBuffer(AppGLCommandReason::FlushForReadback);
+        id<MTLCommandBuffer> cmd = lease.get();
+        id<MTLBlitCommandEncoder> blit =
+            cmd != nil ? [cmd blitCommandEncoder] : nil;
+        bool filled = false;
+        if (staging != nil && blit != nil) {
+            for (std::size_t s = 0; s < sliceCount; ++s) {
+                [blit copyFromTexture:companion
+                          sourceSlice:firstLayer * slicesPerLayer + s
+                          sourceLevel:0
+                         sourceOrigin:MTLOriginMake(0, 0, 0)
+                           sourceSize:MTLSizeMake(width, height, 1)
+                             toBuffer:staging
+                    destinationOffset:s * sliceBytes
+               destinationBytesPerRow:rowBytes
+             destinationBytesPerImage:sliceBytes];
+            }
+            [blit endEncoding];
+            if (lease.commitAndWait(AppGLCommandReason::FlushForReadback)) {
+                const std::uint8_t* src =
+                    static_cast<const std::uint8_t*>([staging contents]);
+                slot.data.assign(src, src + sliceBytes * sliceCount);
+                slot.samples = static_cast<std::uint32_t>(info.samples);
+                slot.storageSampleColumns =
+                    static_cast<std::uint32_t>(info.columns);
+                slot.bytesPerRow = static_cast<std::uint32_t>(rowBytes);
+                slot.bytesPerImage = static_cast<std::uint32_t>(sliceBytes);
+                slot.layerFaces = static_cast<std::uint32_t>(layerCount);
+                if (layerCount == 1 &&
+                    texObj.target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY &&
+                    layered == GL_FALSE) {
+                    slot.textureTarget = GL_TEXTURE_2D_MULTISAMPLE;
+                    slot.depth = 1;
+                }
+                filled = true;
+            }
+        } else if (blit != nil) {
+            [blit endEncoding];
+        }
+        [staging release];
+        return filled;
+    }
+
     // Sprint 7 Phase 1 #4 (CKPT54): mirror of buildSampledTextureMap
     // but for storage images (glBindImageTexture, distinct binding
     // namespace from sampler units). The CPU GS emulator's OpImageRead
@@ -27264,14 +27382,23 @@ struct GLContext::Impl {
                     mtlTex.textureType == MTLTextureType2DMultisample ||
                     mtlTex.textureType == MTLTextureType2DMultisampleArray;
                 if (nativeMultisampleTexture) {
-                    // CPU shader emulation only needs dimensions for
-                    // imageSize(); Metal does not safely expose native MS
-                    // texture bytes through getBytes.
+                    // Metal does not safely expose native MS texture bytes
+                    // through getBytes: the texels come from the image's
+                    // companion (fillMultisampleStorageImageSlot), else
+                    // the slot keeps the dimensions imageSize() needs.
+                    const bool companionTexels =
+                        fillMultisampleStorageImageSlot(
+                            ib.texture, ib.access, ib.layered, ib.layer,
+                            *texObj, bpp, slot);
                     if (trace) std::fprintf(stderr,
                         "[GS-img]   element %d unit=%u tex=%u fmt=0x%X "
-                        "dim=%ux%ux%u layerFaces=%u datasz=0 native-ms\n",
+                        "dim=%ux%ux%u layerFaces=%u datasz=%zu native-ms "
+                        "samples=%u columns=%u\n",
                         i, effUnit, ib.texture, intFmt, slot.width,
-                        slot.height, slot.depth, slot.layerFaces);
+                        slot.height, slot.depth, slot.layerFaces,
+                        slot.data.size(),
+                        companionTexels ? slot.samples : 0u,
+                        slot.storageSampleColumns);
                     continue;
                 }
                 const NSUInteger sliceCount = std::max<NSUInteger>(slot.layerFaces, 1);
@@ -53009,6 +53136,21 @@ void GLContext::Impl::flushPendingImageWritesForStage(
     // (mirror of buildStorageImageMap's matching).
     const auto vars = appgl::collectSamplerVarsFromSpirv(
         spirv.data(), spirv.size());
+    // The stores and atomics of multisample images: each lands in a texel of
+    // the image's companion array texture (fillMultisampleStorageImageSlot),
+    // the last one to a texel winning; copied in after the loop.
+    struct CompanionTexelWrite {
+        GLuint texture = 0;
+        void* companion = nullptr;
+        NSUInteger slice = 0;
+        NSUInteger x = 0;
+        NSUInteger y = 0;
+        std::size_t texelBytes = 0;
+        std::uint8_t bytes[16] = {};
+    };
+    std::vector<CompanionTexelWrite> companionWrites;
+    std::map<std::tuple<void*, NSUInteger, NSUInteger, NSUInteger>, std::size_t>
+        companionWriteIndex;
     for (const auto& pw : writes) {
         if (stageFilter != 0 && pw.stage != static_cast<std::uint32_t>(stageFilter)) {
             continue;
@@ -53397,6 +53539,61 @@ void GLContext::Impl::flushPendingImageWritesForStage(
                 continue;  // Format not in the initial sync-back set.
         }
         if (texelBytes == 0) continue;
+        // A multisample image takes no CPU write: its texel of the store's
+        // sample lands in the image's companion, layer * samples + sample
+        // (or the companion's columns), where its loads, stores and
+        // atomics read it. A layer bound alone is the image's one layer. A
+        // texel, layer or sample outside the image is an invalid access: no
+        // effect. Nor is a store made to an image the sample-count emulation
+        // keeps as slices of a texture with fewer samples.
+        if (extensions::sparse_texture::isMultisampleStorageImageTarget(
+                texObj->target)) {
+            if (owner == nullptr ||
+                sample_emulation::imageLayout(texObj->metalTexture, nullptr)) {
+                continue;
+            }
+            ExtensionContext extensionContext(*owner);
+            extensions::sparse_texture::MultisampleStorageImageSidecarInfo info;
+            if (!extensions::sparse_texture::ensureMultisampleStorageImageSidecar(
+                    extensionContext, *texObj, &info) ||
+                info.metalTexture == nullptr || info.samples <= 0 ||
+                info.columns <= 0 || info.samples % info.columns != 0) {
+                continue;
+            }
+            const GLint layer =
+                texObj->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY
+                    ? (ib.layered != GL_FALSE ? pw.coord[2] : ib.layer)
+                    : 0;
+            const GLsizei imageWidth = info.width / info.columns;
+            if (pw.coord[0] < 0 || pw.coord[1] < 0 || layer < 0 ||
+                pw.sample < 0 || pw.coord[0] >= imageWidth ||
+                pw.coord[1] >= info.height || layer >= info.layers ||
+                pw.sample >= info.samples) {
+                continue;
+            }
+            CompanionTexelWrite write;
+            write.texture = ib.texture;
+            write.companion = info.metalTexture;
+            write.x = static_cast<NSUInteger>(pw.coord[0]) *
+                          static_cast<NSUInteger>(info.columns) +
+                      static_cast<NSUInteger>(pw.sample % info.columns);
+            write.y = static_cast<NSUInteger>(pw.coord[1]);
+            write.slice = static_cast<NSUInteger>(layer) *
+                              static_cast<NSUInteger>(info.samples / info.columns) +
+                          static_cast<NSUInteger>(pw.sample / info.columns);
+            write.texelBytes = texelBytes;
+            std::memcpy(write.bytes, buf, texelBytes);
+            const auto key = std::make_tuple(write.companion, write.slice,
+                                             write.x, write.y);
+            auto at = companionWriteIndex.find(key);
+            if (at != companionWriteIndex.end()) {
+                companionWrites[at->second] = write;
+            } else {
+                companionWriteIndex.emplace(key, companionWrites.size());
+                companionWrites.push_back(write);
+            }
+            continue;
+        }
         // Bound the coord to the texture extent. Defensive — shaders
         // that compute out-of-range coords spec-wise no-op the store.
         if (pw.coord[0] < 0) continue;
@@ -53539,6 +53736,53 @@ void GLContext::Impl::flushPendingImageWritesForStage(
                 pw.internalFormat);
         }
     }
+    if (companionWrites.empty() || device == nil) return;
+    // The GPU work encoded before the draw runs before these writes.
+    if (frameGraph != nullptr) {
+        frameGraph->flushForReadback();
+    }
+    constexpr std::size_t kCompanionTexelStride = 16;
+    id<MTLBuffer> staging =
+        [device newBufferWithLength:companionWrites.size() * kCompanionTexelStride
+                            options:MTLResourceStorageModeShared];
+    auto lease = makeCommandBuffer(AppGLCommandReason::TextureUpload);
+    id<MTLCommandBuffer> cmd = lease.get();
+    id<MTLBlitCommandEncoder> blit = cmd != nil ? [cmd blitCommandEncoder] : nil;
+    if (staging != nil && blit != nil) {
+        std::uint8_t* dst = static_cast<std::uint8_t*>([staging contents]);
+        for (std::size_t k = 0; k < companionWrites.size(); ++k) {
+            const CompanionTexelWrite& write = companionWrites[k];
+            std::memcpy(dst + k * kCompanionTexelStride, write.bytes,
+                        write.texelBytes);
+            [blit copyFromBuffer:staging
+                    sourceOffset:k * kCompanionTexelStride
+               sourceBytesPerRow:write.texelBytes
+             sourceBytesPerImage:write.texelBytes
+                      sourceSize:MTLSizeMake(1, 1, 1)
+                       toTexture:(__bridge id<MTLTexture>)write.companion
+                destinationSlice:write.slice
+                destinationLevel:0
+               destinationOrigin:MTLOriginMake(write.x, write.y, 0)];
+        }
+        [blit endEncoding];
+        if (lease.commitAndWait(AppGLCommandReason::TextureUpload) &&
+            touchedTextures != nullptr) {
+            for (const CompanionTexelWrite& write : companionWrites) {
+                if (std::find(touchedTextures->begin(), touchedTextures->end(),
+                              write.texture) == touchedTextures->end()) {
+                    touchedTextures->push_back(write.texture);
+                }
+            }
+        }
+        if (std::getenv("APPGL_TRACE_GS_EMUL_TEX")) {
+            std::fprintf(stderr,
+                "[GS-img] flush: %zu multisample texel(s) to companions\n",
+                companionWrites.size());
+        }
+    } else if (blit != nil) {
+        [blit endEncoding];
+    }
+    [staging release];
 }
 
 bool GLContext::Impl::writeGsXfbAndCheckDiscard(

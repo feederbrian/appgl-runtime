@@ -256,6 +256,73 @@ bool spirvTypeNameLooksAtomicCounterBlock(const SpirvModule& mod,
            name.find("atomicCounter") != std::string::npos;
 }
 
+// GL_TEXTURE_2D_MULTISAMPLE_ARRAY: the target of a storage slot that holds
+// every layer of a multisample array image.
+constexpr std::uint32_t kGLTexture2DMultisampleArrayTarget = 0x9102u;
+
+// Where sample `sample` of texel (x, y) of layer `layer` of a multisample
+// image is in a slot read from the image's companion array texture
+// (SampledTextureSlot::storageSampleColumns): the byte offset of the texel in
+// `data` and its size. The companion keeps a slice for each layer and sample
+// (slice = layer * samples + sample), or, with C columns, a texel's samples
+// in C consecutive columns (column = x * C + sample % C, slice = layer *
+// (samples / C) + sample / C). False when the slot holds no such texels, or
+// when the texel, the layer or the sample does not exist: the access is then
+// invalid (GL 4.6 core section 8.26).
+static bool multisampleStorageTexelOffset(const SampledTextureSlot& slot,
+                                          std::int32_t x, std::int32_t y,
+                                          std::int32_t layer,
+                                          std::int32_t sample,
+                                          std::size_t& offset,
+                                          std::size_t& texelBytes)
+{
+    const std::uint64_t columns = slot.storageSampleColumns;
+    const std::uint64_t samples = slot.samples;
+    const std::uint64_t layers = std::max<std::uint32_t>(slot.layerFaces, 1u);
+    if (columns == 0 || samples == 0 || samples % columns != 0 ||
+        slot.width == 0 || slot.height == 0 || slot.bytesPerRow == 0) {
+        return false;
+    }
+    if (x < 0 || y < 0 || layer < 0 || sample < 0 ||
+        static_cast<std::uint64_t>(x) >= slot.width ||
+        static_cast<std::uint64_t>(y) >= slot.height ||
+        static_cast<std::uint64_t>(layer) >= layers ||
+        static_cast<std::uint64_t>(sample) >= samples) {
+        return false;
+    }
+    const std::uint64_t rowTexels =
+        static_cast<std::uint64_t>(slot.width) * columns;
+    if (slot.bytesPerRow % rowTexels != 0) return false;
+    const std::uint64_t bytes = slot.bytesPerRow / rowTexels;
+    const std::uint64_t column =
+        static_cast<std::uint64_t>(x) * columns +
+        static_cast<std::uint64_t>(sample) % columns;
+    const std::uint64_t slice =
+        static_cast<std::uint64_t>(layer) * (samples / columns) +
+        static_cast<std::uint64_t>(sample) / columns;
+    const std::uint64_t bytesPerImage =
+        slot.bytesPerImage != 0
+            ? slot.bytesPerImage
+            : static_cast<std::uint64_t>(slot.bytesPerRow) * slot.height;
+    const std::uint64_t at = slice * bytesPerImage +
+                             static_cast<std::uint64_t>(y) * slot.bytesPerRow +
+                             column * bytes;
+    if (bytes == 0 || at + bytes > slot.data.size()) return false;
+    offset = static_cast<std::size_t>(at);
+    texelBytes = static_cast<std::size_t>(bytes);
+    return true;
+}
+
+// The layer a multisample image's coordinate names: its third component for
+// an array image bound with all its layers, none for one layer of it or a
+// two-dimensional image (the slot then holds the one layer).
+static std::int32_t multisampleStorageLayer(const SampledTextureSlot& slot,
+                                            const std::int32_t coord[3])
+{
+    return slot.textureTarget == kGLTexture2DMultisampleArrayTarget
+        ? coord[2] : 0;
+}
+
 bool parseAtomicCounterBlockBindingName(const std::string& name,
                                         std::uint32_t& binding) {
     const char* needle = "AtomicCounterBlock_";
@@ -1613,12 +1680,15 @@ private:
     struct ImageTexelPointer {
         SampledImageHandle handle;
         std::int32_t coord[3] = {0, 0, 0};
+        // The sample of a multisample image the pointer names.
+        std::int32_t sample = 0;
     };
     struct ImageTexelKey {
         std::uint32_t imageUnit = kInvalidImageUnit;
         std::uint32_t arrayVarId = 0;
         std::uint32_t elementIdx = 0;
         std::int32_t coord[3] = {0, 0, 0};
+        std::int32_t sample = 0;
 
         bool operator==(const ImageTexelKey& rhs) const {
             return imageUnit == rhs.imageUnit &&
@@ -1626,7 +1696,8 @@ private:
                    elementIdx == rhs.elementIdx &&
                    coord[0] == rhs.coord[0] &&
                    coord[1] == rhs.coord[1] &&
-                   coord[2] == rhs.coord[2];
+                   coord[2] == rhs.coord[2] &&
+                   sample == rhs.sample;
         }
     };
     struct ImageTexelKeyHash {
@@ -1642,6 +1713,7 @@ private:
             mix(static_cast<std::uint32_t>(key.coord[0]));
             mix(static_cast<std::uint32_t>(key.coord[1]));
             mix(static_cast<std::uint32_t>(key.coord[2]));
+            mix(static_cast<std::uint32_t>(key.sample));
             return h;
         }
     };
@@ -1972,7 +2044,11 @@ private:
     std::size_t storedTexelBytes(const SampledImageHandle& handle,
                                  const SampledTextureSlot& slot,
                                  const std::int32_t coord[3],
+                                 std::int32_t sample,
                                  std::uint8_t (&out)[16]) const;
+    std::int32_t imageOperandSample(const std::uint32_t* w,
+                                    std::uint32_t wc,
+                                    std::uint32_t maskIndex);
     bool executeAtomicLoad(std::uint32_t resultTypeId, std::uint32_t resultId,
                            std::uint32_t ptrId);
     bool executeAtomicStore(std::uint32_t ptrId, std::uint32_t valueId);
@@ -3701,6 +3777,19 @@ bool Interpreter::loadImageScalarRaw(const ImageTexelPointer& ptr,
     }
     const SampledTextureSlot& slot = arrIt->second[ptr.handle.elementIdx];
     if (slot.width == 0 || slot.height == 0) return true;
+    // A multisample image read from its companion: the texel of the
+    // pointer's sample. Outside the image the atomic is invalid: zero.
+    std::size_t multisampleOffset = 0;
+    std::size_t multisampleBytes = 0;
+    const bool multisampleTexels = slot.storageSampleColumns != 0;
+    if (multisampleTexels &&
+        !multisampleStorageTexelOffset(
+            slot, ptr.coord[0], ptr.coord[1],
+            multisampleStorageLayer(slot, ptr.coord), ptr.sample,
+            multisampleOffset, multisampleBytes)) {
+        return true;
+    }
+
     if (ptr.coord[0] < 0 || ptr.coord[1] < 0 || ptr.coord[2] < 0) {
         return true;
     }
@@ -3726,10 +3815,11 @@ bool Interpreter::loadImageScalarRaw(const ImageTexelPointer& ptr,
             : 4u;
     const std::uint32_t bpi =
         slot.bytesPerImage != 0 ? slot.bytesPerImage : bpr * slot.height;
-    const std::size_t off =
-        static_cast<std::size_t>(z) * bpi +
-        static_cast<std::size_t>(y) * bpr +
-        static_cast<std::size_t>(x) * bytesPerTexel;
+    const std::size_t off = multisampleTexels
+        ? multisampleOffset
+        : static_cast<std::size_t>(z) * bpi +
+              static_cast<std::size_t>(y) * bpr +
+              static_cast<std::size_t>(x) * bytesPerTexel;
 
     ImageTexelKey key;
     key.imageUnit = slot.imageUnit;
@@ -3738,6 +3828,7 @@ bool Interpreter::loadImageScalarRaw(const ImageTexelPointer& ptr,
     key.coord[0] = ptr.coord[0];
     key.coord[1] = ptr.coord[1];
     key.coord[2] = ptr.coord[2];
+    key.sample = ptr.sample;
 
     auto ovIt = imageAtomicRawOverrides_.find(key);
     if (ovIt != imageAtomicRawOverrides_.end()) {
@@ -3754,7 +3845,8 @@ bool Interpreter::loadImageScalarRaw(const ImageTexelPointer& ptr,
         return sameImage &&
                pw.coord[0] == key.coord[0] &&
                pw.coord[1] == key.coord[1] &&
-               pw.coord[2] == key.coord[2];
+               pw.coord[2] == key.coord[2] &&
+               pw.sample == key.sample;
     };
     for (auto it = pendingImageWrites_.rbegin();
          it != pendingImageWrites_.rend(); ++it) {
@@ -3789,6 +3881,20 @@ bool Interpreter::storeImageScalarRaw(const ImageTexelPointer& ptr,
     }
     const SampledTextureSlot& slot = arrIt->second[ptr.handle.elementIdx];
     if (slot.width == 0 || slot.height == 0) return true;
+    // A multisample image read from its companion: an atomic outside it is
+    // invalid and changes nothing.
+    {
+        std::size_t multisampleOffset = 0;
+        std::size_t multisampleBytes = 0;
+        if (slot.storageSampleColumns != 0 &&
+            !multisampleStorageTexelOffset(
+                slot, ptr.coord[0], ptr.coord[1],
+                multisampleStorageLayer(slot, ptr.coord), ptr.sample,
+                multisampleOffset, multisampleBytes)) {
+            return true;
+        }
+    }
+
     if (ptr.coord[0] < 0 || ptr.coord[1] < 0 || ptr.coord[2] < 0) {
         return true;
     }
@@ -3811,6 +3917,7 @@ bool Interpreter::storeImageScalarRaw(const ImageTexelPointer& ptr,
     key.coord[0] = ptr.coord[0];
     key.coord[1] = ptr.coord[1];
     key.coord[2] = ptr.coord[2];
+    key.sample = ptr.sample;
     imageAtomicRawOverrides_[key] = raw;
 
     PendingImageWrite pw;
@@ -3820,6 +3927,7 @@ bool Interpreter::storeImageScalarRaw(const ImageTexelPointer& ptr,
     pw.coord[0] = ptr.coord[0];
     pw.coord[1] = ptr.coord[1];
     pw.coord[2] = ptr.coord[2];
+    pw.sample = ptr.sample;
     pw.value[0] = raw;
     pw.internalFormat = slot.internalFormat;
     pw.valueIsFloat = false;
@@ -3849,6 +3957,7 @@ bool Interpreter::storeImageScalarRaw(const ImageTexelPointer& ptr,
 std::size_t Interpreter::storedTexelBytes(const SampledImageHandle& handle,
                                           const SampledTextureSlot& slot,
                                           const std::int32_t coord[3],
+                                          std::int32_t sample,
                                           std::uint8_t (&out)[16]) const
 {
     if (slot.width == 0 || slot.data.empty()) return 0;
@@ -3877,7 +3986,8 @@ std::size_t Interpreter::storedTexelBytes(const SampledImageHandle& handle,
                pw.internalFormat == slot.internalFormat &&
                pw.coord[0] == coord[0] &&
                pw.coord[1] == coord[1] &&
-               pw.coord[2] == coord[2];
+               pw.coord[2] == coord[2] &&
+               pw.sample == sample;
     };
     const PendingImageWrite* latest = nullptr;
     for (auto it = pendingImageWrites_.rbegin();
@@ -3899,6 +4009,31 @@ std::size_t Interpreter::storedTexelBytes(const SampledImageHandle& handle,
     if (latest == nullptr) return 0;
     std::memcpy(out, latest->value, words * sizeof(std::uint32_t));
     return words * sizeof(std::uint32_t);
+}
+
+// The sample a load or store of a multisample image names: the value of the
+// instruction's Sample image operand. Word `maskIndex` of `w` is the operand
+// mask (when the instruction has one); the operands' ids follow it in the
+// order of the mask's bits, Bias, Lod, Grad (two), ConstOffset, Offset and
+// ConstOffsets before Sample. 0 when the instruction names no sample.
+std::int32_t Interpreter::imageOperandSample(const std::uint32_t* w,
+                                             std::uint32_t wc,
+                                             std::uint32_t maskIndex)
+{
+    if (maskIndex + 1u >= wc) return 0;
+    const std::uint32_t mask = w[maskIndex];
+    if ((mask & 0x40u) == 0u) return 0;
+    std::uint32_t cursor = maskIndex + 1u;
+    if ((mask & 0x01u) != 0u) cursor += 1u;
+    if ((mask & 0x02u) != 0u) cursor += 1u;
+    if ((mask & 0x04u) != 0u) cursor += 2u;
+    if ((mask & 0x08u) != 0u) cursor += 1u;
+    if ((mask & 0x10u) != 0u) cursor += 1u;
+    if ((mask & 0x20u) != 0u) cursor += 1u;
+    if (cursor + 1u >= wc) return 0;
+    Value sampleValue;
+    return tryGetValue(w[cursor], sampleValue)
+        ? valueLaneAsInt(sampleValue, 0) : 0;
 }
 
 Value Interpreter::atomicResultValue(std::uint32_t resultTypeId,
@@ -8505,6 +8640,14 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 if (!resolveImageTexelPointer(w[2], w[3], ptr)) {
                     break;
                 }
+                // The sample of a multisample image the pointer names (the
+                // operand is 0 for every other image).
+                {
+                    Value sampleValue;
+                    if (tryGetValue(w[4], sampleValue)) {
+                        ptr.sample = valueLaneAsInt(sampleValue, 0);
+                    }
+                }
                 imageTexelPointers_[w[1]] = ptr;
                 pc += wc;
                 break;
@@ -10214,24 +10357,46 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 const std::uint32_t bpi =
                     slot.bytesPerImage != 0 ? slot.bytesPerImage
                                             : bpr * slot.height;
-                const std::size_t off =
-                    static_cast<std::size_t>(layer) * bpi +
-                    static_cast<std::size_t>(v) * bpr +
-                    static_cast<std::size_t>(u) * bytesPerTexel;
+                // A multisample image read from its companion: the texel of
+                // the sample the load's Sample image operand names
+                // (multisampleStorageTexelOffset). Outside the image the
+                // load is invalid and returns zero.
+                const bool multisampleTexels =
+                    h.isStorage && slot.storageSampleColumns != 0;
+                const std::int32_t readSample =
+                    multisampleTexels ? imageOperandSample(w, wc, 4u) : 0;
+                std::size_t multisampleOffset = 0;
+                std::size_t multisampleBytes = 0;
+                const bool multisampleInImage =
+                    multisampleTexels &&
+                    multisampleStorageTexelOffset(
+                        slot, readCoord[0], readCoord[1],
+                        multisampleStorageLayer(slot, readCoord), readSample,
+                        multisampleOffset, multisampleBytes);
+                const std::size_t off = multisampleTexels
+                    ? multisampleOffset
+                    : static_cast<std::size_t>(layer) * bpi +
+                          static_cast<std::size_t>(v) * bpr +
+                          static_cast<std::size_t>(u) * bytesPerTexel;
                 // A load returns what a store made before it in this draw
                 // wrote (storedTexelBytes); otherwise the texel as the
                 // texture held it when the draw began.
                 std::uint8_t storedTexel[16] = {};
-                const std::size_t storedBytes = readCoordInRange
-                    ? storedTexelBytes(h, slot, readCoord, storedTexel) : 0;
+                const std::size_t storedBytes =
+                    (multisampleTexels ? multisampleInImage : readCoordInRange)
+                        ? storedTexelBytes(h, slot, readCoord, readSample,
+                                           storedTexel)
+                        : 0;
                 const std::uint8_t* texelSrc = nullptr;
                 std::size_t texelAvail = 0;
                 if (storedBytes != 0) {
                     texelSrc = storedTexel;
                     texelAvail = storedBytes;
-                } else if (off < slot.data.size()) {
+                } else if ((!multisampleTexels || multisampleInImage) &&
+                           off < slot.data.size()) {
                     texelSrc = slot.data.data() + off;
-                    texelAvail = slot.data.size() - off;
+                    texelAvail = multisampleTexels
+                        ? multisampleBytes : slot.data.size() - off;
                 }
                 if (texelSrc != nullptr) {
                     std::uint32_t raw = 0;
@@ -10865,6 +11030,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pw.coord[0] = coordI(0);
                 pw.coord[1] = coordI(1);
                 pw.coord[2] = coordI(2);
+                // The sample a store to a multisample image names.
+                pw.sample = imageOperandSample(w, wc, 3u);
                 // Texel can be ivec4 / uvec4 / vec4 / scalar; pack into
                 // 4×u32. For float texels, reinterpret-cast.
                 const SampledTextureSlot& slot = arrIt->second[h.elementIdx];
@@ -10894,6 +11061,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     written.coord[0] = pw.coord[0];
                     written.coord[1] = pw.coord[1];
                     written.coord[2] = pw.coord[2];
+                    written.sample = pw.sample;
                     imageAtomicRawOverrides_.erase(written);
                 }
                 if (std::getenv("APPGL_TRACE_GS_EMUL_TEX")) {
