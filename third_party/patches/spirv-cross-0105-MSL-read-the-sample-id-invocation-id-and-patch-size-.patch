@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 12 Dec 2026 17:23:54 -0800
+Subject: [PATCH 105/105] MSL: read the sample id, invocation id and patch size
+ as int
+
+GLSL declares gl_SampleID, gl_InvocationID and gl_PatchVerticesIn as
+int, and Metal gives a fragment function's sample id, and the
+translated tessellation stages' invocation id and patch size, as
+uint. A load of one of them into an int expression was emitted as the
+uint name, without the cast the other built-ins of that kind take. A
+signed min, max or clamp of one of them and an int then named no
+single function, the Metal compiler refused the shader, and every draw
+of the program was lost; a comparison with a negative int, or a
+division by one, was made on unsigned values and gave the wrong
+result (gl_SampleID > -1 was false).
+
+Such a load is now cast to int, as the loads of gl_PrimitiveID,
+gl_Layer and the other built-ins Metal gives as uint are.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 32f010ba..a4eb2136 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -29983,6 +29983,12 @@ void CompilerMSL::cast_from_variable_load(uint32_t source_id, std::string &expr,
+ 	case BuiltInBaseInstance:
+ 	case BuiltInBaseVertex:
+ 	case BuiltInSampleMask:
++	// [appgl-local] Declared uint (builtin_type_decl) while GLSL makes them int: a load of one into an int expression
++	// is cast like the built-ins above, so a signed min, max or clamp compiles and a signed comparison or division
++	// reads the signed value.
++	case BuiltInSampleId:
++	case BuiltInInvocationId:
++	case BuiltInPatchVertices:
+ 		expected_type = SPIRType::UInt;
+ 		expected_width = 32;
+ 		break;
+-- 
+2.54.0 (Apple Git-157)
+

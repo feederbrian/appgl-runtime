@@ -2163,7 +2163,7 @@ index 5803b58f..3827478b 100644
  	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
  	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 2d555f8b..32f010ba 100644
+index 2d555f8b..a4eb2136 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -26,6 +26,8 @@
@@ -14784,7 +14784,20 @@ index 2d555f8b..32f010ba 100644
  	else
  		return mbr_meta1.offset < mbr_meta2.offset;
  }
-@@ -21143,10 +30982,732 @@ void CompilerMSL::emit_mesh_entry_point()
+@@ -20144,6 +29983,12 @@ void CompilerMSL::cast_from_variable_load(uint32_t source_id, std::string &expr,
+ 	case BuiltInBaseInstance:
+ 	case BuiltInBaseVertex:
+ 	case BuiltInSampleMask:
++	// [appgl-local] Declared uint (builtin_type_decl) while GLSL makes them int: a load of one into an int expression
++	// is cast like the built-ins above, so a signed min, max or clamp compiles and a signed comparison or division
++	// reads the signed value.
++	case BuiltInSampleId:
++	case BuiltInInvocationId:
++	case BuiltInPatchVertices:
+ 		expected_type = SPIRType::UInt;
+ 		expected_width = 32;
+ 		break;
+@@ -21143,10 +30988,732 @@ void CompilerMSL::emit_mesh_entry_point()
  	ir.default_entry_point = func_id;
  }
  
@@ -15517,7 +15530,7 @@ index 2d555f8b..32f010ba 100644
  	// predefined thread count or zero, if specialization constant is in use
  	uint32_t num_invocations = 0;
  	if (mode.workgroup_size.id_x == 0 && mode.workgroup_size.id_y == 0 && mode.workgroup_size.id_z == 0)
-@@ -21157,7 +31718,11 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21157,7 +31724,11 @@ void CompilerMSL::emit_mesh_outputs()
  	begin_scope();
  	statement("return;");
  	end_scope();
@@ -15530,7 +15543,7 @@ index 2d555f8b..32f010ba 100644
  
  	statement("const uint spvThreadCount [[maybe_unused]] = (gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);");
  
-@@ -21187,6 +31752,15 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21187,6 +31758,15 @@ void CompilerMSL::emit_mesh_outputs()
  			if (orig_var == 0 && orig_id == (~0u))
  				continue;
  
@@ -15546,7 +15559,7 @@ index 2d555f8b..32f010ba 100644
  			auto &orig = get<SPIRVariable>(orig_var);
  			auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -21226,7 +31800,10 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21226,7 +31806,10 @@ void CompilerMSL::emit_mesh_outputs()
  					// Declare the Clip/CullDistance as [[user(clip/cullN)]].
  					const uint32_t orig_index = get_member_decoration(type_vert.self, index, DecorationIndex);
  					access += "[" + to_string(orig_index) + "]";
@@ -15558,7 +15571,7 @@ index 2d555f8b..32f010ba 100644
  				}
  			}
  
-@@ -21241,6 +31818,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21241,6 +31824,17 @@ void CompilerMSL::emit_mesh_outputs()
  				value = join("as_type<", type_to_glsl(get<SPIRType>(type_vert.member_types[index])), ">(", value,
  				             interface_word_swizzle(elem_type, part), ")");
  			statement("spvV.", to_member_name(type_vert, index), " = ", value, ";");
@@ -15576,7 +15589,7 @@ index 2d555f8b..32f010ba 100644
  			if (options.vertex.flip_vert_y && builtin == BuiltInPosition)
  			{
  				statement("spvV.", to_member_name(type_vert, index), ".y = -(", "spvV.",
-@@ -21253,7 +31841,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21253,7 +31847,17 @@ void CompilerMSL::emit_mesh_outputs()
  
  	if (mesh_out_per_primitive != 0 || builtin_mesh_primitive_indices_id != 0)
  	{
@@ -15595,7 +15608,7 @@ index 2d555f8b..32f010ba 100644
  		{
  			statement("for (uint spvPI = gl_LocalInvocationIndex; spvPI < spvMeshSizes.y; spvPI += spvThreadCount)");
  		}
-@@ -21267,7 +31865,7 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21267,7 +31871,7 @@ void CompilerMSL::emit_mesh_outputs()
  
  		begin_scope();
  
@@ -15604,7 +15617,7 @@ index 2d555f8b..32f010ba 100644
  		{
  			if (mode.flags.get(ExecutionModeOutputTrianglesEXT))
  			{
-@@ -21296,6 +31894,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21296,6 +31900,17 @@ void CompilerMSL::emit_mesh_outputs()
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
  				uint32_t orig_id =
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
@@ -15622,7 +15635,7 @@ index 2d555f8b..32f010ba 100644
  				auto &orig = get<SPIRVariable>(orig_var);
  				auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -21334,10 +31943,45 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -21334,10 +31949,45 @@ void CompilerMSL::emit_mesh_outputs()
  					             interface_word_swizzle(elem_type, part), ")");
  				statement("spvP.", to_member_name(type_prim, index), " = ", value, ";");
  			}
