@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 21 Nov 2026 17:11:58 -0800
-Subject: [PATCH 101/102] MSL: compare a rectangle gather with the function its
+Subject: [PATCH 101/103] MSL: compare a rectangle gather with the function its
  caller passes
 
 spvGatherRectCompare gathers through a constexpr sampler: Metal gathers

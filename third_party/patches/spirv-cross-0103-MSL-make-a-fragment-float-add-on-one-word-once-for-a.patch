@@ -1,0 +1,218 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 7 Dec 2026 20:34:20 -0800
+Subject: [PATCH 103/103] MSL: make a fragment float add on one word once for a
+ SIMD group
+
+A fragment function in which every invocation adds a float to the same
+word of a storage buffer made one atomic add per invocation: a draw
+over a large area made tens of thousands of adds on that word, and on
+some Apple GPUs that work outlasted the GPU's lockup detection, so the
+command buffer ended with a GPU hang error and the draw was lost.
+
+Such an add is now made once for the invocations of a SIMD group when
+it stands at the top level of the entry point (outside every
+selection, loop and switch) on a member of a storage buffer named by
+constant indices, an address that is the same in every invocation. It
+is emitted as a call of spvAtomicFloatAddSimdGroup: in the order of
+the group's invocations, the first that is not a helper invocation
+adds the group's sum in one atomic add, and every invocation returns
+the value the word held before that add plus the sum of the values of
+the invocations before it in that order. A helper invocation, and with
+the discard checks a discarded one, adds -0, the identity of the add,
+and is never the one that adds.
+
+OpenGL 4.6 section 7.13.1 leaves the order of atomic operations from
+different invocations undefined. Where every partial sum is exact, as
+for values on one binary grid whose totals stay below 2^24 steps of
+it, the results are those of the single adds made in that order. Where
+a partial sum rounds, the group's values are rounded together: a
+returned value and the word's new value can then differ in their last
+bits from those of any order of single adds.
+
+Every other float add in device memory keeps Metal's float add.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 96 +++++++++++++++++++++++++++++++++++++++++++++++++--
+ spirv_msl.hpp |  8 +++++
+ 2 files changed, 101 insertions(+), 3 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index c0e475f1..fc7b43c9 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -10260,6 +10260,32 @@ static const char *const appgl_atomic_float[] = {
+ 	"",
+ };
+ 
++// [appgl-local] appgl_float_add_by_simd_group: a float add in device memory that the invocations of a SIMD group make
++// on one word together, made once for the group. In the order of the group's invocations (the order of its prefix
++// sums), the first that is not a helper invocation adds the group's sum in one atomic add; every invocation then returns
++// the value the word held before that add (read from that invocation's result, every other invocation's bits being 0)
++// plus the sum of the values of the invocations before it in that order. A helper invocation (`helper`) adds -0, the
++// identity of the add, so it changes neither the sum nor what the others return. P is a pointer to an atomic_float in
++// device memory. Every SIMD-group function stands outside the branch, for every invocation of the group.
++static const char *const appgl_atomic_float_add_simd_group[] = {
++	"template<typename P>",
++	"float spvAtomicFloatAddSimdGroup(P p, float v, bool helper)",
++	"{",
++	"    float t = helper ? -0.0 : v;",
++	"    float sum = simd_sum(t);",
++	"    float before = simd_prefix_exclusive_sum(t);",
++	"    bool first = !helper && simd_prefix_exclusive_sum(helper ? 0u : 1u) == 0u;",
++	"    uint bits = 0u;",
++	"    if (first)",
++	"    {",
++	"        bits = as_type<uint>(atomic_fetch_add_explicit(p, sum, memory_order_relaxed));",
++	"    }",
++	"    float base = as_type<float>(simd_or(bits));",
++	"    return first ? base : base + before;",
++	"}",
++	"",
++};
++
+ // [appgl-local] appgl_emit_atomic64: the atomic memory functions on 64-bit integers, which Metal has no function for
+ // that returns the old value, made under a 32-bit lock word. The invocation that takes the lock reads the value's two
+ // 32-bit words (the low one first) through atomic adds of zero, writes them back with atomic stores when the value
+@@ -12426,6 +12452,12 @@ void CompilerMSL::emit_custom_functions()
+ 				statement(line);
+ 			break;
+ 
++		// [appgl-local] See appgl_atomic_float_add_simd_group.
++		case SPVFuncImplAppGLAtomicFloatAddSimdGroup:
++			for (auto *line : appgl_atomic_float_add_simd_group)
++				statement(line);
++			break;
++
+ 		// [appgl-local] See appgl_atomic64.
+ 		case SPVFuncImplAppGLAtomic64:
+ 			for (auto *line : appgl_atomic64)
+@@ -18603,9 +18635,11 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ // word: a call of a helper (SPVFuncImplAppGLAtomicFloat), except the exchange in device memory, which is the unsigned
+ // exchange of the value's bits in the statement itself, the operation of an integer exchange (the bits are stored and
+ // returned as they are, and the statement names the word in an atomic call as Metal's float form did). An add in
+-// device memory keeps Metal's float add, and a float image of a stage translated with Metal's texture atomics keeps
+-// its form (Metal's texture atomics take 32-bit integer textures). Returns false, emitting nothing, for every other
+-// atomic.
++// device memory keeps Metal's float add; the one that every invocation of a fragment function's SIMD group makes on one
++// word (appgl_float_add_by_simd_group) is made once for the group by a call of spvAtomicFloatAddSimdGroup, whose last
++// argument is true for an invocation that makes no update (a helper invocation and, with the discard checks, a
++// discarded one). A float image of a stage translated with Metal's texture atomics keeps its form (Metal's texture
++// atomics take 32-bit integer textures). Returns false, emitting nothing, for every other atomic.
+ bool CompilerMSL::appgl_emit_float_atomic(uint32_t result_type, uint32_t result_id, Op opcode, uint32_t obj,
+                                           uint32_t op1, uint32_t op2, bool use_native_image_atomic)
+ {
+@@ -18614,6 +18648,18 @@ bool CompilerMSL::appgl_emit_float_atomic(uint32_t result_type, uint32_t result_
+ 	if (type.basetype != SPIRType::Float || type.width != 32 || type.vecsize != 1 || use_native_image_atomic)
+ 		return false;
+ 	const bool workgroup = ptr_type.storage == StorageClassWorkgroup;
++	if (opcode == OpAtomicFAddEXT && !workgroup && appgl_float_add_by_simd_group(obj))
++	{
++		add_spv_func_and_recompile(SPVFuncImplAppGLAtomicFloatAddSimdGroup);
++		auto *var = maybe_get_backing_variable(obj);
++		string no_update = needs_frag_discard_checks() ? builtin_to_glsl(BuiltInHelperInvocation, StorageClassInput) :
++		                                                 string("simd_is_helper_thread()");
++		string exp = join("spvAtomicFloatAddSimdGroup((", get_variable_address_space(*var), " atomic_float*)",
++		                  to_enclosed_pointer_expression(obj), ", ", to_unpacked_expression(op1), ", ", no_update, ")");
++		emit_op(result_type, result_id, exp, false);
++		flush_all_atomic_capable_variables();
++		return true;
++	}
+ 	const char *helper = nullptr;
+ 	// The exchange in device memory: the form below the space.
+ 	const bool device_exchange = opcode == OpAtomicExchange && !workgroup;
+@@ -18686,6 +18732,35 @@ bool CompilerMSL::appgl_emit_float_atomic(uint32_t result_type, uint32_t result_
+ 	return true;
+ }
+ 
++// [appgl-local] The float adds in device memory that appgl_emit_float_atomic makes once for the invocations of a SIMD
++// group: those of a fragment function's entry point that stand outside every selection, loop and switch (the
++// statement is at the function's outermost scope, and its block is no loop's header and lies in no loop, so that a for
++// or while statement at that scope never carries it: every invocation that reaches the end of the function made the
++// add once, the same add as the other invocations of its group) on a member of a storage buffer named by constant
++// indices (an address that is the same in every invocation). An add on a buffer of the fragment interlock keeps the
++// form of each invocation.
++bool CompilerMSL::appgl_float_add_by_simd_group(uint32_t obj)
++{
++	if (get_execution_model() != ExecutionModelFragment || !msl_options.supports_msl_version(2, 3) ||
++	    msl_options.emulate_subgroups)
++		return false;
++	if (!current_function || current_function->self != ir.default_entry_point || indent != 1)
++		return false;
++	if (current_continue_block || !current_emitting_block || current_emitting_block->merge == SPIRBlock::MergeLoop ||
++	    current_emitting_block->loop_dominator != BlockID(SPIRBlock::NoDominator))
++		return false;
++	auto &ptr_type = expression_type(obj);
++	if (ptr_type.storage != StorageClassStorageBuffer && ptr_type.storage != StorageClassUniform)
++		return false;
++	auto *var = maybe_get_backing_variable(obj);
++	if (!var || interlocked_resources.count(var->self))
++		return false;
++	auto &var_type = get<SPIRType>(var->basetype);
++	const bool buffer_block = var->storage == StorageClassStorageBuffer ||
++	                          (var->storage == StorageClassUniform && has_decoration(var_type.self, DecorationBufferBlock));
++	return buffer_block && appgl_constant_buffer_chains.count(obj) != 0;
++}
++
+ // [appgl-local] Record the storage-buffer variable behind an atomic's pointer operand.
+ void CompilerMSL::appgl_note_atomic_buffer_pointer(uint32_t ptr)
+ {
+@@ -29246,6 +29321,21 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+ 		set<SPIRExpression>(id, "", result_type, true);
+ 		self.register_read(id, ptr, true);
+ 		self.ir.ids[id].set_allow_type_rewrite();
++
++		// [appgl-local] A chain into a storage buffer whose every index is a constant (appgl_constant_buffer_chains).
++		bool appgl_constant = self.appgl_constant_buffer_chains.count(ptr) != 0;
++		if (!appgl_constant)
++		{
++			auto *appgl_var = self.maybe_get<SPIRVariable>(ptr);
++			appgl_constant = appgl_var && (appgl_var->storage == StorageClassStorageBuffer ||
++			                               (appgl_var->storage == StorageClassUniform &&
++			                                self.has_decoration(self.get<SPIRType>(appgl_var->basetype).self,
++			                                                    DecorationBufferBlock)));
++		}
++		for (uint32_t appgl_i = 3; appgl_constant && appgl_i < length; appgl_i++)
++			appgl_constant = self.ir.ids[args[appgl_i]].get_type() == TypeConstant;
++		if (appgl_constant)
++			self.appgl_constant_buffer_chains.insert(id);
+ 		break;
+ 	}
+ 
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 14d6a6d5..6c219fee 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1369,6 +1369,8 @@ protected:
+ 		SPVFuncImplMeshOwnerArray,
+ 		// [appgl-local] The atomic memory functions on a 32-bit float made of the 32-bit unsigned atomics.
+ 		SPVFuncImplAppGLAtomicFloat,
++		// [appgl-local] A float add in device memory made once for the invocations of a SIMD group.
++		SPVFuncImplAppGLAtomicFloatAddSimdGroup,
+ 		// [appgl-local] The atomic memory functions on 64-bit integers under a lock word.
+ 		SPVFuncImplAppGLAtomic64,
+ 	};
+@@ -1741,6 +1743,9 @@ protected:
+ 	// [appgl-local] A 32-bit float atomic lowered onto 32-bit unsigned atomics; false when it emitted nothing.
+ 	bool appgl_emit_float_atomic(uint32_t result_type, uint32_t result_id, Op opcode, uint32_t obj, uint32_t op1,
+ 	                             uint32_t op2, bool use_native_image_atomic);
++	// [appgl-local] True for a float add in device memory that appgl_emit_float_atomic makes once for the invocations
++	// of a SIMD group (spvAtomicFloatAddSimdGroup).
++	bool appgl_float_add_by_simd_group(uint32_t obj);
+ 	// [appgl-local] A 64-bit integer atomic made under a lock word (appgl_atomic64_lock); false when it emitted nothing.
+ 	bool appgl_emit_atomic64(uint32_t result_type, uint32_t result_id, Op opcode, uint32_t obj, uint32_t op1,
+ 	                         uint32_t op2);
+@@ -1888,6 +1893,9 @@ protected:
+ 	// [appgl-local] those of them that an atomic on a 32-bit float updates: a plain 32-bit
+ 	// float load from one of them is emitted the same way, on the word's bits.
+ 	std::unordered_set<uint32_t> appgl_atomic_float_buffer_vars;
++	// [appgl-local] access chains into a storage buffer whose every index is a constant: the address they name is the
++	// same in every invocation (appgl_float_add_by_simd_group).
++	std::unordered_set<uint32_t> appgl_constant_buffer_chains;
+ 	void appgl_note_atomic_buffer_pointer(uint32_t ptr);
+ 	void appgl_note_atomic_float_buffer_pointer(uint32_t ptr);
+ 	// [appgl-local] appgl_atomic64_lock: the pointer operands of the module's 64-bit integer atomics on threadgroup or
+-- 
+2.54.0 (Apple Git-157)
+

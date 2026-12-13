@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 03:16:43 -0800
-Subject: [PATCH 074/102] MSL: keep a stage's gl_CullDistance output in a local
+Subject: [PATCH 074/103] MSL: keep a stage's gl_CullDistance output in a local
  array
 
 Metal has no cull distance attribute, so the stage-out structure of a
