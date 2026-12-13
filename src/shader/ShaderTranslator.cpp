@@ -295,8 +295,9 @@ struct StorageImageAccessVariables {
 
 struct StorageBufferAccessVariables {
     std::unordered_set<std::uint32_t> writes;
-    // Buffers a floating-point atomic operation acts on, kept apart from
-    // the writes above, which name the buffers a draw marks as written.
+    // Buffers a floating-point atomic operation acts on. Such an operation
+    // writes the buffer as an integer one does, so each of them is in the
+    // writes above as well.
     std::unordered_set<std::uint32_t> floatAtomics;
 };
 
@@ -948,6 +949,8 @@ StorageBufferAccessVariables storageBufferAccessVariables(
                     if (storageIds.find(base) != storageIds.end()) {
                         access.floatAtomics.insert(base);
                     }
+                    // The operation stores its result in the buffer.
+                    markWrite(inst[3]);
                 }
                 break;
             default:
