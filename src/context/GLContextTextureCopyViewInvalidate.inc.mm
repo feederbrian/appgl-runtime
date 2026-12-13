@@ -239,7 +239,15 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     // into a 2D_MULTISAMPLE destination and expects INVALID_OPERATION.
     auto getSamples = [&](GLuint name, bool isTex) -> GLsizei {
         if (isTex) {
-            GLTextureObject* tex = impl_->objects->textures().get(name);
+            // A texture view holds no image of its own: it shares the data
+            // store of the texture it views (GL 4.6 core section 8.18),
+            // whose images carry the sample count.
+            const GLTextureObject* tex = impl_->objects->textures().get(name);
+            for (int hops = 0;
+                 tex != nullptr && tex->viewSourceTexture != 0 && hops < 32;
+                 ++hops) {
+                tex = impl_->objects->textures().get(tex->viewSourceTexture);
+            }
             return tex != nullptr ? tex->desc.samples : 0;
         }
         GLRenderbufferObject* rb = impl_->objects->renderbuffers().get(name);
@@ -437,22 +445,58 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     // order (the level's framebuffer row order), row by row when not. Two
     // formats of the same texel size that are not the same Metal format
     // are copied through a texture of the source's format, viewed in the
-    // destination's format. Texture views, sparse textures, depth and
-    // stencil formats, renderbuffers and a pair of a multisample texture
-    // and a multisample array texture keep the route below.
+    // destination's format. A texture view is copied from or into the
+    // texture whose data store it shares, at the layers it views (section
+    // 8.18). Sparse textures, depth and stencil formats, renderbuffers and
+    // a pair of a multisample texture and a multisample array texture keep
+    // the route below.
     if (srcIsTex && dstIsTex && srcTarget == dstTarget && srcIsMSTarget &&
         isColorFormat(srcInternal) && isColorFormat(dstInternal)) {
-        GLTextureObject* msSrc = impl_->objects->textures().get(srcName);
-        GLTextureObject* msDst = impl_->objects->textures().get(dstName);
+        // The texture holding an operand's storage, its name, the first of
+        // its layers the operand names (a view's first layer) and how many
+        // (0: every layer of the storage).
+        struct MultisampleCopyOperand {
+            GLTextureObject* storage = nullptr;
+            GLuint storageName = 0;
+            GLint layerBase = 0;
+            GLsizei viewLayers = 0;
+        };
+        auto multisampleCopyOperand = [&](GLuint name) {
+            MultisampleCopyOperand op;
+            GLTextureObject* tex = impl_->objects->textures().get(name);
+            op.storageName = name;
+            if (tex != nullptr && tex->viewSourceTexture != 0) {
+                op.layerBase = std::max<GLint>(tex->viewMinLayer, 0);
+                op.viewLayers = std::max<GLsizei>(
+                    tex->viewNumLayers > 0 ? tex->viewNumLayers
+                                           : tex->desc.layers,
+                    1);
+                for (int hops = 0;
+                     tex != nullptr && tex->viewSourceTexture != 0 &&
+                     hops < 32;
+                     ++hops) {
+                    op.storageName = tex->viewSourceTexture;
+                    tex = impl_->objects->textures().get(op.storageName);
+                }
+                if (tex != nullptr && tex->viewSourceTexture != 0) {
+                    tex = nullptr;
+                }
+            }
+            op.storage = tex;
+            return op;
+        };
+        const MultisampleCopyOperand srcOp = multisampleCopyOperand(srcName);
+        const MultisampleCopyOperand dstOp = multisampleCopyOperand(dstName);
+        GLTextureObject* msSrc = srcOp.storage;
+        GLTextureObject* msDst = dstOp.storage;
         const bool plainStorage =
             msSrc != nullptr && msDst != nullptr &&
-            msSrc->viewSourceTexture == 0 && msDst->viewSourceTexture == 0 &&
             !msSrc->sparseTexture && !msDst->sparseTexture;
         if (plainStorage && msSrc->metalTexture == nullptr) {
-            (void)impl_->replaceMetalTexture(*msSrc, srcName);
+            (void)impl_->replaceMetalTexture(*msSrc, srcOp.storageName);
         }
         if (plainStorage && msDst->metalTexture == nullptr) {
-            (void)impl_->replaceMetalTexture(*msDst, dstName);
+            (void)impl_->replaceMetalTexture(*msDst, dstOp.storageName);
         }
         id<MTLTexture> srcMs = plainStorage
             ? (__bridge id<MTLTexture>)msSrc->metalTexture : nil;
@@ -537,6 +581,14 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
             bool srcRowsFlipped = false, dstRowsFlipped = false;
             levelShape(*msSrc, srcW, srcH, srcLayers, srcRowsFlipped);
             levelShape(*msDst, dstW, dstH, dstLayers, dstRowsFlipped);
+            // A view names the layers it views, its layer 0 its storage's
+            // layer layerBase.
+            if (srcOp.viewLayers > 0) {
+                srcLayers = srcOp.viewLayers;
+            }
+            if (dstOp.viewLayers > 0) {
+                dstLayers = dstOp.viewLayers;
+            }
             auto outside = [](GLint offset, GLsizei extent, GLsizei size) {
                 return offset < 0 ||
                     static_cast<std::int64_t>(offset) + extent > size;
@@ -550,8 +602,12 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                 pushError(GL_INVALID_VALUE);
                 return false;
             }
+            // From here the layers are the storage's: a view's layer z is
+            // its storage's layer layerBase + z.
+            srcZ += srcOp.layerBase;
+            dstZ += dstOp.layerBase;
             impl_->prepareLazyFboCanonicalClearForTextureGpuWrite(
-                dstName, "copy-image-sub-data");
+                dstOp.storageName, "copy-image-sub-data");
             // Every command recorded before the copy is submitted first, so
             // the copy reads what earlier draws wrote and earlier reads of
             // the destination see it unchanged.
@@ -699,12 +755,12 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
             }
             lease.commitAndWait(AppGLCommandReason::CopyImageBlit);
             impl_->finishLazyFboCanonicalClearTextureGpuWrite(
-                dstName, "copy-image-sub-data");
+                dstOp.storageName, "copy-image-sub-data");
             msDst->colorShadowBehindMetal = true;
             msDst->colorShadowAuthoritative = false;
             impl_->markGpuResourceWrites({
                 {Impl::GpuResourceAccess::Kind::Texture,
-                 dstName,
+                 dstOp.storageName,
                  kProducerCopyWrite}
             });
             return true;
