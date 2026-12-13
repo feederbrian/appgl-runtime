@@ -19236,7 +19236,7 @@ struct GLContext::Impl {
         }
         const GLenum target = object.target != 0 ? object.target : object.desc.target;
         if (target != GL_TEXTURE_2D && target != GL_TEXTURE_2D_ARRAY &&
-            target != GL_TEXTURE_CUBE_MAP_ARRAY) {
+            target != GL_TEXTURE_CUBE_MAP && target != GL_TEXTURE_CUBE_MAP_ARRAY) {
             return false;
         }
         id<MTLTexture> current = metalTextureFromRaw(object.metalTexture);
@@ -19277,18 +19277,23 @@ struct GLContext::Impl {
         const MTLTextureType textureType = current.textureType;
         if (textureType != MTLTextureType2D &&
             textureType != MTLTextureType2DArray &&
+            textureType != MTLTextureTypeCube &&
             textureType != MTLTextureTypeCubeArray) {
             return false;
         }
+        const bool cube = textureType == MTLTextureTypeCube;
         const NSUInteger mipCount = nonZeroMipLevelCount(current.mipmapLevelCount);
         const NSUInteger slices = textureType == MTLTextureTypeCubeArray
             ? current.arrayLength * 6u
             : (textureType == MTLTextureType2DArray ? current.arrayLength : 1u);
         // Each level's kept blocks: one tight image of block rows a slice,
-        // as the compressed uploads keep them. A level whose blocks do not
-        // cover the level's image in the texture leaves the texture as it is.
+        // as the compressed uploads keep them; a cube map keeps each face's
+        // in the face's own record. A level whose blocks do not cover the
+        // level's image in the texture leaves the texture as it is.
         struct LevelBlocks {
             NSUInteger mip;
+            NSUInteger firstSlice;
+            NSUInteger sliceCount;
             NSUInteger width;
             NSUInteger height;
             NSUInteger rowBytes;
@@ -19296,23 +19301,40 @@ struct GLContext::Impl {
             const std::uint8_t* bytes;
         };
         std::vector<LevelBlocks> uploads;
-        for (const auto& [levelIndex, image] : object.levels) {
+        auto collect = [&](GLint levelIndex, const GLTextureImageLevel& image,
+                           NSUInteger firstSlice, NSUInteger sliceCount) -> bool {
             if (!image.defined || image.compressedData.empty()) {
-                continue;
+                return true;
             }
             const NSUInteger mip = static_cast<NSUInteger>(levelIndex);
-            if (mip >= mipCount) {
+            if (levelIndex < 0 || mip >= mipCount) {
                 return false;
             }
             const NSUInteger width = mipDimensionAtLevel(current.width, mip);
             const NSUInteger height = mipDimensionAtLevel(current.height, mip);
             const NSUInteger rowBytes = ceilDivBlocks(width, block.width) * block.bytes;
             const NSUInteger imageBytes = rowBytes * ceilDivBlocks(height, block.height);
-            if (image.compressedData.size() != imageBytes * slices) {
+            if (image.compressedData.size() != imageBytes * sliceCount) {
                 return false;
             }
-            uploads.push_back({mip, width, height, rowBytes, imageBytes,
-                               image.compressedData.data()});
+            uploads.push_back({mip, firstSlice, sliceCount, width, height, rowBytes,
+                               imageBytes, image.compressedData.data()});
+            return true;
+        };
+        if (cube) {
+            for (std::size_t face = 0; face < object.cubeFaceLevels.size(); ++face) {
+                for (const auto& [levelIndex, image] : object.cubeFaceLevels[face]) {
+                    if (!collect(levelIndex, image, static_cast<NSUInteger>(face), 1u)) {
+                        return false;
+                    }
+                }
+            }
+        } else {
+            for (const auto& [levelIndex, image] : object.levels) {
+                if (!collect(levelIndex, image, 0u, slices)) {
+                    return false;
+                }
+            }
         }
         MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
         ScopedOwnedMetalObject descRelease(desc);
@@ -19340,10 +19362,10 @@ struct GLContext::Impl {
             return false;
         }
         for (const LevelBlocks& upload : uploads) {
-            for (NSUInteger slice = 0; slice < slices; ++slice) {
+            for (NSUInteger slice = 0; slice < upload.sliceCount; ++slice) {
                 [blockTexture replaceRegion:MTLRegionMake2D(0, 0, upload.width, upload.height)
                                 mipmapLevel:upload.mip
-                                      slice:slice
+                                      slice:upload.firstSlice + slice
                                   withBytes:upload.bytes + slice * upload.imageBytes
                                 bytesPerRow:upload.rowBytes
                               bytesPerImage:upload.imageBytes];

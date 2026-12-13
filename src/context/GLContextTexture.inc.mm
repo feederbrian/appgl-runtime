@@ -1395,8 +1395,11 @@ bool GLContext::compressedCubeFacesSubImage(GLTextureObject& object, GLint level
         }
         image.framebufferYFlipped = false;
     }
-    // A cube map whose Metal texture holds the format's blocks takes the
-    // faces' regions as they are written, as the other targets do.
+    // A cube map whose faces hold these blocks or nothing samples them from
+    // a cube texture of the format's block pixel format; a cube map whose
+    // Metal texture holds the format's blocks takes the faces' regions as
+    // they are written, as the other targets do.
+    (void)impl_->adoptCompressedBlockStorage(object, 0);
     id<MTLTexture> metalTex = (__bridge id<MTLTexture>)object.metalTexture;
     if (metalTex != nil && impl_->capabilities != nullptr &&
         metalTex.textureType == MTLTextureTypeCube) {

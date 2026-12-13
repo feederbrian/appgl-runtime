@@ -3328,11 +3328,9 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
     }
     if (cubeFace >= 0) {
         object->cubeFaceLevels[static_cast<std::size_t>(cubeFace)][level] = image;
-        object->levels[level] = image;
         if (level == 0) {
             object->cubeFacesDefined |= static_cast<std::uint8_t>(1u << cubeFace);
         }
-        return true;
     }
     object->levels[level] = std::move(image);
 
@@ -3357,6 +3355,9 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
     id<MTLTexture> existing = (__bridge id<MTLTexture>)object->metalTexture;
     const bool arrayTexture = effectiveTarget == GL_TEXTURE_2D_ARRAY;
     const bool cubeArrayTexture = effectiveTarget == GL_TEXTURE_CUBE_MAP_ARRAY;
+    // A cube map keeps its faces as the six slices of a cube texture of the
+    // block pixel format, each face written into its slice.
+    const bool cubeTexture = cubeFace >= 0;
     const bool slicedTexture = arrayTexture || cubeArrayTexture;
     const NSUInteger uploadSlices = slicedTexture ? static_cast<NSUInteger>(depth) : 1u;
     const NSUInteger arrayLength = cubeArrayTexture
@@ -3366,7 +3367,8 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         ? MTLTextureType3D
         : (cubeArrayTexture
                ? MTLTextureTypeCubeArray
-               : (arrayTexture ? MTLTextureType2DArray : MTLTextureType2D));
+               : (arrayTexture ? MTLTextureType2DArray
+                               : (cubeTexture ? MTLTextureTypeCube : MTLTextureType2D)));
     // The mipmap chain of a three-dimensional image also halves its depth.
     const NSUInteger allocationMipCount = metalNaturalMipLevelCountForTexture(
         effectiveTarget,
@@ -3427,6 +3429,37 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         }
         object->metalTexture = transferRetainedMetalObject(newTex);
         existing = newTex;
+        // The faces of a cube map arrive one at a time: the other faces a
+        // texture made again would not hold are written into it from the
+        // blocks each keeps.
+        if (cubeTexture) {
+            const NSUInteger mipCount = nonZeroMipLevelCount(newTex.mipmapLevelCount);
+            for (std::size_t face = 0; face < object->cubeFaceLevels.size(); ++face) {
+                for (const auto& [faceLevel, faceImage] : object->cubeFaceLevels[face]) {
+                    if ((static_cast<int>(face) == cubeFace && faceLevel == level) ||
+                        faceLevel < 0 || !faceImage.defined ||
+                        faceImage.desc.internalFormat != internalformat ||
+                        faceImage.compressedData.empty() ||
+                        static_cast<NSUInteger>(faceLevel) >= mipCount) {
+                        continue;
+                    }
+                    const NSUInteger mip = static_cast<NSUInteger>(faceLevel);
+                    const NSUInteger faceW = mipDimensionAtLevel(newTex.width, mip);
+                    const NSUInteger faceH = mipDimensionAtLevel(newTex.height, mip);
+                    const NSUInteger rowBytes = ceilDivBlocks(faceW, block.width) * block.bytes;
+                    const NSUInteger imageBytes = rowBytes * ceilDivBlocks(faceH, block.height);
+                    if (faceImage.compressedData.size() != imageBytes) {
+                        continue;
+                    }
+                    [newTex replaceRegion:MTLRegionMake2D(0, 0, faceW, faceH)
+                              mipmapLevel:mip
+                                    slice:static_cast<NSUInteger>(face)
+                                withBytes:faceImage.compressedData.data()
+                              bytesPerRow:rowBytes
+                            bytesPerImage:imageBytes];
+                }
+            }
+        }
     }
     // Upload payload (if provided). GL_UNPACK_* values are specified in
     // texels; compressed row/image strides are derived in blocks.
@@ -3528,6 +3561,13 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
                              bytesPerRow:srcRowBytes
                            bytesPerImage:srcImageBytes];
             }
+        } else if (cubeTexture) {
+            [existing replaceRegion:region
+                        mipmapLevel:mipLevel
+                              slice:static_cast<NSUInteger>(cubeFace)
+                          withBytes:baseBytes
+                        bytesPerRow:srcRowBytes
+                      bytesPerImage:srcImageBytes];
         } else {
             [existing replaceRegion:region
                         mipmapLevel:mipLevel
