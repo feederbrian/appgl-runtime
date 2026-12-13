@@ -18128,6 +18128,13 @@ struct GLContext::Impl {
             if (srgbMSNeedsLinearStorage) {
                 desc.usage |= MTLTextureUsagePixelFormatView;
             }
+            // A packed depth-stencil texture sampled with
+            // DEPTH_STENCIL_TEXTURE_MODE STENCIL_INDEX is read through a view
+            // of its storage in the stencil-only pixel format, which Metal
+            // permits only on a texture created for pixel-format views.
+            if (chosenFormat == MTLPixelFormatDepth32Float_Stencil8) {
+                desc.usage |= MTLTextureUsagePixelFormatView;
+            }
             // Apple Silicon rejects MTLStorageModeShared on MS textures
             // (Metal validation "A texture with MTLTextureType2DMultisample
             // can only be created with MTLStorageModePrivate").
@@ -20491,12 +20498,15 @@ struct GLContext::Impl {
                proxyFormat == MTLPixelFormatR8Uint;
     }
 
-    // The pixel format of a view that reads the stencil of a single-sample
-    // combined depth-stencil texture from a shader, or Invalid. Metal reads
-    // the stencil of such a texture only through a view of it in the
-    // matching stencil-only format; the view shares the texture's storage.
+    // The pixel format of a view that reads the stencil of a combined
+    // depth-stencil texture from a shader, or Invalid. Metal reads the
+    // stencil of such a texture only through a view of it in the matching
+    // stencil-only format; the view shares the texture's storage. A
+    // multisample texture is viewed so when it was created for views in
+    // another pixel format, and not when it holds a sample count the device
+    // does not store (its samples are slices of a texture with fewer).
     static MTLPixelFormat stencilAspectSamplingFormat(id<MTLTexture> tex) {
-        if (tex == nil || tex.sampleCount > 1) {
+        if (tex == nil) {
             return MTLPixelFormatInvalid;
         }
         switch (tex.textureType) {
@@ -20504,6 +20514,14 @@ struct GLContext::Impl {
             case MTLTextureType2DArray:
             case MTLTextureTypeCube:
             case MTLTextureTypeCubeArray:
+                break;
+            case MTLTextureType2DMultisample:
+            case MTLTextureType2DMultisampleArray:
+                if ((tex.usage & MTLTextureUsagePixelFormatView) == 0 ||
+                    sample_emulation::imageLayout((__bridge const void*)tex,
+                                                  nullptr)) {
+                    return MTLPixelFormatInvalid;
+                }
                 break;
             default:
                 return MTLPixelFormatInvalid;
