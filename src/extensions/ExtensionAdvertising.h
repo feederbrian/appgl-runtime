@@ -594,7 +594,13 @@ bool nvShaderAtomicInt64Requested();
 // stages make both of the 32-bit unsigned atomics on the value's bits. In
 // device memory (a buffer, or the buffer behind an emulated image atomic) the
 // exchange is the 32-bit unsigned exchange of the value's bits and the add is
-// Metal's float add. True unless APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT=0:
+// Metal's float add. A fragment shader's add on one buffer word, by constant
+// indices at the top level of main, in a draw into a target of one sample, is
+// made once for each SIMD group of the group's sum, each invocation returning
+// the value before that add plus the values of the invocations before it;
+// where a partial sum rounds, the group's values round together. On a target
+// of more than one sample each invocation makes its own add. True unless
+// APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT=0:
 // while it is false the name is not advertised, and the front end refuses the
 // extension's directive and leaves its macro undefined.
 bool nvShaderAtomicFloatRequested();
