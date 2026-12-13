@@ -6746,10 +6746,10 @@ static void traceProgramViewportPastTarget(const char* route,
 
 // The implicit level of detail of a draw whose viewport is limited to its
 // render target, which scales the window coordinates by the ratio of the two
-// rectangles: the bias that undoes that scale. The mesh-task encoder and the
-// program route's draws under the vertex function's Y mirror still limit
-// their viewport so; the program route's other draws keep GL's viewport and
-// bind zero.
+// rectangles: the bias that undoes that scale. The program route's draws
+// under the vertex function's Y mirror still limit their viewport so; the
+// program route's other draws and the mesh-task encoder keep GL's viewport
+// and bind zero.
 static float implicitLodViewportBiasCorrection(const TranslatedDrawInfo& info,
                                                bool isFBODraw,
                                                id<MTLTexture> colorTexture) {
@@ -48579,14 +48579,16 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             }
             [renc setViewports:viewports count:viewportCount];
         } else if (state.viewportWidth > 0 && state.viewportHeight > 0) {
-            const GLint rtW = static_cast<GLint>(rtWidth);
+            // GL 4.6 core section 13.8.1: the viewport as it is, also where
+            // it extends past the render target (Metal produces no fragment
+            // outside the target), its rows counted from the target's top
+            // when the rows are stored top first, as the program route's
+            // encoders set it.
             const GLint rtH = static_cast<GLint>(rtHeight);
-            const GLint glX = std::max<GLint>(0, state.viewportX);
-            const GLint glY = std::max<GLint>(0, state.viewportY);
-            const GLsizei glW = std::min<GLsizei>(
-                state.viewportWidth, static_cast<GLsizei>(std::max<GLint>(0, rtW - glX)));
-            const GLsizei glH = std::min<GLsizei>(
-                state.viewportHeight, static_cast<GLsizei>(std::max<GLint>(0, rtH - glY)));
+            const GLint glX = state.viewportX;
+            const GLint glY = state.viewportY;
+            const GLsizei glW = state.viewportWidth;
+            const GLsizei glH = state.viewportHeight;
             const bool flipY =
                 state.clipOrigin != GL_UPPER_LEFT || meshUpperLeftInClipSpace;
             MTLViewport vp;
@@ -48598,9 +48600,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             vp.height = static_cast<double>(glH);
             vp.znear = state.depthRangeNear;
             vp.zfar = state.depthRangeFar;
-            if (vp.width > 0 && vp.height > 0) {
-                [renc setViewport:vp];
-            }
+            traceProgramViewportPastTarget("mesh-tasks", glX, glY, glW, glH,
+                                           rtWidth, rtHeight, false, vp);
+            [renc setViewport:vp];
         }
         if (viewportCount > 1) {
             // One scissor rectangle per viewport (GL 4.6 section 14.9.2),
@@ -48849,11 +48851,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             }
             const NSInteger lodCorrectionSlot = implicitLodBiasCorrectionBufferSlot(stageMSL);
             if (lodCorrectionSlot >= 0) {
-                // Implicit level-of-detail exists in fragment shaders only;
-                // the other stages take zero, as the vertex stage does.
-                const float correction = s == kFragment
-                    ? implicitLodViewportBiasCorrection(state, isFBODraw, sizeTarget)
-                    : 0.0f;
+                // The viewport above is GL's own, never limited to the
+                // target: there is no scale for the implicit level of detail
+                // to undo, in any stage.
+                const float correction = 0.0f;
                 bindBytes(s, &correction, sizeof(correction),
                           static_cast<NSUInteger>(lodCorrectionSlot));
             }
