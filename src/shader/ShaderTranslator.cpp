@@ -11660,18 +11660,19 @@ bool spirvModuleDeclaresFp64(const std::uint32_t* spirv,
     return false;
 }
 
-// True when the module discards (OpKill or OpTerminateInvocation) and
-// updates memory atomically (an atomic store, exchange or read-modify-write
-// operation) and makes no compare-exchange: with the cross-compiler's
-// discard checks a skipped compare-exchange leaves its result unset, and a
-// loop that waits on that result might not end.
-bool spirvModuleDiscardsWithAtomicUpdates(const std::uint32_t* spirv,
-                                          std::size_t wordCount) {
+// True when the module discards (OpKill or OpTerminateInvocation) and makes
+// no compare-exchange. Such a module takes the cross-compiler's discard
+// checks, which it applies to a module that writes a buffer or an image (a
+// store, an image write or an atomic operation) and to no other. A module
+// with a compare-exchange is left without them: with the checks a skipped
+// compare-exchange leaves its result unset, and a loop that waits on that
+// result might not end.
+bool spirvModuleDiscardsWithoutCompareExchange(const std::uint32_t* spirv,
+                                               std::size_t wordCount) {
     if (spirv == nullptr || wordCount <= 5) {
         return false;
     }
     bool discards = false;
-    bool updatesAtomically = false;
     std::size_t cursor = 5;  // SPIR-V header.
     while (cursor < wordCount) {
         const std::uint32_t first = spirv[cursor];
@@ -11688,32 +11689,12 @@ bool spirvModuleDiscardsWithAtomicUpdates(const std::uint32_t* spirv,
         case spv::OpAtomicCompareExchange:
         case spv::OpAtomicCompareExchangeWeak:
             return false;
-        case spv::OpAtomicStore:
-        case spv::OpAtomicExchange:
-        case spv::OpAtomicIIncrement:
-        case spv::OpAtomicIDecrement:
-        case spv::OpAtomicIAdd:
-        case spv::OpAtomicISub:
-        case spv::OpAtomicSMin:
-        case spv::OpAtomicUMin:
-        case spv::OpAtomicSMax:
-        case spv::OpAtomicUMax:
-        case spv::OpAtomicAnd:
-        case spv::OpAtomicOr:
-        case spv::OpAtomicXor:
-        case spv::OpAtomicFlagTestAndSet:
-        case spv::OpAtomicFlagClear:
-        case spv::OpAtomicFMinEXT:
-        case spv::OpAtomicFMaxEXT:
-        case spv::OpAtomicFAddEXT:
-            updatesAtomically = true;
-            break;
         default:
             break;
         }
         cursor += length;
     }
-    return discards && updatesAtomically;
+    return discards;
 }
 
 // True when an image atomic of the module addresses an element of an image
@@ -16165,12 +16146,14 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // 4.60 section 6.4); the stores, atomics and atomic counter updates of
         // a helper invocation have no effect (OpenGL 4.6 section 7.13.1). The
         // translator lowers discard to discard_fragment(), after which the
-        // invocation keeps running as a helper invocation. For a fragment
-        // module that discards and updates memory atomically, set the
-        // cross-compiler's discard checks: the function then tracks whether
-        // the invocation was discarded or is a helper, and makes each store
-        // and atomic operation only when it is neither.
-        if (isFragment && spirvModuleDiscardsWithAtomicUpdates(spirv, wordCount)) {
+        // invocation keeps running as a helper invocation, and on a target of
+        // more than one sample its stores to a buffer land. For a fragment
+        // module that discards, set the cross-compiler's discard checks: a
+        // function that writes a buffer or an image then tracks whether the
+        // invocation was discarded or is a helper, and makes each store, image
+        // write and atomic operation only when it is neither
+        // (spirvModuleDiscardsWithoutCompareExchange).
+        if (isFragment && spirvModuleDiscardsWithoutCompareExchange(spirv, wordCount)) {
             mslOpts.check_discarded_frag_stores = true;
         }
         // Step 7 (phase-7-1): env-gated argument-buffers (Tier-2)
