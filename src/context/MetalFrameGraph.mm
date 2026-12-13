@@ -10270,7 +10270,10 @@ static bool appglMslIdentifierChar(char c)
 //     exactly one invocation, so the current sample's bit alone.
 // The rewrite renames the input parameter and opens main0's body with
 // a local of the original name that carries the GL value; the body
-// reads the local unchanged. Every anchor miss returns the original.
+// reads the local unchanged. With multisample rasterization disabled a
+// function that reads the sample id without the coverage input is
+// rewritten too: gl_SampleID reads 0 there in every case. Every anchor
+// miss returns the original.
 // The input is spelled [[sample_mask, post_depth_coverage]] when the
 // shader asks for the coverage after the early depth and stencil tests
 // (layout(post_depth_coverage) in); section 15.2.2 states the same two
@@ -10345,33 +10348,39 @@ static std::string rewriteFragmentMSLForCoverageInput(const std::string& fsMsl,
         }
     }
     const std::string maskName = parameterName(maskAttribute);
-    if (maskName.empty()) return fsMsl;
     const std::string sampleIdName = parameterName("[[sample_id]]");
+    // Without multisample rasterization the sample id reads 0 whether or
+    // not the function also has the coverage input (GL 4.6 section
+    // 15.2.2).
+    if (maskName.empty() && (!coverageSingle || sampleIdName.empty())) return fsMsl;
 
-    std::string expr;
     std::string prologue;
     if (coverageSingle) {
         // One invocation per pixel, as GL rasterizes without
         // multisampling: a [[sample_id]] parameter would make Metal run
         // the function per sample, so it goes, and the name reads 0.
-        expr = "1u";
         if (!sampleIdName.empty()) {
             prologue += "    uint " + sampleIdName + " = 0u;\n";
         }
+        if (!maskName.empty()) {
+            prologue = "    uint " + maskName + " = 1u;\n" + prologue;
+        }
     } else if (!sampleIdName.empty()) {
         // The body keeps reading the sample id by its own name.
-        expr = "_ap_coverage_in & (1u << " + sampleIdName + ")";
+        prologue = "    uint " + maskName + " = _ap_coverage_in & (1u << " +
+                   sampleIdName + ");\n";
     } else {
         return fsMsl;
     }
-    prologue = "    uint " + maskName + " = " + expr + ";\n" + prologue;
 
     std::string head = fsMsl.substr(0, bodyOpen + 1);
     if (coverageSingle) {
         // Neither per-sample input stays: the coverage is a constant here
         // and the sample id reads 0, and an input of either kind keeps
         // Metal on per-sample execution.
-        removeParameter(head, maskAttribute);
+        if (!maskName.empty()) {
+            removeParameter(head, maskAttribute);
+        }
         if (!sampleIdName.empty()) {
             removeParameter(head, "[[sample_id]]");
         }
