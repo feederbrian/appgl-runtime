@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 7 Dec 2026 20:34:20 -0800
-Subject: [PATCH 103/103] MSL: make a fragment float add on one word once for a
+Subject: [PATCH 103/104] MSL: make a fragment float add on one word once for a
  SIMD group
 
 A fragment function in which every invocation adds a float to the same

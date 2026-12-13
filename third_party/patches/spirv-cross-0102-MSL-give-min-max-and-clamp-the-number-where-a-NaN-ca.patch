@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 21 Nov 2026 17:10:46 -0800
-Subject: [PATCH 102/103] MSL: give min, max and clamp the number where a NaN
+Subject: [PATCH 102/104] MSL: give min, max and clamp the number where a NaN
  can reach them
 
 GLSL leaves the result of min, max and clamp open when an operand is a

@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 12 Dec 2026 17:12:02 -0800
+Subject: [PATCH 104/104] MSL: pass the helper-invocation flag into a function
+ that discards
+
+With the discard checks (check_discarded_frag_stores) a discard sets
+the helper-invocation flag that guards every later store and atomic
+operation, and a function that discards takes that flag from its
+caller as an argument. The argument was added only when the block that
+ends in the discard held another instruction: a block of the discard
+alone, which a conditional discard in a function compiles to, left the
+function without the argument while its text assigned the flag, a name
+it never declared, so the Metal compiler refused the shader.
+
+The argument is now added for every block that ends in a discard.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index fc7b43c9..32f010ba 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -2976,15 +2976,17 @@ void CompilerMSL::extract_global_variables_from_function(uint32_t func_id, std::
+ 				break;
+ 			}
+ 
+-			if (needs_manual_helper_invocation_updates() && b.terminator == SPIRBlock::Kill &&
+-			    needs_helper_invocation)
+-				added_arg_ids.insert(builtin_helper_invocation_id);
+-
+ 			// TODO: Add all other operations which can affect memory.
+ 			// We should consider a more unified system here to reduce boiler-plate.
+ 			// This kind of analysis is done in several places ...
+ 		}
+ 
++		// [appgl-local] A block that ends in a discard sets the helper-invocation flag, so the function takes the
++		// flag as an argument whether or not the block holds another instruction: a block of the discard alone makes
++		// no pass of the loop above, and the flag was then assigned in a function that never declared it.
++		if (needs_manual_helper_invocation_updates() && b.terminator == SPIRBlock::Kill && needs_helper_invocation)
++			added_arg_ids.insert(builtin_helper_invocation_id);
++
+ 		if (b.terminator == SPIRBlock::EmitMeshTasks && builtin_task_grid_id != 0)
+ 		{
+ 			added_arg_ids.insert(builtin_task_grid_id);
+-- 
+2.54.0 (Apple Git-157)
+

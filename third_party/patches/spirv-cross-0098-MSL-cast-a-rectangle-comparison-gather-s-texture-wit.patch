@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 20 Nov 2026 13:27:32 -0800
-Subject: [PATCH 098/103] MSL: cast a rectangle comparison gather's texture
+Subject: [PATCH 098/104] MSL: cast a rectangle comparison gather's texture
  without depth typing
 
 A gather with a depth reference on a rectangle texture (in GLSL, a

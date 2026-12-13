@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 20 Nov 2026 03:01:37 -0800
-Subject: [PATCH 094/103] MSL: match a control output to its consumer by
+Subject: [PATCH 094/104] MSL: match a control output to its consumer by
  location as well
 
 The option split_tcs_outputs_by_consumption keeps in the per-control-

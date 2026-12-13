@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 04:12:35 -0800
-Subject: [PATCH 075/103] MSL: select the stage-in member of an indexed
+Subject: [PATCH 075/104] MSL: select the stage-in member of an indexed
  interpolant
 
 An access chain to a fragment input read with interpolateAtCentroid,
