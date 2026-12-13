@@ -19413,6 +19413,163 @@ struct GLContext::Impl {
         return true;
     }
 
+    // A level whose image is the blocks its texture's Metal texture holds (a
+    // compressed upload, or blocks given to storage that held no image)
+    // keeps no texels. A TexSubImage* of such a level is compressed by the
+    // GL (GL 4.6 core section 8.7; the S3TC, RGTC, LATC and BPTC formats take
+    // a sub-image in whole blocks, or reaching the image's edge): the blocks
+    // the sub-image covers are encoded from its texels, written into the
+    // level's blocks and into the Metal texture, and the other blocks are
+    // kept. rgba8Region holds the sub-image's texels as the 8-bit RGBA upload
+    // lays them out; a signed or floating-point format is encoded from the
+    // texels it stores, built here from the same pixels. Returns false, with
+    // nothing changed, when the level is not such a level, the region is not
+    // in whole blocks, or the format has no encoder here.
+    bool writeCompressedSubImageBlocks(GLTextureObject& object, GLTextureImageLevel& image,
+                                       GLint level, int cubeFace,
+                                       GLint xoffset, GLint yoffset, GLint zoffset,
+                                       GLsizei width, GLsizei height, GLsizei depth,
+                                       const std::vector<std::uint8_t>& rgba8Region,
+                                       GLenum format, GLenum type, const void* pixels,
+                                       bool normalizeCompatUpload, bool ignoreUnpackSkipImages) {
+        const GLenum internalFormat = image.desc.internalFormat;
+        const bool s3tc = appgl::s3tc::isEncodableFormat(internalFormat);
+        const bool bcn = appgl::bcn::isEncodableFormat(internalFormat);
+        if ((!s3tc && !bcn) || capabilities == nullptr || object.sparseTexture ||
+            !image.defined || !image.rgba8.empty() || !image.nativeData.empty() ||
+            image.compressedData.empty() || level < 0 ||
+            width <= 0 || height <= 0 || depth <= 0) {
+            return false;
+        }
+        id<MTLTexture> metalTex = metalTextureFromRaw(object.metalTexture);
+        const auto fmtCap = capabilities->format(internalFormat);
+        if (metalTex == nil || !fmtCap.has_value() ||
+            static_cast<MTLPixelFormat>(fmtCap->metalPixelFormat) != metalTex.pixelFormat ||
+            !metalPixelFormatIsBlockCompressed(metalTex.pixelFormat) ||
+            metalTex.textureType == MTLTextureType3D ||
+            (metalTex.textureType == MTLTextureTypeCube && cubeFace < 0)) {
+            return false;
+        }
+        const CompressedBlockInfo block = compressedBlockInfoForInternalFormat(internalFormat);
+        if (block.width != 4u || block.height != 4u || block.depth != 1u || block.bytes == 0u) {
+            return false;
+        }
+        const std::size_t levelW = static_cast<std::size_t>(std::max<GLsizei>(image.desc.width, 1));
+        const std::size_t levelH = static_cast<std::size_t>(std::max<GLsizei>(image.desc.height, 1));
+        const std::size_t levelD = static_cast<std::size_t>(std::max<GLsizei>(image.desc.depth, 1));
+        const std::size_t x0 = static_cast<std::size_t>(std::max<GLint>(xoffset, 0));
+        const std::size_t y0 = static_cast<std::size_t>(std::max<GLint>(yoffset, 0));
+        const std::size_t z0 = static_cast<std::size_t>(std::max<GLint>(zoffset, 0));
+        const std::size_t rw = static_cast<std::size_t>(width);
+        const std::size_t rh = static_cast<std::size_t>(height);
+        const std::size_t rd = static_cast<std::size_t>(depth);
+        const std::size_t x1 = x0 + rw;
+        const std::size_t y1 = y0 + rh;
+        if (xoffset < 0 || yoffset < 0 || zoffset < 0 ||
+            x1 > levelW || y1 > levelH || z0 + rd > levelD ||
+            (x0 % 4u) != 0u || (y0 % 4u) != 0u ||
+            ((x1 % 4u) != 0u && x1 != levelW) || ((y1 % 4u) != 0u && y1 != levelH)) {
+            return false;
+        }
+        const std::size_t blocksX = (levelW + 3u) / 4u;
+        const std::size_t blocksY = (levelH + 3u) / 4u;
+        if (image.compressedData.size() != blocksX * blocksY * levelD * block.bytes ||
+            rgba8Region.size() < rw * rh * rd * 4u) {
+            return false;
+        }
+        const NSUInteger mip = static_cast<NSUInteger>(level);
+        if (mip >= nonZeroMipLevelCount(metalTex.mipmapLevelCount)) {
+            return false;
+        }
+        const std::size_t storedBpp = bcn ? appgl::bcn::storedTexelBytes(internalFormat) : 0u;
+        std::vector<std::uint8_t> stored;
+        if (storedBpp > 0u) {
+            std::size_t builtBpp = 0;
+            if (!buildNativeUpload(internalFormat, width, height, depth, format, type, pixels,
+                                   stored, builtBpp, normalizeCompatUpload,
+                                   ignoreUnpackSkipImages) ||
+                builtBpp != storedBpp || stored.size() < rw * rh * rd * storedBpp) {
+                return false;
+            }
+        }
+        // Every slice is encoded before anything is written.
+        const std::size_t regionBlocksX = (rw + 3u) / 4u;
+        const std::size_t regionBlocksY = (rh + 3u) / 4u;
+        const std::size_t regionRowBytes = regionBlocksX * block.bytes;
+        std::vector<std::vector<std::uint8_t>> sliceBlocks(rd);
+        for (std::size_t z = 0; z < rd; ++z) {
+            bool encoded = false;
+            if (storedBpp > 0u) {
+                encoded = appgl::bcn::encodeStoredImage(
+                    internalFormat, stored.data() + z * rw * rh * storedBpp, storedBpp,
+                    rw * rh * storedBpp, rw, rh, 1u, sliceBlocks[z]);
+            } else {
+                std::vector<std::uint8_t> texels(rgba8Region.begin() + static_cast<std::ptrdiff_t>(z * rw * rh * 4u),
+                                                 rgba8Region.begin() + static_cast<std::ptrdiff_t>((z + 1u) * rw * rh * 4u));
+                if (s3tc) {
+                    // As for TexImage*: a DXT1 RGBA texel with alpha below
+                    // one half is transparent black.
+                    appgl::s3tc::applyDXT1PunchThrough(internalFormat, texels.data(), rw * rh);
+                    encoded = appgl::s3tc::encodeImage(internalFormat, texels.data(), rw, rh, 1u,
+                                                       sliceBlocks[z]);
+                } else {
+                    encoded = appgl::bcn::encodeImage(internalFormat, texels.data(), rw, rh, 1u,
+                                                      sliceBlocks[z]);
+                }
+            }
+            if (!encoded || sliceBlocks[z].size() != regionRowBytes * regionBlocksY) {
+                return false;
+            }
+        }
+        const bool ordered =
+            metalTex.storageMode == MTLStorageModePrivate ||
+            (frameGraph != nullptr &&
+             frameGraph->currentCommandBufferMayReadTexture(object.metalTexture));
+        const NSUInteger mipW = mipDimensionAtLevel(metalTex.width, mip);
+        const NSUInteger mipH = mipDimensionAtLevel(metalTex.height, mip);
+        if (x0 >= mipW || y0 >= mipH) {
+            return false;
+        }
+        const NSUInteger regionW = std::min<NSUInteger>(rw, mipW - x0);
+        const NSUInteger regionH = std::min<NSUInteger>(rh, mipH - y0);
+        for (std::size_t z = 0; z < rd; ++z) {
+            for (std::size_t by = 0; by < regionBlocksY; ++by) {
+                std::memcpy(image.compressedData.data() +
+                                (((z0 + z) * blocksY + y0 / 4u + by) * blocksX + x0 / 4u) * block.bytes,
+                            sliceBlocks[z].data() + by * regionRowBytes, regionRowBytes);
+            }
+            const NSUInteger slice = cubeFace >= 0 ? static_cast<NSUInteger>(cubeFace)
+                                                   : static_cast<NSUInteger>(z0 + z);
+            if (ordered) {
+                if (frameGraph == nullptr ||
+                    !frameGraph->encodeOrderedTextureUpload(
+                        object.metalTexture, sliceBlocks[z].data(), regionRowBytes,
+                        sliceBlocks[z].size(), static_cast<std::uint32_t>(x0),
+                        static_cast<std::uint32_t>(y0), static_cast<std::uint32_t>(regionW),
+                        static_cast<std::uint32_t>(regionH), static_cast<std::uint32_t>(mip),
+                        static_cast<std::uint32_t>(slice))) {
+                    [metalTex replaceRegion:MTLRegionMake2D(x0, y0, regionW, regionH)
+                                mipmapLevel:mip
+                                      slice:slice
+                                  withBytes:sliceBlocks[z].data()
+                                bytesPerRow:regionRowBytes
+                              bytesPerImage:sliceBlocks[z].size()];
+                }
+            } else {
+                [metalTex replaceRegion:MTLRegionMake2D(x0, y0, regionW, regionH)
+                            mipmapLevel:mip
+                                  slice:slice
+                              withBytes:sliceBlocks[z].data()
+                            bytesPerRow:regionRowBytes
+                          bytesPerImage:sliceBlocks[z].size()];
+            }
+        }
+        if (object.metalSwizzledView != nullptr) {
+            object.swizzleDirty = true;
+        }
+        return true;
+    }
+
     bool replaceRenderbufferStorage(GLRenderbufferObject& object, GLenum internalFormat, GLsizei width, GLsizei height, GLsizei samples) {
         if (width < 0 || height < 0 || samples < 0 || !isSupportedRenderbufferFormat(internalFormat)) {
             return false;

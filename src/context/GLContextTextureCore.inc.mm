@@ -2470,6 +2470,83 @@ static void encodeS3TCBlocksOfSubImage(GLTextureImageLevel& image,
     }
 }
 
+// A level of an RGTC, LATC, 3DC or BPTC format that keeps its image as
+// texels also keeps the blocks TexImage* encoded it to. A sub-image of such
+// a level is taken in whole blocks (or reaching the level's edge) and the GL
+// compresses the new texels: the blocks the sub-image covers are encoded
+// again, as encodeS3TCBlocksOfSubImage does for the S3TC formats, from the
+// level's 8-bit RGBA image or, for a signed or floating-point format, from
+// the texels it stores, so that GetCompressedTexImage returns the level as
+// it now is (OpenGL 4.6 section 8.11.4). The other blocks are kept; a region
+// not in whole blocks, or a level whose blocks or image do not have the
+// level's size, keeps them all.
+static void encodeBcnBlocksOfSubImage(GLTextureImageLevel& image,
+                                      GLint xoffset, GLint yoffset,
+                                      GLint zoffset, GLsizei width,
+                                      GLsizei height, GLsizei depth) {
+    const GLenum format = image.desc.internalFormat;
+    const std::size_t blockBytes = appgl::bcn::encodableFormat(format).blockBytes;
+    if (blockBytes == 0u || image.compressedData.empty() ||
+        xoffset < 0 || yoffset < 0 || zoffset < 0 ||
+        width <= 0 || height <= 0 || depth <= 0) {
+        return;
+    }
+    const std::size_t levelW =
+        static_cast<std::size_t>(std::max<GLsizei>(image.desc.width, 1));
+    const std::size_t levelH =
+        static_cast<std::size_t>(std::max<GLsizei>(image.desc.height, 1));
+    const std::size_t levelD =
+        static_cast<std::size_t>(std::max<GLsizei>(image.desc.depth, 1));
+    const std::size_t x0 = static_cast<std::size_t>(xoffset);
+    const std::size_t y0 = static_cast<std::size_t>(yoffset);
+    const std::size_t x1 = x0 + static_cast<std::size_t>(width);
+    const std::size_t y1 = y0 + static_cast<std::size_t>(height);
+    const std::size_t z0 = static_cast<std::size_t>(zoffset);
+    const std::size_t z1 = z0 + static_cast<std::size_t>(depth);
+    const std::size_t blocksX = (levelW + 3u) / 4u;
+    const std::size_t blocksY = (levelH + 3u) / 4u;
+    const std::size_t storedBpp = appgl::bcn::storedTexelBytes(format);
+    const bool fromStored = storedBpp > 0u;
+    if (x1 > levelW || y1 > levelH || z1 > levelD ||
+        (x0 % 4u) != 0u || (y0 % 4u) != 0u ||
+        ((x1 % 4u) != 0u && x1 != levelW) ||
+        ((y1 % 4u) != 0u && y1 != levelH) ||
+        image.compressedData.size() != blocksX * blocksY * levelD * blockBytes ||
+        (fromStored ? (image.nativeBpp != storedBpp ||
+                       image.nativeData.size() < levelW * levelH * levelD * storedBpp)
+                    : image.rgba8.size() < levelW * levelH * levelD * 4u)) {
+        return;
+    }
+    const std::size_t texelBytes = fromStored ? storedBpp : 4u;
+    const std::uint8_t* source = fromStored ? image.nativeData.data() : image.rgba8.data();
+    const std::size_t regionW = x1 - x0;
+    const std::size_t regionH = y1 - y0;
+    const std::size_t regionBlocksX = (regionW + 3u) / 4u;
+    const std::size_t regionBlocksY = (regionH + 3u) / 4u;
+    std::vector<std::uint8_t> texels(regionW * regionH * texelBytes);
+    for (std::size_t z = z0; z < z1; ++z) {
+        for (std::size_t y = 0; y < regionH; ++y) {
+            std::memcpy(texels.data() + y * regionW * texelBytes,
+                        source + ((z * levelH + y0 + y) * levelW + x0) * texelBytes,
+                        regionW * texelBytes);
+        }
+        std::vector<std::uint8_t> blocks;
+        const bool encoded = fromStored
+            ? appgl::bcn::encodeStoredImage(format, texels.data(), texelBytes, texels.size(),
+                                            regionW, regionH, 1u, blocks)
+            : appgl::bcn::encodeImage(format, texels.data(), regionW, regionH, 1u, blocks);
+        if (!encoded || blocks.size() != regionBlocksX * regionBlocksY * blockBytes) {
+            return;
+        }
+        for (std::size_t by = 0; by < regionBlocksY; ++by) {
+            std::memcpy(image.compressedData.data() +
+                            ((z * blocksY + y0 / 4u + by) * blocksX + x0 / 4u) * blockBytes,
+                        blocks.data() + by * regionBlocksX * blockBytes,
+                        regionBlocksX * blockBytes);
+        }
+    }
+}
+
 bool GLContext::texSubImage(
     GLenum target,
     GLint level,
@@ -2825,6 +2902,26 @@ bool GLContext::texSubImage(
     if (impl_->frameGraph != nullptr) {
         impl_->frameGraph->flushParallelEncodeBoundary();
     }
+    // A level whose image is its blocks takes the sub-image as blocks
+    // (Impl::writeCompressedSubImageBlocks): it keeps no texels, and the
+    // texture keeps its Metal texture of the format's blocks, so the rest of
+    // the level is not made again from texels the level does not keep.
+    if (impl_->writeCompressedSubImageBlocks(*storageObject, image, storageLevel,
+                                             storageCubeFaceForSubImage, xoffset, yoffset,
+                                             effectiveZoffset, width, height, depth, upload,
+                                             format, type, resolvedPixels,
+                                             normalizeCompatUpload, ignoreUnpackSkipImages)) {
+        image.rawUploadData.clear();
+        image.rawUploadBpp = 0;
+        image.framebufferYFlipped = false;
+        image.rowsOrderFree = false;
+        if (storageCubeFaceForSubImage >= 0 && sparseCubeFace < 0) {
+            storageObject->levels[storageLevel] = image;
+        }
+        impl_->finishLazyFboCanonicalClearTextureCpuShadowWrite(
+            storageTextureName, "tex-sub-image");
+        return true;
+    }
     const std::size_t imageRgba8Bytes =
         rgba8ByteCount(image.desc.width,
                        image.desc.height,
@@ -2890,6 +2987,10 @@ bool GLContext::texSubImage(
         }
     }
 
+    if (appgl::bcn::isEncodableFormat(image.desc.internalFormat)) {
+        encodeBcnBlocksOfSubImage(image, xoffset, yoffset, effectiveZoffset,
+                                  width, height, depth);
+    }
     const TextureViewClass uploadViewClass =
         textureViewClassForInternalFormat(image.desc.internalFormat);
     const std::size_t uploadViewClassBytes =
