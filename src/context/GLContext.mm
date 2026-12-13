@@ -7423,6 +7423,26 @@ static MTLPixelFormat metalTextureImageFormat(GLenum internalFormat) {
 }
 
 // Whether a Metal pixel format stores blocks of compressed texels.
+// The components the base format of a compressed internal format of base
+// format RED or RG has (GL 4.6 core table 8.14): 1 for the RED formats, 2
+// for the RG formats, 0 for any other format.
+static int compressedRedOrRedGreenComponentCount(GLenum internalFormat) {
+    switch (internalFormat) {
+        case GL_COMPRESSED_RED_RGTC1:
+        case GL_COMPRESSED_SIGNED_RED_RGTC1:
+        case GL_COMPRESSED_R11_EAC:
+        case GL_COMPRESSED_SIGNED_R11_EAC:
+            return 1;
+        case GL_COMPRESSED_RG_RGTC2:
+        case GL_COMPRESSED_SIGNED_RG_RGTC2:
+        case GL_COMPRESSED_RG11_EAC:
+        case GL_COMPRESSED_SIGNED_RG11_EAC:
+            return 2;
+        default:
+            return 0;
+    }
+}
+
 static bool metalPixelFormatIsBlockCompressed(MTLPixelFormat format) {
     switch (format) {
         case MTLPixelFormatBC1_RGBA: case MTLPixelFormatBC1_RGBA_sRGB:
@@ -16460,6 +16480,12 @@ struct GLContext::Impl {
              || format == GL_RGB_INTEGER || format == GL_RGBA_INTEGER
              || format == GL_BGR_INTEGER || format == GL_BGRA_INTEGER);
         const bool forceRGBAlphaOne = isRGBFamilyWithoutAlpha(internalFormat);
+        // The texels of an image of a compressed format of base format RED
+        // or RG keep only the base format's components: the others are 0, 0
+        // and 1 (GL 4.6 core section 8.5 conversion to the base format,
+        // table 15.1), as the blocks such an image is kept in decode them.
+        const int compressedBaseComponents =
+            compressedRedOrRedGreenComponentCount(internalFormat);
         auto packedToU8 = [&](std::uint32_t maskedVal, std::uint32_t maskMax) -> std::uint8_t {
             if (formatIsInteger) {
                 return static_cast<std::uint8_t>(
@@ -16695,6 +16721,13 @@ struct GLContext::Impl {
                         rgba8[destIndex + 3] = components > 3 ? readComponentAsU8(pixel, type, 3, unpackSwapBytes) : 255;
                     }
                     if (forceRGBAlphaOne) {
+                        rgba8[destIndex + 3] = 255u;
+                    }
+                    if (compressedBaseComponents > 0) {
+                        if (compressedBaseComponents < 2) {
+                            rgba8[destIndex + 1] = 0u;
+                        }
+                        rgba8[destIndex + 2] = 0u;
                         rgba8[destIndex + 3] = 255u;
                     }
                 }
