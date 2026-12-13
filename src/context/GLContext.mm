@@ -74887,7 +74887,11 @@ bool GLContext::getnCompressedTexImage(GLenum target, GLint lod, GLsizei bufSize
     }
     const GLuint texName = impl_->state->boundTexture(bindTarget);
     if (texName == 0) { pushError(GL_INVALID_OPERATION); return false; }
-    return getCompressedTextureImage(texName, lod, bufSize, pixels);
+    // A face target names its face, as for GetCompressedTexImage.
+    const GLint cubeFace = bindTarget == GL_TEXTURE_CUBE_MAP && target != bindTarget
+        ? static_cast<GLint>(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
+        : -1;
+    return getCompressedTextureImage(texName, lod, bufSize, pixels, cubeFace);
 }
 
 #define APPGL_GLCONTEXT_COMPUTE_REGION_TEXTURE_BARRIERS

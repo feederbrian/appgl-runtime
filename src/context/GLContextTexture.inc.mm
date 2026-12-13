@@ -6909,8 +6909,16 @@ bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei b
     // the test saw 16 zeros instead of the input bytes.
     //
     if (pixels != nullptr) {
-        const auto levelIt = obj->levels.find(level);
-        if (levelIt != obj->levels.end() &&
+        // A cube map keeps the blocks of each face in that face's image
+        // (cubeFaceLevels); the level's own image holds the face specified
+        // last. A face target reads its own face.
+        const bool faceOfCube =
+            obj->target == GL_TEXTURE_CUBE_MAP && cubeFace >= 0 && cubeFace < 6;
+        const auto& levelImages = faceOfCube
+            ? obj->cubeFaceLevels[static_cast<std::size_t>(cubeFace)]
+            : obj->levels;
+        const auto levelIt = levelImages.find(level);
+        if (levelIt != levelImages.end() &&
             !levelIt->second.compressedData.empty()) {
             const GLTextureImageLevel& image = levelIt->second;
             const NSUInteger w = static_cast<NSUInteger>(
