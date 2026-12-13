@@ -526,12 +526,7 @@ EmulatedDraw emulateVsOnlyDrawForTf(
     const std::uint32_t* elementIndices = nullptr,
     const SampledTextureMap* sampledTextures = nullptr,
     const SampledTextureMap* storageImages = nullptr,
-    bool includeRasterVaryings = false,
-    // True when the replay's output is rasterized and the program's
-    // fragment stage runs on the GPU: a storage block only the fragment
-    // stage references is the fragment stage's, not the replay's, and
-    // does not decline it.
-    bool storageBlocksOfVertexStageOnly = false);
+    bool includeRasterVaryings = false);
 
 // Sprint 20 Decision F Option A Step 0: env-gated aggregate timing
 // counters for the VS-only transform-feedback CPU path. These are no-ops

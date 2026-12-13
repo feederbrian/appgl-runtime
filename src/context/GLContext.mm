@@ -69713,8 +69713,7 @@ bool GLContext::Impl::encodeConservativeVertexReplay(GLProgramObject& program,
         list.data(),
         vsTexMap.empty() ? nullptr : &vsTexMap,
         vsImgMap.empty() ? nullptr : &vsImgMap,
-        /*includeRasterVaryings=*/true,
-        /*storageBlocksOfVertexStageOnly=*/true);
+        /*includeRasterVaryings=*/true);
     if (!ed.ok) {
         if (std::getenv("APPGL_TRACE_CONSERVATIVE") != nullptr) {
             std::fprintf(stderr, "[APPGL_CONSERVATIVE] vertex-replay program=%u mode=0x%x "
@@ -69841,8 +69840,7 @@ bool GLContext::Impl::encodeVertexStageOnCpuDraw(GLProgramObject& program,
         vertices.data(),
         vsTexMap.empty() ? nullptr : &vsTexMap,
         vsImgMap.empty() ? nullptr : &vsImgMap,
-        /*includeRasterVaryings=*/true,
-        /*storageBlocksOfVertexStageOnly=*/true);
+        /*includeRasterVaryings=*/true);
     if (!ed.ok) {
         return decline("vertex-stage-not-run: " + ed.diagnostic);
     }
@@ -72308,8 +72306,7 @@ bool GLContext::Impl::tryFillRectangleVertexReplay(GLenum mode,
         instanceCount, baseInstance, triangles.data(),
         vsTexMap.empty() ? nullptr : &vsTexMap,
         vsImgMap.empty() ? nullptr : &vsImgMap,
-        /*includeRasterVaryings=*/true,
-        /*storageBlocksOfVertexStageOnly=*/true);
+        /*includeRasterVaryings=*/true);
     if (!ed.ok) {
         return refuse("vertex-stage-not-interpreted");
     }

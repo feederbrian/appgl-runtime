@@ -16247,8 +16247,7 @@ EmulatedDraw emulateVsOnlyDrawForTf(
     const std::uint32_t* elementIndices,
     const SampledTextureMap* sampledTextures,
     const SampledTextureMap* storageImages,
-    bool includeRasterVaryings,
-    bool storageBlocksOfVertexStageOnly)
+    bool includeRasterVaryings)
 {
     EmulatedDraw d;
     d.topology = drawMode;
@@ -16586,13 +16585,16 @@ EmulatedDraw emulateVsOnlyDrawForTf(
         r.size = span;
         vsSsboMap[mapBinding] = r;
     }
-    // A storage block the program declares and the application bound,
-    // but that the replay did not register (a block array or a layout
-    // it cannot map), would read as zeros and write nowhere. Decline
-    // the replay instead of running it partially.
+    // A storage block the vertex stage references and the application
+    // bound, but that the replay did not register (a block array or a
+    // layout it cannot map), would read as zeros and write nowhere.
+    // Decline the replay instead of running it partially. A block only
+    // another stage references is that stage's: the replay runs the
+    // vertex stage alone, and the fragment stage runs on the GPU with
+    // its own blocks bound, so such a block does not decline it.
     for (const auto& rb : program.resourceStorageBlocks) {
         if (rb.location < 0) continue;
-        if (storageBlocksOfVertexStageOnly && (rb.referencedBy & 0x01) == 0) continue;
+        if ((rb.referencedBy & 0x01) == 0) continue;
         const GLIndexedBufferBinding bb = state.indexedBufferBinding(
             GL_SHADER_STORAGE_BUFFER, static_cast<std::uint32_t>(rb.location));
         if (bb.buffer == 0) continue;
