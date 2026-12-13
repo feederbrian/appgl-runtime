@@ -1853,6 +1853,13 @@ private:
     void astcVolumeImage(GLTextureObject& object, GLenum effectiveTarget, GLint level,
                          GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth,
                          GLsizei imageSize, const void* data);
+    // A compressed sub-image of the faces of a cube map (CompressedTexSubImage2D
+    // of a face target, CompressedTextureSubImage3D of a cube map): the blocks
+    // of each face are written into that face's record.
+    bool compressedCubeFacesSubImage(GLTextureObject& object, GLint level,
+                                     GLint xoffset, GLint yoffset, GLint zoffset,
+                                     GLsizei width, GLsizei height, GLsizei depth,
+                                     GLenum format, GLsizei imageSize, const void* data);
     void astcVolumeSubImage(GLTextureObject& object, GLint level, GLint xoffset, GLint yoffset,
                             GLint zoffset, GLsizei width, GLsizei height, GLsizei depth,
                             GLenum format, GLsizei imageSize, const void* data);

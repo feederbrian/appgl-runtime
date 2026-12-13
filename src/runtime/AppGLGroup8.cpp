@@ -1575,6 +1575,17 @@ static void APIENTRY glCompressedTexSubImage2D(GLenum target, GLint level, GLint
         ctx->pushError(GL_INVALID_OPERATION);
         return;
     }
+    // GL 4.6 core section 8.7 with table 8.15: a face target names one face
+    // of the bound cube map, the face CompressedTextureSubImage3D names by its
+    // zoffset.
+    if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X &&
+        target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z) {
+        (void)ctx->compressedTextureSubImage3D(
+            texture, level, xoffset, yoffset,
+            static_cast<GLint>(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X),
+            width, height, 1, format, imageSize, data);
+        return;
+    }
     (void)ctx->compressedTextureSubImage2D(texture, level, xoffset, yoffset,
                                            width, height,
                                            format, imageSize, data);

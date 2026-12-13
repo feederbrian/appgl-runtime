@@ -1259,6 +1259,185 @@ bool GLContext::compressedTextureSubImage2D(GLuint texture, GLint level, GLint x
     return true;
 }
 
+// GL 4.6 core section 8.7 with table 8.15: a compressed sub-image of a cube
+// map, given by CompressedTexSubImage2D with a face target or by
+// CompressedTextureSubImage3D, whose zoffset is then the first face and depth
+// the number of faces. A cube map keeps each face's image and blocks in the
+// face's own record (cubeFaceLevels); the faces' blocks are written there.
+bool GLContext::compressedCubeFacesSubImage(GLTextureObject& object, GLint level,
+                                            GLint xoffset, GLint yoffset, GLint zoffset,
+                                            GLsizei width, GLsizei height, GLsizei depth,
+                                            GLenum format, GLsizei imageSize,
+                                            const void* data) {
+    if (zoffset + depth > 6) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    if (!isCompressedInternalFormat(object.desc.internalFormat)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    const CompressedBlockInfo block =
+        compressedBlockInfoForInternalFormat(object.desc.internalFormat);
+    const CompressedBlockInfo uploadBlock =
+        compressedBlockInfoForInternalFormat(format);
+    if (block.bytes == 0 || block.width == 0 || block.height == 0 ||
+        uploadBlock.bytes == 0 || uploadBlock.width == 0 ||
+        uploadBlock.height == 0) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
+    // As for the other targets: the format names the internal format of the
+    // image being modified.
+    if (format != object.desc.internalFormat) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    std::array<GLTextureImageLevel*, 6> faces{};
+    for (GLint face = zoffset; face < zoffset + depth; ++face) {
+        auto& faceLevels = object.cubeFaceLevels[static_cast<std::size_t>(face)];
+        auto it = faceLevels.find(level);
+        if (it == faceLevels.end() || !it->second.defined) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        faces[static_cast<std::size_t>(face)] = &it->second;
+    }
+    const GLTextureImageLevel& first = *faces[static_cast<std::size_t>(zoffset)];
+    const GLsizei texW = std::max<GLsizei>(
+        first.desc.width > 0 ? first.desc.width :
+            glMipDimensionAtLevel(std::max<GLsizei>(object.desc.width, 1), level), 1);
+    const GLsizei texH = std::max<GLsizei>(
+        first.desc.height > 0 ? first.desc.height :
+            glMipDimensionAtLevel(std::max<GLsizei>(object.desc.height, 1), level), 1);
+    if (xoffset + width > texW || yoffset + height > texH) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    const NSUInteger blockW = block.width;
+    const NSUInteger blockH = block.height;
+    const NSUInteger blockBytes = block.bytes;
+    if ((static_cast<NSUInteger>(xoffset) % blockW) != 0 ||
+        (static_cast<NSUInteger>(yoffset) % blockH) != 0 ||
+        ((static_cast<NSUInteger>(width) % blockW) != 0 && xoffset + width != texW) ||
+        ((static_cast<NSUInteger>(height) % blockH) != 0 && yoffset + height != texH)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    const NSUInteger blockX0 = static_cast<NSUInteger>(xoffset) / blockW;
+    const NSUInteger blockY0 = static_cast<NSUInteger>(yoffset) / blockH;
+    const NSUInteger subBlocksX =
+        ceilDivBlocks(static_cast<NSUInteger>(xoffset + width), blockW) - blockX0;
+    const NSUInteger subBlocksY =
+        ceilDivBlocks(static_cast<NSUInteger>(yoffset + height), blockH) - blockY0;
+    const NSUInteger tightRowBytes = subBlocksX * blockBytes;
+    const NSUInteger tightImageBytes = tightRowBytes * subBlocksY;
+    if (static_cast<NSUInteger>(imageSize) <
+        tightImageBytes * static_cast<NSUInteger>(depth)) {
+        return true;
+    }
+    {
+        auto [resolvedData, pboOk] = impl_->resolveUnpackPBO(
+            data, static_cast<std::size_t>(std::max<GLsizei>(imageSize, 0)), 1);
+        if (!pboOk) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        data = resolvedData;
+    }
+    if (data == nullptr) {
+        return true;
+    }
+    const GLPixelStoreState& store = impl_->state->pixelStore();
+    const NSUInteger layoutBlockW = store.unpackCompressedBlockWidth > 0
+        ? static_cast<NSUInteger>(store.unpackCompressedBlockWidth) : blockW;
+    const NSUInteger layoutBlockH = store.unpackCompressedBlockHeight > 0
+        ? static_cast<NSUInteger>(store.unpackCompressedBlockHeight) : blockH;
+    const NSUInteger layoutBlockBytes = store.unpackCompressedBlockSize > 0
+        ? static_cast<NSUInteger>(store.unpackCompressedBlockSize) : blockBytes;
+    const NSUInteger srcWidth = static_cast<NSUInteger>(
+        store.unpackRowLength > 0 ? store.unpackRowLength : width);
+    const NSUInteger srcHeight = static_cast<NSUInteger>(
+        store.unpackImageHeight > 0 ? store.unpackImageHeight : height);
+    const NSUInteger srcRowBytes = ceilDivBlocks(srcWidth, layoutBlockW) * layoutBlockBytes;
+    const NSUInteger srcImageBytes = srcRowBytes * ceilDivBlocks(srcHeight, layoutBlockH);
+    const NSUInteger srcStart =
+        (static_cast<NSUInteger>(store.unpackSkipRows) / layoutBlockH) * srcRowBytes +
+        (static_cast<NSUInteger>(store.unpackSkipPixels) / layoutBlockW) * layoutBlockBytes;
+    const NSUInteger srcNeeded = srcStart +
+        static_cast<NSUInteger>(depth - 1) * srcImageBytes +
+        (subBlocksY - 1u) * srcRowBytes + tightRowBytes;
+    if (srcNeeded > static_cast<NSUInteger>(imageSize) ||
+        srcRowBytes < tightRowBytes || srcImageBytes < tightImageBytes) {
+        return true;
+    }
+    const NSUInteger dstRowBytes =
+        ceilDivBlocks(static_cast<NSUInteger>(texW), blockW) * blockBytes;
+    const NSUInteger dstImageBytes =
+        dstRowBytes * ceilDivBlocks(static_cast<NSUInteger>(texH), blockH);
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    for (GLint face = zoffset; face < zoffset + depth; ++face) {
+        GLTextureImageLevel& image = *faces[static_cast<std::size_t>(face)];
+        if (image.compressedData.size() != dstImageBytes) {
+            image.compressedData.assign(dstImageBytes, 0);
+        }
+        image.desc.internalFormat = object.desc.internalFormat;
+        image.mipShadowEvicted = false;
+        image.mipShadowEvictedRgba8Bytes = 0;
+        image.mipShadowEvictedNativeBytes = 0;
+        impl_->clearTextureLazyFboCanonicalClear(image);
+        const NSUInteger faceStart =
+            srcStart + static_cast<NSUInteger>(face - zoffset) * srcImageBytes;
+        for (NSUInteger row = 0; row < subBlocksY; ++row) {
+            std::memcpy(image.compressedData.data() +
+                            (blockY0 + row) * dstRowBytes + blockX0 * blockBytes,
+                        bytes + faceStart + row * srcRowBytes, tightRowBytes);
+        }
+        image.framebufferYFlipped = false;
+    }
+    // A cube map whose Metal texture holds the format's blocks takes the
+    // faces' regions as they are written, as the other targets do.
+    id<MTLTexture> metalTex = (__bridge id<MTLTexture>)object.metalTexture;
+    if (metalTex != nil && impl_->capabilities != nullptr &&
+        metalTex.textureType == MTLTextureTypeCube) {
+        auto fmtCap = impl_->capabilities->format(object.desc.internalFormat);
+        const MTLPixelFormat expectedFormat = fmtCap.has_value()
+            ? static_cast<MTLPixelFormat>(fmtCap->metalPixelFormat)
+            : MTLPixelFormatInvalid;
+        if (expectedFormat != MTLPixelFormatInvalid &&
+            metalTex.pixelFormat == expectedFormat &&
+            static_cast<NSUInteger>(level) <
+                nonZeroMipLevelCount(metalTex.mipmapLevelCount)) {
+            const NSUInteger mipLevel = static_cast<NSUInteger>(level);
+            const NSUInteger mipW = mipDimensionAtLevel(metalTex.width, mipLevel);
+            const NSUInteger mipH = mipDimensionAtLevel(metalTex.height, mipLevel);
+            const NSUInteger regionW = std::min<NSUInteger>(
+                static_cast<NSUInteger>(width),
+                mipW > static_cast<NSUInteger>(xoffset) ? mipW - static_cast<NSUInteger>(xoffset) : 0u);
+            const NSUInteger regionH = std::min<NSUInteger>(
+                static_cast<NSUInteger>(height),
+                mipH > static_cast<NSUInteger>(yoffset) ? mipH - static_cast<NSUInteger>(yoffset) : 0u);
+            if (regionW != 0 && regionH != 0) {
+                for (GLint face = zoffset; face < zoffset + depth; ++face) {
+                    [metalTex replaceRegion:MTLRegionMake2D(static_cast<NSUInteger>(xoffset),
+                                                            static_cast<NSUInteger>(yoffset),
+                                                            regionW, regionH)
+                                mipmapLevel:mipLevel
+                                      slice:static_cast<NSUInteger>(face)
+                                  withBytes:bytes + srcStart +
+                                                static_cast<NSUInteger>(face - zoffset) * srcImageBytes
+                                bytesPerRow:srcRowBytes
+                              bytesPerImage:0];
+                }
+                if (object.metalSwizzledView != nullptr) {
+                    object.swizzleDirty = true;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 bool GLContext::compressedTextureSubImage3D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void* data) {
     auto* obj = impl_->objects->textures().get(texture);
     if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
@@ -1277,6 +1456,11 @@ bool GLContext::compressedTextureSubImage3D(GLuint texture, GLint level, GLint x
         return true;
     }
     const GLenum effectiveTarget = obj->target != 0 ? obj->target : obj->desc.target;
+    if (effectiveTarget == GL_TEXTURE_CUBE_MAP) {
+        return compressedCubeFacesSubImage(*obj, level, xoffset, yoffset, zoffset,
+                                           width, height, depth, format,
+                                           imageSize, data);
+    }
     if (effectiveTarget != GL_TEXTURE_3D &&
         effectiveTarget != GL_TEXTURE_2D_ARRAY &&
         effectiveTarget != GL_TEXTURE_CUBE_MAP_ARRAY) {
