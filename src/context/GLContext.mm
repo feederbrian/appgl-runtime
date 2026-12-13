@@ -31661,7 +31661,9 @@ struct GLContext::Impl {
 
     // The renderbuffer form of the drawn clear above. The box is in GL
     // window coordinates; its rows are placed as the renderbuffer's CPU
-    // clear below places them.
+    // clear below places them. The CPU copy no longer holds the image
+    // afterwards, unless keepCpuCopy says the caller wrote the same box
+    // into it.
     bool drawRenderbufferColorClear(
         GLRenderbufferObject& renderbuffer,
         GLint minX,
@@ -31670,7 +31672,8 @@ struct GLContext::Impl {
         GLint maxY,
         const GLfloat color[4],
         const std::int64_t integerColor[4],
-        const std::array<GLboolean, 4>& colorWriteMask) {
+        const std::array<GLboolean, 4>& colorWriteMask,
+        bool keepCpuCopy = false) {
         if (frameGraph == nullptr || renderbuffer.metalTexture == nullptr ||
             maxX <= minX || maxY <= minY) {
             return false;
@@ -31699,7 +31702,9 @@ struct GLContext::Impl {
                 colorWriteMask[3] != GL_FALSE)) {
             return false;
         }
-        invalidateRenderbufferColorShadow(renderbuffer);
+        if (!keepCpuCopy) {
+            invalidateRenderbufferColorShadow(renderbuffer);
+        }
         renderbuffer.framebufferReadbackYFlip = lowerLeft;
         return true;
     }
@@ -32994,11 +32999,17 @@ struct GLContext::Impl {
             // Matches framebuffers_draw_buffers which uses RGBA32F.
             if (renderbuffer->metalTexture != nullptr && renderbuffer->width > 0 && renderbuffer->height > 0) {
                 id<MTLTexture> metalTex = (__bridge id<MTLTexture>)renderbuffer->metalTexture;
-                // Skip MS textures — replaceRegion is not permitted on
-                // multisample textures (they'd need a resolve render
-                // pass to clear properly; single-sample float is the
-                // common case and all draw_buffers tests target it).
+                // replaceRegion cannot write a multisample image: the box
+                // is drawn into its samples instead (GL 4.6 section 17.4.3:
+                // a clear writes every sample of the pixels it covers), or
+                // the image keeps what was there before the clear while
+                // the CPU copy shows the clear. The copy written above
+                // stays as it is.
                 if (metalTex.sampleCount > 1) {
+                    (void)drawRenderbufferColorClear(
+                        *renderbuffer, minX, minY, maxX, maxY,
+                        renderbufferColor, drawIntegerColor,
+                        colorWriteMask, /*keepCpuCopy=*/true);
                     recordCpuSideClear(
                         renderbufferCpuClearStart,
                         renderbufferClearBytes);
