@@ -22865,12 +22865,45 @@ struct GLContext::Impl {
         const bool profileSamplerBindings = drawPathProfile.enabled;
         const auto samplerBindingsStart =
             profileSamplerBindings ? glDrawProfileNow() : GLDrawProfileTimePoint{};
+        // A program pipeline's draw is composed on the object of its vertex
+        // program, which keeps a snapshot of each stage's program's uniforms
+        // and their values. Each stage of a pipeline runs the program
+        // installed for it (GL 4.6 core section 7.4), and a sampler's value
+        // is the texture image unit it reads (section 7.11): a stage's
+        // samplers are looked up among its own program's uniforms, by name,
+        // and read their units from that program's values. In the composed
+        // table and values a uniform of the vertex program with a fragment
+        // sampler's name, or at its location, stands in for the sampler.
+        auto stageSnapshot = [&](const char* stageTag) -> std::size_t {
+            const std::size_t stage = stageTag[0] == 'f' ? 4u : 0u;
+            return program.pipelineEmulationStageUniformsValid[stage]
+                ? stage : program.pipelineEmulationStageUniformsValid.size();
+        };
+        auto stageUniformTable = [&](const char* stageTag)
+            -> const std::vector<GLProgramUniformInfo>& {
+            const std::size_t stage = stageSnapshot(stageTag);
+            return stage < program.pipelineEmulationStageUniforms.size()
+                ? program.pipelineEmulationStageUniforms[stage]
+                : program.uniforms;
+        };
+        auto stageUniformValues = [&](const char* stageTag)
+            -> const std::unordered_map<GLint, GLProgramUniformValue>& {
+            const std::size_t stage = stageSnapshot(stageTag);
+            return stage < program.pipelineEmulationStageUniformValues.size()
+                ? program.pipelineEmulationStageUniformValues[stage]
+                : program.uniformValues;
+        };
         // C52 sampler-resolve cache: serve the previously resolved suffix
         // when every input generation matches and the live texture objects
         // still hold the cached MTLTextures (pointer identity = storage
         // epoch). resolveStage APPENDS, so the cache stores and replays
-        // only the suffix this function adds.
-        const bool srCacheOn = samplerResolveCacheEnabled();
+        // only the suffix this function adds. A draw whose fragment stage
+        // reads another program's sampler units, which the key does not
+        // hold, is resolved every time.
+        const bool srCacheOn =
+            samplerResolveCacheEnabled() &&
+            !(program.pipelineEmulationStageUniformsValid[4] &&
+              !program.pipelineEmulationStageFromSelf[4]);
         // A binding of an emulated multisample image refreshes the image's
         // sample planes when it was written since: such a resolve is not
         // served from the cache.
@@ -23314,14 +23347,15 @@ struct GLContext::Impl {
             return fallback;
         };
         auto synthesizeSamplerBindings =
-            [&](const std::string* stageMSL) {
+            [&](const std::string* stageMSL,
+                const std::vector<GLProgramUniformInfo>& stageUniforms) {
             std::vector<ShaderReflection::ResourceBinding> bindings;
             if (stageMSL == nullptr ||
                 stageMSL->find("[[texture(") == std::string::npos) {
                 return bindings;
             }
             std::uint32_t fallbackSlot = 0;
-            for (const auto& uniform : program.uniforms) {
+            for (const auto& uniform : stageUniforms) {
                 if (!isSamplerUniformType(uniform.type)) {
                     continue;
                 }
@@ -23345,7 +23379,8 @@ struct GLContext::Impl {
         auto stageRecipeMatches =
             [&](const GLSamplerBindingStageRecipe& recipe,
                 const ShaderReflection* reflection,
-                const std::string* stageMSL) -> bool {
+                const std::string* stageMSL,
+                const std::vector<GLProgramUniformInfo>& stageUniforms) -> bool {
             const auto sampledCount = reflection != nullptr
                 ? reflection->sampledTextures.size()
                 : 0u;
@@ -23354,8 +23389,8 @@ struct GLContext::Impl {
                 : nullptr;
             const char* mslData = stageMSL != nullptr ? stageMSL->data() : nullptr;
             const std::size_t mslSize = stageMSL != nullptr ? stageMSL->size() : 0u;
-            const void* uniformData = !program.uniforms.empty()
-                ? static_cast<const void*>(program.uniforms.data())
+            const void* uniformData = !stageUniforms.empty()
+                ? static_cast<const void*>(stageUniforms.data())
                 : nullptr;
             return recipe.valid &&
                 recipe.generation == program.samplerBindingRecipeGeneration &&
@@ -23366,18 +23401,19 @@ struct GLContext::Impl {
                 recipe.stageMSLData == mslData &&
                 recipe.stageMSLSize == mslSize &&
                 recipe.uniformData == uniformData &&
-                recipe.uniformCount == program.uniforms.size();
+                recipe.uniformCount == stageUniforms.size();
         };
 
         auto populateSamplerRecipeEntry =
             [&](const ShaderReflection::ResourceBinding& sampledTex,
-                bool stageUsesArgBuf) {
+                bool stageUsesArgBuf,
+                const std::vector<GLProgramUniformInfo>& stageUniforms) {
             GLSamplerBindingRecipeEntry entry;
             entry.name = sampledTex.name;
             entry.metalBinding = sampledTex.metalBinding;
 
             auto matchUniform = [&](const std::string& name) -> bool {
-                for (const auto& uinfo : program.uniforms) {
+                for (const auto& uinfo : stageUniforms) {
                     if (uinfo.name == name) {
                         entry.uniformLocation = uinfo.location;
                         entry.samplerArraySize = std::max<GLint>(uinfo.arraySize, 1);
@@ -23416,7 +23452,7 @@ struct GLContext::Impl {
                     for (const auto& elementName : elementNames) {
                         appgl::OpaqueUniformElement element;
                         if (!appgl::resolveOpaqueUniformElement(
-                                program.uniforms, elementName, element)) {
+                                stageUniforms, elementName, element)) {
                             entry.elementLocations.clear();
                             entry.elementIndices.clear();
                             break;
@@ -23448,7 +23484,9 @@ struct GLContext::Impl {
         auto buildSamplerStageRecipe =
             [&](GLSamplerBindingStageRecipe& recipe,
                 const ShaderReflection* reflection,
-                const std::string* stageMSL) -> GLSamplerBindingStageRecipe& {
+                const std::string* stageMSL,
+                const std::vector<GLProgramUniformInfo>& stageUniforms)
+                -> GLSamplerBindingStageRecipe& {
             recipe = GLSamplerBindingStageRecipe{};
             recipe.valid = true;
             recipe.generation = program.samplerBindingRecipeGeneration;
@@ -23462,10 +23500,10 @@ struct GLContext::Impl {
             recipe.stageMSL = stageMSL;
             recipe.stageMSLData = stageMSL != nullptr ? stageMSL->data() : nullptr;
             recipe.stageMSLSize = stageMSL != nullptr ? stageMSL->size() : 0u;
-            recipe.uniformData = !program.uniforms.empty()
-                ? static_cast<const void*>(program.uniforms.data())
+            recipe.uniformData = !stageUniforms.empty()
+                ? static_cast<const void*>(stageUniforms.data())
                 : nullptr;
-            recipe.uniformCount = program.uniforms.size();
+            recipe.uniformCount = stageUniforms.size();
             recipe.usesSparseSampledSidecars =
                 stageMSL != nullptr &&
                 stageMSL->find("appgl_sparse_sampled_sidecar_") != std::string::npos;
@@ -23487,7 +23525,8 @@ struct GLContext::Impl {
             if (sampledTextures == nullptr) {
                 const auto synthesizeStart =
                     drawPathProfile.enabled ? glDrawProfileNow() : GLDrawProfileTimePoint{};
-                synthesizedBindings = synthesizeSamplerBindings(stageMSL);
+                synthesizedBindings =
+                    synthesizeSamplerBindings(stageMSL, stageUniforms);
                 if (drawPathProfile.enabled) {
                     drawPathProfile.record(GLDrawProfileBucket::SamplerSynthesize,
                                            synthesizeStart,
@@ -23504,7 +23543,8 @@ struct GLContext::Impl {
             for (const auto& sampledTex : *sampledTextures) {
                 auto entry = populateSamplerRecipeEntry(
                     sampledTex,
-                    recipe.stageUsesArgumentBufferSet0);
+                    recipe.stageUsesArgumentBufferSet0,
+                    stageUniforms);
                 recipe.bindingReserve += static_cast<std::size_t>(
                     std::max<GLint>(entry.samplerArraySize, 1));
                 recipe.entries.push_back(std::move(entry));
@@ -23543,13 +23583,18 @@ struct GLContext::Impl {
                 stageTag[0] == 'f' && stageMSL != nullptr &&
                 stageMSL->find("_appgl_Cmp1DMips [[texture(") !=
                     std::string::npos;
+            const std::vector<GLProgramUniformInfo>& stageUniforms =
+                stageUniformTable(stageTag);
+            const std::unordered_map<GLint, GLProgramUniformValue>& stageValues =
+                stageUniformValues(stageTag);
             GLSamplerBindingStageRecipe transientRecipe;
             const GLSamplerBindingStageRecipe* recipePtr = nullptr;
             if (samplerRecipeCacheBypassForSparseMdi) {
                 buildSamplerStageRecipe(
                     transientRecipe,
                     reflection,
-                    stageMSL);
+                    stageMSL,
+                    stageUniforms);
                 recipePtr = &transientRecipe;
                 if (g_lbLog) {
                     std::fprintf(stderr,
@@ -23561,11 +23606,13 @@ struct GLContext::Impl {
                     (stageTag[0] == 'f')
                         ? program.samplerBindingRecipeCache.fragment
                         : program.samplerBindingRecipeCache.vertex;
-                if (!stageRecipeMatches(cachedRecipe, reflection, stageMSL)) {
+                if (!stageRecipeMatches(cachedRecipe, reflection, stageMSL,
+                                        stageUniforms)) {
                     buildSamplerStageRecipe(
                         cachedRecipe,
                         reflection,
-                        stageMSL);
+                        stageMSL,
+                        stageUniforms);
                 }
                 recipePtr = &cachedRecipe;
             }
@@ -23626,8 +23673,8 @@ struct GLContext::Impl {
 
                 const GLProgramUniformValue* samplerValue = nullptr;
                 if (uniformLocation >= 0) {
-                    auto it = program.uniformValues.find(uniformLocation);
-                    if (it != program.uniformValues.end()) {
+                    auto it = stageValues.find(uniformLocation);
+                    if (it != stageValues.end()) {
                         samplerValue = &it->second;
                     }
                 }
@@ -23650,11 +23697,11 @@ struct GLContext::Impl {
                     if (!sampledTex.elementLocations.empty()) {
                         const std::size_t element = static_cast<std::size_t>(arrayElement);
                         if (element < sampledTex.elementLocations.size()) {
-                            auto elementIt = program.uniformValues.find(
+                            auto elementIt = stageValues.find(
                                 sampledTex.elementLocations[element]);
                             const std::size_t within =
                                 static_cast<std::size_t>(sampledTex.elementIndices[element]);
-                            if (elementIt != program.uniformValues.end() &&
+                            if (elementIt != stageValues.end() &&
                                 within < elementIt->second.ints.size()) {
                                 glUnit = elementIt->second.ints[within];
                                 uniformValueWasSet = true;
