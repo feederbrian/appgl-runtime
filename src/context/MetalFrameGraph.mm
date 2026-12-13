@@ -24406,9 +24406,15 @@ struct MetalFrameGraph::Impl {
         // viewport, and with it whether the copy draws the primitive, from the
         // same first vertex; VIEWPORT_INDEX_PROVOKING_VERTEX is
         // PROVOKING_VERTEX, so its primitives are rotated the same way
-        // (encodeViewportBroadcastCopies).
+        // (encodeViewportBroadcastCopies). So are the primitives of a vertex
+        // text that writes the layer or the viewport index: Metal takes both
+        // from the first vertex too, and LAYER_PROVOKING_VERTEX and
+        // VIEWPORT_INDEX_PROVOKING_VERTEX answer PROVOKING_VERTEX (GL 4.6
+        // core section 11.3.4.6).
         const bool provokingRotation =
-            info.fragmentHasFlatInputs || info.viewportBroadcastCopy >= 0;
+            info.fragmentHasFlatInputs || info.viewportBroadcastCopy >= 0 ||
+            info.vertexMslWritesRenderTargetArrayIndex ||
+            info.vertexMslWritesViewportArrayIndex;
         const bool flatLast = provokingRotation &&
             info.provokingVertexMode != GL_FIRST_VERTEX_CONVENTION;
         const bool flatFirst = provokingRotation &&
