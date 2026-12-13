@@ -558,9 +558,11 @@ bool vsSpirvWritesCullDistance(
 // capturing cullDistance, grouping vertices into primitives by topology
 // (POINTS / LINES / TRIANGLES / LINE_STRIP / LINE_LOOP / TRIANGLE_STRIP
 // / TRIANGLE_FAN), and outputting a list of original-vertex-indices for
-// non-culled primitives. Caller issues a Metal indexed draw against a
-// transient buffer built from `filteredIndicesOut`. Returns true on
-// success; false on VS-pre-pass failure or unknown topology.
+// non-culled primitives: the number of each vertex the draw reads
+// (first + i for an array draw, the element value for an element draw).
+// Caller issues a Metal indexed draw against a transient buffer built
+// from `filteredIndicesOut`. Returns true on success; false on
+// VS-pre-pass failure or unknown topology.
 bool emulateVsCullPrepass(
     GLProgramObject& program,
     const GLVertexArrayObject& vao,

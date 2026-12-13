@@ -17029,11 +17029,22 @@ bool emulateVsCullPrepass(
                 if (allNeg) culled = true;
             }
             if (culled) continue;
-            // Primitive survives — append its vertex indices in the
-            // order Metal will rasterize them.
+            // Primitive survives — append its vertices in the order Metal
+            // will rasterize them, each as the number of the vertex the
+            // draw reads (GL 4.6 section 10.4: an array draw reads the
+            // vertices first .. first + count - 1, an element draw the
+            // vertices its elements name), which the caller draws as
+            // indices into the vertex arrays from their start. The
+            // position of a vertex in the draw names another vertex
+            // unless the draw starts at vertex 0 or its elements are
+            // 0 .. count - 1.
             for (std::uint32_t s = 0; s < vpp; ++s) {
+                const std::size_t position = primVerts[s] - baseV;
                 filteredIndicesOut.push_back(
-                    static_cast<std::uint32_t>(primVerts[s]));
+                    elementIndices != nullptr
+                        ? elementIndices[position]
+                        : static_cast<std::uint32_t>(first) +
+                              static_cast<std::uint32_t>(position));
             }
         }
     }
