@@ -11460,6 +11460,20 @@ void GLContext::endImmediate() {
         auto edge = [](const WindowVertex& a, const WindowVertex& b, float x, float y) {
             return (x - a.x) * (b.y - a.y) - (y - a.y) * (b.x - a.x);
         };
+        // A pixel centre on an edge that two triangles share (the diagonal
+        // of a quadrilateral, an inner edge of a strip or a fan) lies in one
+        // of them (GL 4.6 section 14.6.1). Each edge is evaluated from its
+        // two endpoints in one fixed order whichever triangle names it, so
+        // the triangles on its two sides take the same rounded value with
+        // opposite signs and the inside test below takes the centre in at
+        // least one of them.
+        auto sharedEdge = [&edge](const WindowVertex& a,
+                                  const WindowVertex& b,
+                                  float x,
+                                  float y) {
+            const bool fixedOrder = a.x < b.x || (a.x == b.x && a.y <= b.y);
+            return fixedOrder ? edge(a, b, x, y) : -edge(b, a, x, y);
+        };
         auto paintTriangles = [&](GLsizei targetWidth,
                                   GLsizei targetHeight,
                                   bool lowerLeft,
@@ -11511,9 +11525,9 @@ void GLContext::endImmediate() {
                         }
                         const float sampleX = static_cast<float>(x) + 0.5f;
                         const float sampleY = static_cast<float>(y) + 0.5f;
-                        const float ea = edge(b, c, sampleX, sampleY);
-                        const float eb = edge(c, a, sampleX, sampleY);
-                        const float ec = edge(a, b, sampleX, sampleY);
+                        const float ea = sharedEdge(b, c, sampleX, sampleY);
+                        const float eb = sharedEdge(c, a, sampleX, sampleY);
+                        const float ec = sharedEdge(a, b, sampleX, sampleY);
                         const bool inside = area > 0.0f
                             ? (ea >= -1.0e-5f && eb >= -1.0e-5f && ec >= -1.0e-5f)
                             : (ea <=  1.0e-5f && eb <=  1.0e-5f && ec <=  1.0e-5f);
@@ -12265,6 +12279,16 @@ void GLContext::endImmediate() {
             return (x - a.x) * (b.y - a.y) -
                    (y - a.y) * (b.x - a.x);
         };
+        // As in the colour copy: each edge is evaluated from its endpoints
+        // in one fixed order, so a centre on an edge two triangles share
+        // lies in at least one of them (GL 4.6 section 14.6.1).
+        auto sharedEdge = [&edge](const WindowVertex& a,
+                                  const WindowVertex& b,
+                                  float x,
+                                  float y) {
+            const bool fixedOrder = a.x < b.x || (a.x == b.x && a.y <= b.y);
+            return fixedOrder ? edge(a, b, x, y) : -edge(b, a, x, y);
+        };
 
         bool touched = false;
         for (std::size_t i = 0; i + 2 < drawCount; i += 3) {
@@ -12308,9 +12332,9 @@ void GLContext::endImmediate() {
                     }
                     const float sampleX = static_cast<float>(x) + 0.5f;
                     const float sampleY = static_cast<float>(y) + 0.5f;
-                    const float ea = edge(b, c, sampleX, sampleY);
-                    const float eb = edge(c, a, sampleX, sampleY);
-                    const float ec = edge(a, b, sampleX, sampleY);
+                    const float ea = sharedEdge(b, c, sampleX, sampleY);
+                    const float eb = sharedEdge(c, a, sampleX, sampleY);
+                    const float ec = sharedEdge(a, b, sampleX, sampleY);
                     const bool inside = area > 0.0f
                         ? (ea >= -1.0e-5f &&
                            eb >= -1.0e-5f &&
