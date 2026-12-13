@@ -10127,15 +10127,15 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 }
                 const SampledTextureSlot& slot =
                     arrIt->second[h.elementIdx];
-                // Resolve coord → texel. OpImageRead coord is integer
-                // (clamp to texture extent on OOB; spec actually says
-                // OOB is undefined but returning zeros is the standard
-                // emulator pattern).
+                // Resolve coord → texel. OpImageRead coord is integer.
+                // A coordinate outside the image makes the load of a
+                // storage image invalid (below).
                 Value coord;
                 std::uint32_t u = 0, v = 0, layer = 0;
                 std::int32_t readCoord[3] = {0, 0, 0};
                 bool readCoordInRange = false;
-                if (tryGetValue(w[3], coord)) {
+                const bool readCoordKnown = tryGetValue(w[3], coord);
+                if (readCoordKnown) {
                     auto pickI = [&](int idx) -> std::int32_t {
                         if (idx >= coord.componentCount()) return 0;
                         if (coord.isIntKind() ||
@@ -10191,6 +10191,17 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         slot.internalFormat, slot.width, slot.height,
                         slot.depth, slot.layerFaces,
                         slot.data.size(), h.isStorage ? 1 : 0);
+                }
+                // A texel, row, layer or face the image does not have: the
+                // load is invalid and returns zero (GL 4.6 core section
+                // 8.26), not the texel its clamped coordinate names.
+                if (h.isStorage && readCoordKnown && !readCoordInRange) {
+                    valueStore_[w[1]] = Value{Value::Kind::UInt4,
+                                              {0, 0, 0, 0},
+                                              {0, 0, 0, 0},
+                                              false};
+                    pc += wc;
+                    break;
                 }
                 Value out{};
                 const std::uint32_t bpr =
