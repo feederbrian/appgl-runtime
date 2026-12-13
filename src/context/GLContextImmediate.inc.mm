@@ -14663,6 +14663,17 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         recordSelectPrimitives(mode, source.data(), source.size());
         return true;
     }
+    // GL 4.6 compatibility sections 10.1.15 and 11.2: the vertices of a
+    // patch are read by the tessellation stages of the current program,
+    // which this encoder does not run (the primitive switch below declines
+    // PATCHES). Rasterizer discard drops primitives only after those stages
+    // (section 14.1), whose primitives a PRIMITIVES_GENERATED query counts
+    // (section 13.4) and whose outputs are written whether or not the
+    // primitives are discarded: a patch draw is left to the caller's route
+    // under discard as it is without it.
+    if (mode == GL_PATCHES) {
+        return false;
+    }
     if (impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
         return true;
     }
