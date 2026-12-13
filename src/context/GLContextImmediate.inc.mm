@@ -3950,8 +3950,10 @@ bool GLContext::drawPixelsCompat(GLsizei width,
     // Colour groups become fragments written to the draw framebuffer (GL 4.6
     // compatibility sections 18.1.1 and 18.1.2). They are drawn on the GPU
     // into a framebuffer object; into the default framebuffer when its CPU
-    // colour copy no longer holds its contents (a GPU draw since); and while
-    // a samples query counts the fragments that pass (section 17.3.5). Each
+    // colour copy no longer holds its contents (a GPU draw since), or when
+    // it has more than one sample (the CPU route cannot write its samples);
+    // and while a samples query counts the fragments that pass (section
+    // 17.3.5). Each
     // pixel is unpacked into a group, its components converted to floating
     // point (equations 2.1 and 2.2 for normalized ones) and expanded to RGBA
     // (sections 8.4.4.3 to 8.4.4.5); the pixel transfer operations scale and
@@ -3968,6 +3970,7 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         (format == GL_COLOR_INDEX ||
          impl_->state->boundDrawFramebuffer() != 0 ||
          !impl_->defaultFramebufferShadowValid ||
+         impl_->drawFramebufferSamples() > 1 ||
          (impl_->activeQueryTargetMask & kNonGsSampleQueryMask) != 0 ||
          impl_->fixedFunctionEnvBeyondCpuCopies());
     if (colorGroupsOnGpu) {
@@ -5261,8 +5264,8 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         // The fragments are written to the framebuffer (GL 4.6 compatibility
         // section 18.1): the render target receives the box the CPU copy now
         // holds, after any clear recorded before it, so that a draw on the
-        // GPU that follows composes with the drawn pixels. A multisample
-        // default framebuffer keeps them in the copy alone.
+        // GPU that follows composes with the drawn pixels. (Colour groups
+        // for a multisample default framebuffer took the GPU route above.)
         if (impl_->state->boundDrawFramebuffer() == 0 &&
             impl_->frameGraph != nullptr && touchedPixels) {
             impl_->ensureDefaultDrawableForViewportExtent();
