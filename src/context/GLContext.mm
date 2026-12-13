@@ -32861,6 +32861,15 @@ struct GLContext::Impl {
                     }
                 }
             }
+            // Every route below writes the image from the CPU
+            // (replaceRegion), which takes effect at once, while a draw
+            // into the renderbuffer recorded before the clear may still be
+            // waiting for the GPU: it would run after the upload and put
+            // back the pixels the clear replaced (GL 4.6 section 17.4.3:
+            // the clear applies after the commands issued before it). Such
+            // draws are completed first; with none pending this does
+            // nothing.
+            drainPendingGpuProducers(*renderbuffer);
             if (clearScissorActive &&
                 fullColorMask &&
                 defaultClipControl &&
@@ -32906,9 +32915,6 @@ struct GLContext::Impl {
                     finalizeClearSizingPartition();
                     return true;
                 }
-            }
-            if (renderbuffer->rgba8ShadowClearPending) {
-                drainPendingGpuProducers(*renderbuffer);
             }
             const bool renderbufferShadowValidForWholeTarget =
                 renderbufferFullCoverage ||
