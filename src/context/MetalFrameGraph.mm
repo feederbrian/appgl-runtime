@@ -4805,21 +4805,9 @@ static std::string meshTasksMslWithClipControlEpilogue(
     return rewritten;
 }
 
-// A translated draw under the UPPER_LEFT clip origin into the default
-// framebuffer. That target keeps its rows top-first under both origins (its
-// reader always turns them over), so the draw takes the origin as yd's sign
-// in clip space (GL 4.6 core section 13.8) and maps the window coordinates
-// it leads to, the viewport and the fragment coordinate, as under
-// LOWER_LEFT; the front-facing winding follows the negation (section
-// 14.6.1, equation 14.8).
-static bool translatedDrawMapsUpperLeftInClipSpace(
-    const TranslatedDrawInfo& info)
-{
-    return info.clipOrigin == GL_UPPER_LEFT &&
-        info.fboColorTexture == nullptr &&
-        info.fboDepthStencilTexture == nullptr &&
-        !hasAdditionalColorTargets(info) && !info.fboAttachmentless;
-}
+// A translated draw under the UPPER_LEFT clip origin into a target that
+// keeps its rows top-first maps the origin in clip space
+// (translatedDrawMapsUpperLeftInClipSpace, MetalFrameGraph.h).
 
 // Whether a translated draw takes a clip-space epilogue variant of its
 // vertex text: its clip depth mode is not the one the text maps, or it
@@ -43784,9 +43772,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // encoded: the fragment function of a draw into a framebuffer
         // object's colour image tests each fragment against the window
         // rectangles first, converted to the target's rows as this route's
-        // scissor box is (window order under the UPPER_LEFT clip origin,
-        // top-first otherwise). A framebuffer object without a colour image
-        // is left to the caller's other route.
+        // scissor box is (window order where the UPPER_LEFT clip origin is
+        // not mapped in clip space, top-first otherwise). A framebuffer
+        // object without a colour image is left to the caller's other route.
         std::string tessWindowRectanglesFragmentMSL;
         if (info.windowRectangles.restricts()) {
             if (info.fboColorTexture == nullptr) return false;
@@ -43796,7 +43784,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             const GLint boxCount = info.windowRectangles.targetBoxes(
                 static_cast<std::int64_t>(windowRectanglesTarget.width),
                 static_cast<std::int64_t>(windowRectanglesTarget.height),
-                info.clipOrigin == GL_UPPER_LEFT, boxes);
+                info.clipOrigin == GL_UPPER_LEFT &&
+                    !translatedDrawMapsUpperLeftInClipSpace(info),
+                boxes);
             bool rewrittenWindowRectangles = false;
             tessWindowRectanglesFragmentMSL = rewriteFragmentMSLForWindowRectangles(
                 *info.fragmentMSL, info.windowRectangles.mode == GL_INCLUSIVE_EXT,
@@ -45337,8 +45327,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 tessEvalSource = &viewportSwizzleTessEvalMSL;
             }
         }
+        // The evaluation stage is the last vertex-processing stage: it takes
+        // the UPPER_LEFT origin in clip space on every target that keeps its
+        // rows top-first, as the translated route does.
         const bool tessUpperLeftDraw =
-            info.clipOrigin == GL_UPPER_LEFT && info.fboColorTexture == nullptr;
+            translatedDrawMapsUpperLeftInClipSpace(info);
         bool tessUpperLeftInClipSpace = false;
         std::string clipControlTessEvalMSL;
         if (info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
@@ -47463,16 +47456,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // current at the draw decides the clip volume, the depth mapping and
         // yd's sign. The mesh function maps z for the depth mode its program
         // was linked under. A draw under the other mode, or under the
-        // UPPER_LEFT origin into the default framebuffer (whose rows stay
-        // top-first under both origins: translatedDrawMapsUpperLeftInClipSpace),
-        // is drawn by a variant of the text with the mapping written or
-        // removed and y negated, made once and kept by the program; such a
-        // draw then maps its window coordinates as under LOWER_LEFT.
+        // UPPER_LEFT origin into a target whose rows stay top-first under
+        // both origins (translatedDrawMapsUpperLeftInClipSpace), is drawn by a
+        // variant of the text with the mapping written or removed and y
+        // negated, made once and kept by the program; such a draw then maps
+        // its window coordinates as under LOWER_LEFT.
         const bool meshUpperLeftDraw =
-            state.clipOrigin == GL_UPPER_LEFT &&
-            state.fboColorTexture == nullptr &&
-            state.fboDepthStencilTexture == nullptr &&
-            !hasAdditionalColorTargets(state) && !state.fboAttachmentless;
+            translatedDrawMapsUpperLeftInClipSpace(state);
         bool meshUpperLeftInClipSpace = false;
         // GL_NV_viewport_swizzle: the positions the mesh stage hands over
         // take the swizzle ahead of their clip-space epilogue

@@ -1387,6 +1387,40 @@ struct TranslatedDrawInfo {
     std::uint32_t fboDepthStencilLevel = 0;
 };
 
+// The clip origin of a translated draw (GL 4.6 core section 13.8:
+// yd = f yc / wc, f = 1 under LOWER_LEFT and -1 under UPPER_LEFT) meets the
+// row order its target keeps. A render target keeps its rows top-first,
+// the order Metal renders in and the order the readers turn over, except a
+// renderbuffer-only framebuffer object drawn by a vertex text that carries
+// the draw-time Y sign: that one keeps its rows in window order whatever
+// the origin (the vertex mirror; the stencil test and advanced blending
+// leave it off, clipControlYSignFixupEnabled says when it applies).
+inline bool translatedDrawKeepsWindowOrderRows(const TranslatedDrawInfo& info)
+{
+    return info.clipControlYSignFixupEnabled && !info.stencilTestEnabled;
+}
+
+// A draw under UPPER_LEFT into a target that keeps its rows top-first takes
+// the origin as yd's sign in clip space, at the end of its last
+// vertex-processing stage: the viewport, the scissor, the fragment
+// coordinate, the rows it stores and the marks it leaves are those of
+// LOWER_LEFT, and the front-facing winding follows the negation (section
+// 14.6.1, equation 14.8). Under the vertex mirror the draw-time Y sign
+// already carries the origin, and the target's window order stays.
+inline bool translatedDrawMapsUpperLeftInClipSpace(const TranslatedDrawInfo& info)
+{
+    return info.clipOrigin == GL_UPPER_LEFT &&
+        !translatedDrawKeepsWindowOrderRows(info);
+}
+
+// Whether a translated draw stores its rows top-first: under either origin
+// (UPPER_LEFT mapped in clip space), unless the target keeps window order
+// under the vertex mirror.
+inline bool translatedDrawStoresRowsTopFirst(const TranslatedDrawInfo& info)
+{
+    return !translatedDrawKeepsWindowOrderRows(info);
+}
+
 // The state of a texture unit's environment beyond the combiner of
 // EXT_texture_env_combine (GL 4.6 compatibility section 16.1), with its
 // initial values:
@@ -2014,6 +2048,15 @@ struct MetalTessDrawInfo {
     // leave FBO producer state untouched.
     bool didRender = false;
 };
+
+// The tessellated draw's evaluation stage is its last vertex-processing
+// stage, and it carries no draw-time Y sign: its target keeps its rows
+// top-first, so it takes the UPPER_LEFT origin in clip space on every target
+// (translatedDrawMapsUpperLeftInClipSpace for a translated draw).
+inline bool translatedDrawMapsUpperLeftInClipSpace(const MetalTessDrawInfo& info)
+{
+    return info.clipOrigin == GL_UPPER_LEFT;
+}
 
 class MetalFrameGraph {
 public:

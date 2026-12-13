@@ -13103,6 +13103,21 @@ struct GLContext::Impl {
             framebufferReadbackYFlip);
     }
 
+    // Whether a reader turns the rows of a framebuffer object's image over
+    // (the image stores them top-first). The window coordinates of a read do
+    // not depend on the clip origin (GL 4.6 core sections 13.8 and 18.2), so
+    // the order is the image's. Under LOWER_LEFT the marks the writes that
+    // rendered into the image left (lowerLeftMarks) give it; under
+    // UPPER_LEFT the order the image's last writer recorded
+    // (recordedTopFirst): a draw that maps the origin in clip space stores and
+    // records its rows top-first, and the writers that keep window order
+    // under that origin record window order.
+    bool readsRowsTopFirst(bool lowerLeftMarks, bool recordedTopFirst) const {
+        return state == nullptr || state->clipOrigin() != GL_UPPER_LEFT
+            ? lowerLeftMarks
+            : recordedTopFirst;
+    }
+
     // GL_EXT_depth_bounds_test: whether the test applies to the fragments of
     // a draw issued now: it is enabled, primitives are rasterized, and the
     // draw framebuffer has a depth buffer (without one the test passes, the
@@ -35359,6 +35374,8 @@ struct GLContext::Impl {
         NSUInteger metalMipLevel = 0;
         NSUInteger metalSlice = 0;
         bool sourceNeedsFboYFlip = true;
+        // The row order the source's last writer recorded (readsRowsTopFirst).
+        bool sourceRecordedTopFirst = true;
         GLenum sourceInternalFormat = 0;
         auto framebufferReadbackFlipHeight =
             [&](GLsizei attachmentHeight) -> GLsizei {
@@ -35451,6 +35468,8 @@ struct GLContext::Impl {
                        texture->wasViewportRenderedTo)
                     : (texture->wasFramebufferRenderedTo ||
                        texture->wasViewportRenderedTo);
+            sourceRecordedTopFirst = textureLevelRowsFramebufferYFlipped(
+                *texture, resolved.level, resolved.layer);
             // If no Metal texture, try CPU shadow
             const bool hasLazyCanonicalClearShadow =
                 texture->colorShadowAuthoritative &&
@@ -35524,9 +35543,8 @@ struct GLContext::Impl {
                 }
                 if (shadowImage->rgba8.empty()) return false;
                 const std::uint8_t* source = shadowImage->rgba8.data();
-                const bool yFlipCpuReadback =
-                    sourceNeedsFboYFlip &&
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                const bool yFlipCpuReadback = readsRowsTopFirst(
+                    sourceNeedsFboYFlip, sourceRecordedTopFirst);
                 const GLsizei yFlipHeight =
                     framebufferReadbackFlipHeight(sourceHeight);
                 auto* out = static_cast<std::uint8_t*>(pixels);
@@ -35564,9 +35582,9 @@ struct GLContext::Impl {
                 metalTex = (__bridge id<MTLTexture>)rb->metalTexture;
             }
             sourceNeedsFboYFlip = rb->framebufferReadbackYFlip;
-            const bool yFlipCpuReadback =
-                sourceNeedsFboYFlip &&
-                state->clipOrigin() != GL_UPPER_LEFT;
+            sourceRecordedTopFirst = rb->framebufferReadbackYFlip;
+            const bool yFlipCpuReadback = readsRowsTopFirst(
+                sourceNeedsFboYFlip, sourceRecordedTopFirst);
             const GLsizei yFlipHeight =
                 framebufferReadbackFlipHeight(sourceHeight);
             const bool preferRenderbufferShadow =
@@ -35723,9 +35741,8 @@ struct GLContext::Impl {
             }
         }
 
-        const bool yFlipReadback =
-            sourceNeedsFboYFlip &&
-            state->clipOrigin() != GL_UPPER_LEFT;
+        const bool yFlipReadback = readsRowsTopFirst(
+            sourceNeedsFboYFlip, sourceRecordedTopFirst);
         const GLsizei yFlipHeight =
             framebufferReadbackFlipHeight(sourceHeight);
         if (readTex.pixelFormat == MTLPixelFormatR8Unorm) {
@@ -36914,9 +36931,9 @@ struct GLContext::Impl {
             if (renderbuffer->metalTexture != nullptr &&
                 renderbuffer->wasMetalDepthRendered) {
                 id<MTLTexture> metalTex = (__bridge id<MTLTexture>)renderbuffer->metalTexture;
-                const bool yFlipDepthReadback =
-                    renderbuffer->framebufferReadbackYFlip &&
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                const bool yFlipDepthReadback = readsRowsTopFirst(
+                    renderbuffer->framebufferReadbackYFlip,
+                    renderbuffer->framebufferReadbackYFlip);
                 if (readDepthFromMetalTexture(metalTex, /*mipLevel*/0, /*sourceSlice*/0,
                                               x, y, width, height, pixels,
                                               yFlipDepthReadback,
@@ -37040,13 +37057,16 @@ struct GLContext::Impl {
                 // Pixel transfers use lower-left window coordinates even
                 // under UPPER_LEFT clip control. Pure single-sample stencil
                 // uploads/scissors use the canonical Metal top-left storage.
-                // Leave the packed and multisample paths unchanged.
+                // The packed and multisample paths read the rows in the
+                // order the renderbuffer's last writer recorded under
+                // UPPER_LEFT (readsRowsTopFirst), top-first under LOWER_LEFT.
                 const bool pureSingleSampleStencil =
                     metalTex.pixelFormat == MTLPixelFormatStencil8 &&
                     metalTex.sampleCount == 1;
                 const bool yFlipStencilReadback =
                     pureSingleSampleStencil ||
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                    readsRowsTopFirst(
+                        true, renderbuffer->framebufferReadbackYFlip);
                 if (readStencilFromMetalTexture(metalTex, /*mipLevel*/0,
                                                 /*sourceSlice*/0,
                                                 x, y, width, height, pixels,
@@ -39764,11 +39784,13 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                      (isDepthFormat(levelFormat) || isStencilFormat(levelFormat)))
                         ? textureLevelRowsFramebufferYFlipped(
                               *texture, resolved.level, resolved.layer)
-                        : (view.textureObject->wasFramebufferRenderedTo ||
-                           view.textureObject->wasViewportRenderedTo ||
-                           texture->wasFramebufferRenderedTo ||
-                           texture->wasViewportRenderedTo) &&
-                              state->clipOrigin() != GL_UPPER_LEFT;
+                        : readsRowsTopFirst(
+                              view.textureObject->wasFramebufferRenderedTo ||
+                                  view.textureObject->wasViewportRenderedTo ||
+                                  texture->wasFramebufferRenderedTo ||
+                                  texture->wasViewportRenderedTo,
+                              textureLevelRowsFramebufferYFlipped(
+                                  *texture, resolved.level, resolved.layer));
                 return view;
             }
             if (attachment.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
@@ -39783,8 +39805,9 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 view.renderbufferObject = renderbuffer;
                 view.width = renderbuffer->width;
                 view.height = renderbuffer->height;
-                view.yFlip = renderbuffer->framebufferReadbackYFlip &&
-                    state->clipOrigin() != GL_UPPER_LEFT;
+                view.yFlip = readsRowsTopFirst(
+                    renderbuffer->framebufferReadbackYFlip,
+                    renderbuffer->framebufferReadbackYFlip);
                 return view;
             }
             return view;
@@ -42762,6 +42785,8 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         // wasViewportRenderedTo marker still honored for routed GS/cull
         // producers.
         bool sourceNeedsFboYFlip = true;  // renderbuffers default to FBO-produced
+        // The row order the source's last writer recorded (readsRowsTopFirst).
+        bool sourceRecordedTopFirst = true;
         GLenum sourceInternalFormat = 0;
         auto framebufferReadbackFlipHeight =
             [&](GLsizei attachmentHeight) -> GLsizei {
@@ -42790,6 +42815,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             sourceInternalFormat = rb->internalFormat;
             sourceStorageInternalFormat = rb->internalFormat;
             sourceNeedsFboYFlip = rb->framebufferReadbackYFlip;
+            sourceRecordedTopFirst = rb->framebufferReadbackYFlip;
             if (rb->colorShadowAuthoritative &&
                 rb->nativeBpp > 0 &&
                 !rb->nativeData.empty()) {
@@ -42953,6 +42979,8 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                        tex->wasViewportRenderedTo)
                     : (tex->wasFramebufferRenderedTo ||
                        tex->wasViewportRenderedTo);
+            sourceRecordedTopFirst = textureLevelRowsFramebufferYFlipped(
+                *tex, resolved.level, resolved.layer);
         } else {
             return false;
         }
@@ -43370,9 +43398,8 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         // ordinary draw/clear producers, while still honoring the legacy
         // viewport marker for routed GS/cull producers. glGetTexImage
         // remains governed only by wasViewportRenderedTo.
-        const bool yFlipNativeReadback =
-            sourceNeedsFboYFlip &&
-            (state->clipOrigin() != GL_UPPER_LEFT);
+        const bool yFlipNativeReadback = readsRowsTopFirst(
+            sourceNeedsFboYFlip, sourceRecordedTopFirst);
         const GLsizei yFlipHeight =
             framebufferReadbackFlipHeight(sourceHeight);
         for (GLsizei row = 0; row < height; ++row) {
@@ -66665,9 +66692,16 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             state->boundDrawFramebuffer())) {
         return false;
     }
+    // The tessellated draw stores its rows top-first under either clip origin
+    // (the evaluation stage maps UPPER_LEFT in clip space,
+    // translatedDrawMapsUpperLeftInClipSpace): its marks are those of
+    // LOWER_LEFT.
+    const bool tessRowsTopFirst =
+        info.clipOrigin == GL_LOWER_LEFT ||
+        translatedDrawMapsUpperLeftInClipSpace(info);
     if (tessWillRender) {
         keepDrawFramebufferDepthStencilRowOrder(
-            state->clipOrigin() == GL_LOWER_LEFT,
+            tessRowsTopFirst,
             drawStateWritesDepth(info),
             drawStateWritesStencil(info),
             "tessellated-draw");
@@ -66684,7 +66718,7 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             const bool markViewportReadback =
                 info.viewportArrayCount > 1 &&
                 mslWritesViewportArrayIndex(info.tessEvalMSL) &&
-                state->clipOrigin() == GL_LOWER_LEFT;
+                tessRowsTopFirst;
             for (const auto& kv : fbo->attachments) {
                 if (!isColorAttachment(kv.first)) continue;
                 if (kv.second.kind ==
@@ -66692,6 +66726,12 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                     if (GLRenderbufferObject* rb =
                             objects->renderbuffers().get(kv.second.object)) {
                         invalidateRenderbufferColorShadow(*rb);
+                        // Under UPPER_LEFT the renderbuffer's readers follow
+                        // the order its last writer recorded: the top-first
+                        // rows the draw stored (LOWER_LEFT keeps its marks).
+                        if (info.clipOrigin == GL_UPPER_LEFT) {
+                            rb->framebufferReadbackYFlip = tessRowsTopFirst;
+                        }
                     }
                     continue;
                 }
@@ -66706,7 +66746,7 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                     setTextureLevelFramebufferYFlipped(
                         *tex,
                         resolved.level,
-                        state->clipOrigin() == GL_LOWER_LEFT);
+                        tessRowsTopFirst);
                     tex->wasFramebufferRenderedTo = true;
                     if (markViewportReadback) {
                         tex->wasViewportRenderedTo = true;
@@ -66748,14 +66788,14 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                     (kv.first != GL_DEPTH_ATTACHMENT && writesStencilPlane)) {
                     recordDepthStencilAttachmentRows(
                         kv.second,
-                        state->clipOrigin() == GL_LOWER_LEFT,
+                        tessRowsTopFirst,
                         "tessellated-draw");
                 }
             }
             // The pass stored the depth and stencil images too, their rows
             // in the order of the colour images above.
             markDrawnDepthStencilAttachments(
-                *fbo, state->clipOrigin() == GL_LOWER_LEFT, "tessellated-draw");
+                *fbo, tessRowsTopFirst, "tessellated-draw");
         }
     }
 
@@ -71198,7 +71238,8 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                 tdi,
                 hotpathInvariantMslPredicatesEnabled,
                 hotpathInvariantMslPredicatesValidateEnabled) &&
-            tdi.clipOrigin == GL_LOWER_LEFT &&
+            (tdi.clipOrigin == GL_LOWER_LEFT ||
+             translatedDrawMapsUpperLeftInClipSpace(tdi)) &&
             !translatedDrawUsesClipControlYSign(
                 tdi,
                 hotpathInvariantMslPredicatesEnabled,
@@ -71412,15 +71453,10 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
         return false;
     }
     // The order the draw stores a depth or stencil attachment's rows in:
-    // the render order under the lower-left origin without the vertex
-    // mirror (encodeTranslatedDrawAndMarkFbo's record after the draw).
+    // the render order under either clip origin without the vertex mirror
+    // (encodeTranslatedDrawAndMarkFbo's record after the draw).
     keepDrawFramebufferDepthStencilRowOrder(
-        tdi.clipOrigin == GL_LOWER_LEFT &&
-            !(translatedDrawUsesClipControlYSign(
-                  tdi,
-                  hotpathInvariantMslPredicatesEnabled,
-                  hotpathInvariantMslPredicatesValidateEnabled) &&
-              !tdi.stencilTestEnabled),
+        translatedDrawStoresRowsTopFirst(tdi),
         drawStateWritesDepth(tdi),
         drawStateWritesStencil(tdi),
         "draw");
@@ -71627,7 +71663,8 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                     setTextureLevelFramebufferYFlipped(
                         *tex,
                         resolved.level,
-                        tdi.clipOrigin == GL_LOWER_LEFT);
+                        tdi.clipOrigin == GL_LOWER_LEFT ||
+                            translatedDrawMapsUpperLeftInClipSpace(tdi));
                     if (tex->metalTexture == nullptr) continue;
                     id<MTLTexture> metalTex =
                         metalTextureFromRaw(tex->metalTexture);
@@ -71683,8 +71720,13 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         if (fragmentSamplesColorAttachment) break;
                     }
                 }
+                // A draw that maps UPPER_LEFT in clip space stores its rows as
+                // under LOWER_LEFT and is marked so.
+                const bool topFirstRowsUnderEitherOrigin =
+                    tdi.clipOrigin == GL_LOWER_LEFT ||
+                    translatedDrawMapsUpperLeftInClipSpace(tdi);
                 const bool lowerLeftFramebufferReadbackFlip =
-                    tdi.clipOrigin == GL_LOWER_LEFT &&
+                    topFirstRowsUnderEitherOrigin &&
                     !clipControlShaderYFixup &&
                     !fragmentSamplesColorAttachment;
                 const bool namesMSSampledSidecars =
@@ -71755,7 +71797,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                 // fixed-function FBO draws that never set it themselves and turned
                 // `spec@!opengl 1.4@triangle-rasterization-fbo` pass -> skip.
                 if (fragmentSamplesColorAttachment &&
-                    tdi.clipOrigin == GL_LOWER_LEFT &&
+                    topFirstRowsUnderEitherOrigin &&
                     !clipControlShaderYFixup) {
                     for (const auto& kv : fbo->attachments) {
                         if (!isColorAttachment(kv.first)) continue;
@@ -71866,20 +71908,20 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         // Under the vertex mirror (clipControlShaderYFixup)
                         // the rows are stored in window order (the depth
                         // renderbuffer's flag above is cleared for it), so
-                        // only a draw under the lower-left origin without
-                        // the mirror marks them render order.
+                        // only a draw without the mirror marks them render
+                        // order (under UPPER_LEFT it maps the origin in clip
+                        // space).
                         const bool renderOrderRows =
-                            tdi.clipOrigin == GL_LOWER_LEFT &&
+                            topFirstRowsUnderEitherOrigin &&
                             !clipControlShaderYFixup;
                         if (renderOrderRows) {
                             tex->wasFramebufferRenderedTo = true;
                             tex->wasViewportRenderedTo = true;
                         }
                         // The level the draw wrote records the order it
-                        // stored: the render order under the lower-left
-                        // origin without the mirror, window order under the
-                        // mirror and under the upper-left origin, for every
-                        // depth or stencil format.
+                        // stored: the render order without the mirror, window
+                        // order under the mirror, for every depth or stencil
+                        // format.
                         if ((attEnum != GL_STENCIL_ATTACHMENT &&
                              writesDepthPlane) ||
                             (attEnum != GL_DEPTH_ATTACHMENT &&

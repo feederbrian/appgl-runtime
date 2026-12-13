@@ -899,14 +899,20 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             }
         }
     }
+    // A draw under UPPER_LEFT maps the origin in clip space
+    // (translatedDrawMapsUpperLeftInClipSpace) and stores its rows as under
+    // LOWER_LEFT: it is marked so.
+    const bool rowsTopFirst =
+        tdi.clipOrigin == GL_LOWER_LEFT ||
+        translatedDrawMapsUpperLeftInClipSpace(tdi);
     const bool lowerLeftReadbackFlip =
-        tdi.clipOrigin == GL_LOWER_LEFT && !fragmentSamplesColorAttachment;
+        rowsTopFirst && !fragmentSamplesColorAttachment;
     // Primitives drawn through the viewport array under LOWER_LEFT mark the
     // colour images as the translated route marks a draw that writes the
     // viewport index: a renderbuffer's and a texture image's readback undo
     // the row order.
     const bool viewportArrayReadbackFlip =
-        tdi.clipOrigin == GL_LOWER_LEFT && tdi.viewportArrayCount > 1 &&
+        rowsTopFirst && tdi.viewportArrayCount > 1 &&
         meshFunctionWritesViewportIndex(mesh.meshMSL);
     for (const auto& kv : fbo->attachments) {
         if (!isColorAttachment(kv.first)) {
@@ -927,9 +933,18 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         if (GLTextureObject* tex = impl_->objects->textures().get(kv.second.object)) {
             if (lowerLeftReadbackFlip) {
                 tex->wasFramebufferRenderedTo = true;
-            } else if (fragmentSamplesColorAttachment &&
-                       tdi.clipOrigin == GL_LOWER_LEFT) {
+            } else if (fragmentSamplesColorAttachment && rowsTopFirst) {
                 tex->wasFramebufferRenderedTo = false;
+            }
+            // Under UPPER_LEFT the level's readers follow the order its last
+            // writer recorded: the top-first rows the draw stored.
+            if (tdi.clipOrigin == GL_UPPER_LEFT) {
+                const auto resolved =
+                    impl_->resolveTextureAttachmentStorage(kv.second);
+                if (resolved.valid && resolved.storageTexture != nullptr) {
+                    setTextureLevelFramebufferYFlipped(
+                        *resolved.storageTexture, resolved.level, rowsTopFirst);
+                }
             }
             if (viewportArrayReadbackFlip) {
                 tex->wasViewportRenderedTo = true;
@@ -948,8 +963,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                 if (attachment != GL_STENCIL_ATTACHMENT) {
                     rb->wasMetalDepthRendered = true;
                     rb->framebufferReadbackYFlip =
-                        tdi.clipOrigin == GL_LOWER_LEFT &&
-                        !fragmentSamplesColorAttachment;
+                        rowsTopFirst && !fragmentSamplesColorAttachment;
                 }
                 if (attachment != GL_DEPTH_ATTACHMENT) {
                     rb->wasMetalStencilRendered = true;
@@ -963,7 +977,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         if (GLTextureObject* tex = impl_->objects->textures().get(it->second.object)) {
             tex->depthStencilShadowAuthoritative = false;
             impl_->maybeDropStaleDepth32FRgba8ShadowForAttachment(*tex, it->second);
-            if (tdi.clipOrigin == GL_LOWER_LEFT) {
+            if (rowsTopFirst) {
                 tex->wasFramebufferRenderedTo = true;
                 tex->wasViewportRenderedTo = true;
             }
@@ -987,7 +1001,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             if ((attachment != GL_STENCIL_ATTACHMENT && writesDepthPlane) ||
                 (attachment != GL_DEPTH_ATTACHMENT && writesStencilPlane)) {
                 impl_->recordDepthStencilAttachmentRows(
-                    it->second, tdi.clipOrigin == GL_LOWER_LEFT, "mesh-draw");
+                    it->second, rowsTopFirst, "mesh-draw");
             }
         }
     }

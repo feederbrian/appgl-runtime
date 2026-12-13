@@ -1599,8 +1599,9 @@ bool GLContext::copyTexImage2DImpl(
             srcRowsReversed =
                 (srcRenderbuffer->wasMetalDepthRendered ||
                  srcRenderbuffer->wasMetalStencilRendered) &&
-                srcRenderbuffer->framebufferReadbackYFlip &&
-                impl_->state->clipOrigin() != GL_UPPER_LEFT;
+                impl_->readsRowsTopFirst(
+                    srcRenderbuffer->framebufferReadbackYFlip,
+                    srcRenderbuffer->framebufferReadbackYFlip);
         }
         if (srcTexture == nil) {
             pushError(GL_INVALID_OPERATION);
