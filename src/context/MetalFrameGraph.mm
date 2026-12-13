@@ -19871,6 +19871,23 @@ struct MetalFrameGraph::Impl {
                     : "once_per_fragment");
             }
         }
+        // A draw into a layered attachment, or through more than one
+        // viewport, names the topology class of its primitives in its
+        // pipeline (below), and Metal draws a primitive type only with a
+        // pipeline of its class: a draw of the same functions with
+        // primitives of another class takes another pipeline. Mixed in
+        // after the plan is kept, so that a plan serves every class; the
+        // layered draw into emulated images mixed its class in above.
+        if ((info.fboColorArrayLength > 0 || info.viewportArrayCount > 1) &&
+            !(emulatedDraw && emulatedForm.layered)) {
+            const std::uint64_t topologyWord =
+                0x544F504F00000000ULL |
+                static_cast<std::uint64_t>(emulatedDrawTopologyClass(info.mode));
+            for (unsigned i = 0; i < 8; ++i) {
+                pipelineCacheKey ^= (topologyWord >> (i * 8)) & 0xFFULL;
+                pipelineCacheKey *= 1099511628211ULL;
+            }
+        }
         if (!info.submissionGroup.declared) {
             info.submissionGroup.reset(AppGLSubmissionGroupKind::TranslatedDraw,
                                        AppGLCommandReason::TranslatedDraw);
@@ -20589,21 +20606,13 @@ struct MetalFrameGraph::Impl {
             // synth VS emits `[[viewport_array_index]]` (env-gated)
             // OR when a VS using ARB_shader_viewport_layer_array
             // emits it directly.
+            //
+            // The class is that of the primitives the draw gives Metal: the
+            // two line adjacency modes are drawn as lines (keyed into
+            // pipelineCacheKey above).
             if (info.fboColorArrayLength > 0 ||
                 info.viewportArrayCount > 1) {
-                switch (info.mode) {
-                    case GL_POINTS:
-                        desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassPoint;
-                        break;
-                    case GL_LINES:
-                    case GL_LINE_STRIP:
-                    case GL_LINE_LOOP:
-                        desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassLine;
-                        break;
-                    default:
-                        desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
-                        break;
-                }
+                desc.inputPrimitiveTopology = emulatedDrawTopologyClass(info.mode);
             }
             // A layered draw into emulated images: its vertex function writes
             // the slice to the render target array index whatever the
