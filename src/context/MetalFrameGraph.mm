@@ -10988,6 +10988,102 @@ static std::size_t appglMslTopLevelAssignment(const std::string& code, std::size
     return std::string::npos;
 }
 
+// The shader translator makes a float add in device memory that every
+// invocation of a fragment function's SIMD group makes on one word, at the top
+// level of the function, once for the group, as the value of a statement:
+// spvAtomicFloatAddSimdGroup(<pointer>, <value>, <no update>), where <no update>
+// is simd_is_helper_thread() or, for a function with the discard checks, its
+// helper-invocation flag. That form serves a function Metal runs once for each
+// pixel. On a target of more than one sample Metal runs a fragment function
+// that writes a buffer once for each covered sample, and there the group form
+// does not make the add of every invocation: such a function makes the add of
+// each invocation instead, the statement the translator makes for every other
+// float add in device memory (GL 4.6 section 7.13.1). `out` receives `msl`
+// with each such call written as
+// atomic_fetch_add_explicit(<pointer>, <value>, memory_order_relaxed), on the
+// condition that the flag is clear for a function with the discard checks (the
+// result of an invocation that makes no update then being 0). The text is
+// copied unchanged when it holds no such call. False for a call that is not
+// one line with those three arguments.
+static bool appglMslGroupFloatAddsAsAtomics(const std::string& msl, std::string* out)
+{
+    static const char kCall[] = "spvAtomicFloatAddSimdGroup(";
+    const std::size_t callLength = sizeof(kCall) - 1;
+    auto trim = [](const std::string& s) {
+        const std::size_t b = s.find_first_not_of(" \t");
+        if (b == std::string::npos) return std::string();
+        const std::size_t e = s.find_last_not_of(" \t");
+        return s.substr(b, e - b + 1);
+    };
+    out->clear();
+    std::size_t copied = 0;
+    for (std::size_t at = msl.find(kCall); at != std::string::npos;
+         at = msl.find(kCall, at + callLength)) {
+        if (at > 0 && appglMslIdentifierChar(msl[at - 1])) continue;
+        // A call is the value of an assignment; the helper's own declaration
+        // is not.
+        std::size_t before = at;
+        while (before > 0 && (msl[before - 1] == ' ' || msl[before - 1] == '\t')) --before;
+        if (before == 0 || msl[before - 1] != '=') continue;
+        std::vector<std::string> args;
+        std::size_t argBegin = at + callLength;
+        std::size_t close = std::string::npos;
+        int depth = 0;
+        for (std::size_t i = argBegin; i < msl.size(); ++i) {
+            const char c = msl[i];
+            if (c == ';' || c == '\n') break;
+            if (c == '(' || c == '[' || c == '{') { ++depth; continue; }
+            if (c == ')' || c == ']' || c == '}') {
+                if (depth > 0) { --depth; continue; }
+                if (c == ')') close = i;
+                break;
+            }
+            if (c == ',' && depth == 0) {
+                args.push_back(trim(msl.substr(argBegin, i - argBegin)));
+                argBegin = i + 1;
+            }
+        }
+        if (close == std::string::npos) return false;
+        args.push_back(trim(msl.substr(argBegin, close - argBegin)));
+        if (args.size() != 3 || args[0].empty() || args[1].empty() || args[2].empty()) return false;
+        std::string add = "atomic_fetch_add_explicit(" + args[0] + ", " + args[1] +
+                          ", memory_order_relaxed)";
+        if (args[2] != "simd_is_helper_thread()") {
+            add = "(!" + args[2] + " ? " + add + " : float{})";
+        }
+        out->append(msl, copied, at - copied);
+        out->append(add);
+        copied = close + 1;
+    }
+    out->append(msl, copied, std::string::npos);
+    return true;
+}
+
+// For a draw into a target of `samples` samples: true, with the text in `out`,
+// when the fragment text `msl` holds a float add the translator made once for
+// a SIMD group and the target has more than one sample, each such add then
+// being the add of each invocation (appglMslGroupFloatAddsAsAtomics). False,
+// `out` untouched, otherwise; `declined` names the reason when the text holds
+// such a call that cannot be read, and is null in every other case.
+static bool appglFragmentMslWithEachInvocationAdds(const std::string& msl,
+                                                   NSUInteger samples,
+                                                   std::string* out,
+                                                   const char** declined)
+{
+    *declined = nullptr;
+    if (samples <= 1 || msl.find("spvAtomicFloatAddSimdGroup(") == std::string::npos) {
+        return false;
+    }
+    std::string eachInvocation;
+    if (!appglMslGroupFloatAddsAsAtomics(msl, &eachInvocation)) {
+        *declined = "statement-form";
+        return false;
+    }
+    if (eachInvocation == msl) return false;
+    *out = std::move(eachInvocation);
+    return true;
+}
+
 // GL 4.6 section 7.13.1: on a framebuffer with a multisample buffer a fragment
 // runs its shader between one and N times, N its covered samples, and exactly
 // N times when the shader asks for per-sample shading. Metal runs a fragment
@@ -20013,6 +20109,32 @@ struct MetalFrameGraph::Impl {
                 if (forcePerSampleFS) {
                     rewrittenFragmentMSL = rewriteFragmentMSLForPerSample(*info.fragmentMSL);
                     fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                }
+                // On a target of more than one sample, where Metal runs a
+                // function that writes a buffer once for each covered sample,
+                // each float add the translator made once for a SIMD group is
+                // the add of each invocation, before the rewrites below (the
+                // side-effect rewrite among them) read the function's
+                // statements. The sample count is in the cache key.
+                {
+                    const char* eachInvocationDeclined = nullptr;
+                    const bool eachInvocationAdds = appglFragmentMslWithEachInvocationAdds(
+                        *fragmentSourceForRewrite, attachmentSampleCount,
+                        &rewrittenFragmentMSL, &eachInvocationDeclined);
+                    if (eachInvocationAdds) {
+                        fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                    }
+                    if ((eachInvocationAdds || eachInvocationDeclined != nullptr) &&
+                        tracePsoBuildsEnabled()) {
+                        std::fprintf(stderr,
+                            "[APPGL_FS_FLOAT_ADD] route=serial program=%u samples=%lu "
+                            "each=%d declined=%s\n",
+                            static_cast<unsigned>(info.program),
+                            static_cast<unsigned long>(attachmentSampleCount),
+                            eachInvocationAdds ? 1 : 0,
+                            eachInvocationDeclined != nullptr ? eachInvocationDeclined : "none");
+                        std::fflush(stderr);
+                    }
                 }
                 // The coverage input takes its GL shape from the same
                 // state that selects this pipeline variant: the sample
@@ -47896,6 +48018,28 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             }
             std::string source = *info.fragment.msl;
             bool changed = false;
+            // On a target of more than one sample, where Metal runs a function
+            // that writes a buffer once for each covered sample, each float add
+            // the translator made once for a SIMD group is the add of each
+            // invocation, as on the translated route.
+            {
+                const char* eachInvocationDeclined = nullptr;
+                const bool eachInvocationAdds = appglFragmentMslWithEachInvocationAdds(
+                    source, sampleCount, &source, &eachInvocationDeclined);
+                if (eachInvocationAdds) {
+                    changed = true;
+                }
+                if ((eachInvocationAdds || eachInvocationDeclined != nullptr) &&
+                    tracePsoBuildsEnabled()) {
+                    std::fprintf(stderr,
+                        "[APPGL_FS_FLOAT_ADD] route=mesh-tasks samples=%lu each=%d "
+                        "declined=%s\n",
+                        static_cast<unsigned long>(sampleCount),
+                        eachInvocationAdds ? 1 : 0,
+                        eachInvocationDeclined != nullptr ? eachInvocationDeclined : "none");
+                    std::fflush(stderr);
+                }
+            }
             if (info.outputType == GL_POINTS &&
                 state.pointSpriteCoordOrigin == GL_LOWER_LEFT) {
                 std::string rewritten =
