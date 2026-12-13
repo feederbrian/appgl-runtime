@@ -11658,15 +11658,22 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         options.fp64VaryingsReachFragmentDirectly =
             selfContainedVsFs &&
             programObject->transformFeedbackVaryingNames.empty();
+        // The framebuffer bound at the link gives the vertex text no
+        // draw-time Y sign, whatever its attachments: a program linked while
+        // a framebuffer object is bound stores the rows of its draws into
+        // any target as a program linked under the default framebuffer
+        // does, so that the scissor rectangle, gl_FragCoord and the one row
+        // order a renderbuffer records stay those of every other draw into
+        // it. A framebuffer object bound at the link also leaves out the
+        // sign a caller asks for (a fragment stage that interpolates at a
+        // sample, the vertex stage of a fragment-only program); linked under
+        // the default framebuffer, such a program keeps it.
         if (std::strcmp(stageName, "vertex") == 0 &&
             programObject->transformFeedbackVaryingNames.empty()) {
             const GLuint drawFboName = impl_->state->boundDrawFramebuffer();
-            if (drawFboName != 0) {
-                if (const GLFramebufferObject* fbo =
-                        impl_->objects->framebuffers().get(drawFboName)) {
-                    options.enableClipControlYSignFixup =
-                        framebufferUsesRenderbufferOnlyColorTargets(*fbo);
-                }
+            if (drawFboName != 0 &&
+                impl_->objects->framebuffers().get(drawFboName) != nullptr) {
+                options.enableClipControlYSignFixup = false;
             }
         }
         if (std::strcmp(stageName, "vertex") == 0) {

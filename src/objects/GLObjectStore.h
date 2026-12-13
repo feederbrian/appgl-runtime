@@ -1988,10 +1988,9 @@ struct GLProgramObject {
     // toggles or viewport-array binding diverges.
     bool gsPassThroughVertexMSLViewportArray = false;
     // The clip-control Y sign the cached MSL was synthesised for
-    // (synthesisePassThroughVertexMSL's clipControlYSign): false when a
-    // replay drawn in place of the program's own vertex function took that
-    // function's lack of it. A replay that asks for the other value
-    // synthesises the MSL again.
+    // (synthesisePassThroughVertexMSL's clipControlYSign): the sign of the
+    // program's own vertex function, false when that function has none. A
+    // replay that asks for the other value synthesises the MSL again.
     bool gsPassThroughVertexMSLClipControlYSign = true;
     ShaderReflection gsPassThroughReflection;
     // Rewritten FS MSL for GS-emulated draws that require routing a

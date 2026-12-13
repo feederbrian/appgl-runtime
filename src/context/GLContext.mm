@@ -43819,14 +43819,12 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
     // flat (no indexing), so the encode is identical regardless of
     // which draw call invoked the emulator. Returns true on
     // successful encode; false lets the caller fall back to the
-    // legacy no-GS path. inPlaceOfVertexFunction: the replay of the
-    // program's own vertex stage, drawn in place of its vertex
-    // function, which takes that function's clip-control Y sign.
+    // legacy no-GS path. The replay takes the clip-control Y sign of
+    // the program's own vertex function.
     bool encodeEmulatedGsDraw(GLProgramObject& program, GLuint programName,
                               const appgl::EmulatedDraw& ed,
                               AppGLSubmissionGroupKind fallbackSubgroupKind =
-                                  AppGLSubmissionGroupKind::None,
-                              bool inPlaceOfVertexFunction = false);
+                                  AppGLSubmissionGroupKind::None);
     // GL_INTEL_conservative_rasterization (section 14.6.4): the state the
     // replay's conservative expansion reads at the draw.
     appgl::ConservativeRasterization conservativeRasterizationForReplay(
@@ -68853,8 +68851,7 @@ static bool appglProgramReadsEnabledGenericArray(
 bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                                            GLuint programName,
                                            const appgl::EmulatedDraw& ed,
-                                           AppGLSubmissionGroupKind fallbackSubgroupKind,
-                                           bool inPlaceOfVertexFunction)
+                                           AppGLSubmissionGroupKind fallbackSubgroupKind)
 {
     if (APPGL_DCR_SENTINEL_HOOK("APPGL_DCR4E_FORCE_GS_RASTER_ENCODE_FAIL")) {
         return false;
@@ -69435,17 +69432,17 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     // A conservative replay's vertex function carries the added varyings
     // (user names appgl_cr0 to appgl_cr4) that another replay's does not.
     const bool replayConservative = replayDraw.conservativeCoverage != 0;
-    // A conservative replay, and a replay its caller draws in place of the
-    // program's own vertex function (inPlaceOfVertexFunction), take that
-    // function's draw-time clip-control Y sign or go without it as that
-    // function does: the frame graph orients the draw's rows by it (the
-    // renderbuffer-only targets' Y mirror), and the program's other draws
-    // into the same target must find the rows the replay wrote where they
-    // write theirs.
-    const bool replayTakesProgramYSign =
-        replayConservative || inPlaceOfVertexFunction;
+    // Every replay (of the geometry or tessellation stages the CPU ran, of
+    // a vertex stage the CPU ran, of the vertices transform feedback
+    // captured, of a conservative or rectangle-filling draw) takes the
+    // draw-time clip-control Y sign of the program's own vertex function, or
+    // goes without it as that function does: the frame graph orients the
+    // draw's rows by it (the renderbuffer-only targets' Y mirror), and the
+    // program's other draws, and every other draw into the same target, must
+    // find the rows the replay wrote where they write theirs, with the
+    // scissor rectangle and gl_FragCoord of those draws.
     const bool replayClipControlYSign =
-        !replayTakesProgramYSign || program.vertexMslHasClipControlYSignParameter;
+        program.vertexMslHasClipControlYSignParameter;
     if (!program.gsPassThroughVertexMSL.empty() &&
         (program.gsPassThroughVertexMSLLayered != routeLayer ||
          program.gsPassThroughVertexMSLViewportArray != routeViewportIndex ||
@@ -72906,10 +72903,9 @@ bool GLContext::Impl::tryFillRectangleVertexReplay(GLenum mode,
     }
     // The rectangles are drawn in place of the program's own vertex
     // function: their rows lie as that function's draws into the same
-    // target lie (encodeEmulatedGsDraw's inPlaceOfVertexFunction).
+    // target lie (the replay takes that function's Y sign).
     if (!encodeEmulatedGsDraw(*program, programName, ed,
-                              AppGLSubmissionGroupKind::None,
-                              /*inPlaceOfVertexFunction=*/true)) {
+                              AppGLSubmissionGroupKind::None)) {
         return refuse("encode");
     }
     return true;
