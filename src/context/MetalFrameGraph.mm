@@ -45369,6 +45369,18 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             }
             appglTraceDepthClampFragment("tessellation", declined, clampLow, clampHigh);
         }
+        // The sample count of the colour image the pass below attaches: a
+        // framebuffer object's, or the window's, whose multisample image the
+        // pass attaches while the window holds more than one sample (a
+        // window of an emulated count is refused above).
+        const NSUInteger tessTargetSamples =
+            info.fboColorTexture != nullptr
+                ? std::max<NSUInteger>(
+                      ((__bridge id<MTLTexture>)info.fboColorTexture).sampleCount,
+                      1u)
+                : (defaultFramebufferMsaaEnabled()
+                       ? static_cast<NSUInteger>(defaultFramebufferSamples)
+                       : 1u);
         // GL 4.6 core section 15.3: a draw that counts its fragment shader
         // invocations takes the counting variant of its function, as on the
         // translated route, its counter bound below. A draw into a target of
@@ -45377,8 +45389,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         NSInteger tessFragmentInvocationCounterSlot = -1;
         if (info.fragmentInvocationCounter != nullptr) {
             const char* uncounted = nullptr;
-            if (info.fboColorTexture != nullptr &&
-                ((__bridge id<MTLTexture>)info.fboColorTexture).sampleCount > 1) {
+            if (tessTargetSamples > 1) {
                 uncounted = "multisample-target";
             } else {
                 tessCountingFragmentMSL = *tessFragmentSource;
@@ -45425,15 +45436,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // whose images hold more than one sample covers, tests and writes
         // each of their samples. The pipeline takes the sample count of the
         // images the pass below attaches, which Metal requires to agree: a
-        // framebuffer object's colour image, or the window's image of one
-        // sample. The pipeline is built for each draw, so no pipeline of
-        // another count is reused.
-        pipeDesc.rasterSampleCount =
-            info.fboColorTexture != nullptr
-                ? std::max<NSUInteger>(
-                      ((__bridge id<MTLTexture>)info.fboColorTexture).sampleCount,
-                      1u)
-                : 1u;
+        // framebuffer object's colour image, or the window's image. The
+        // pipeline is built for each draw, so no pipeline of another count
+        // is reused.
+        pipeDesc.rasterSampleCount = tessTargetSamples;
         if (info.fboColorTexture == nullptr && defaultFramebufferAlphaHeld) {
             // A window without alpha bitplanes: its stored alpha stays one.
             pipeDesc.colorAttachments[0].writeMask =
@@ -45614,9 +45620,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         } else {
             ensureDrawableResources();
             if (!acquireDrawableIfNeeded()) return false;
-            colorTex = usesOffscreenTarget ? offscreenColorTexture
-                                           : currentDrawable.texture;
-            depthTex = depthStencilTexture;
+            // The window's images every other route draws into: its
+            // multisample images while it holds more than one sample, which
+            // a read of the window resolves (marked below), else its image
+            // of one sample and its depth and stencil image.
+            colorTex = defaultColorRenderTargetTexture();
+            depthTex = defaultDepthStencilRenderTargetTexture();
         }
         if (colorTex == nil) return false;
 
@@ -45672,6 +45681,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         if (consumeDefaultClear) {
             hasPendingClear = false;
+        }
+        if (isDefaultTarget) {
+            // A read of the window resolves its multisample image first.
+            markDefaultMsaaColorDirty();
         }
 
         // The pass's sample positions, whose y follows the rows the draw
