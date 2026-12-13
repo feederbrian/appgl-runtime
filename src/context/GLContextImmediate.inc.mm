@@ -10710,6 +10710,15 @@ void GLContext::endImmediate() {
             impl_->state->drawBufferBlendStateDiffers()) {
             return false;
         }
+        // The copies hold 8-bit unsigned normalized colours. A floating-
+        // point colour buffer keeps a fragment's colour without converting
+        // it to fixed point, and a signed normalized one converts it to
+        // other steps (GL 4.6 compatibility section 17.3.8); this mirror
+        // also writes no copy at such a buffer's own precision. Only the
+        // GPU draw holds the result there.
+        if (impl_->drawColorBuffersStoreOutsideUnitRange()) {
+            return false;
+        }
         const bool filledPrimitiveMode =
             mode == GL_TRIANGLES ||
             mode == GL_TRIANGLE_STRIP ||
