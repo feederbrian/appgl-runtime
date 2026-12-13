@@ -681,7 +681,14 @@ bool GLContext::getInternalformativ(GLenum target, GLenum internalformat, GLenum
         // ClearTexImage / ClearTexSubImage take every texture except a buffer
         // texture and one with a compressed internal format (§8.21).
         case GL_CLEAR_TEXTURE: params[0] = support(textureTarget && target != GL_TEXTURE_BUFFER && !compressed); return true;
-        case GL_TEXTURE_VIEW: params[0] = support(textureTarget && target != GL_TEXTURE_BUFFER); return true;
+        // TextureView takes a texture of immutable format alone (§8.18), and
+        // no immutable texture has an internal format TexStorage* refuses,
+        // a generic compressed or an unsized one (§8.19): no view of such a
+        // format can be made.
+        case GL_TEXTURE_VIEW:
+            params[0] = support(textureTarget && target != GL_TEXTURE_BUFFER &&
+                                appglIsTextureStorageSizedInternalFormat(internalformat));
+            return true;
         case GL_VIEW_COMPATIBILITY_CLASS: params[0] = static_cast<GLint>(textureTarget && target != GL_TEXTURE_BUFFER ? ifqViewClass(*desc) : GL_NONE); return true;
         case GL_NUM_SAMPLE_COUNTS: params[0] = static_cast<GLint>(samples.size()); return true;
         case GL_SAMPLES: {
