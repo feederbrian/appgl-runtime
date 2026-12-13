@@ -36679,6 +36679,56 @@ struct GLContext::Impl {
         return true;
     }
 
+    // The image of a multisample renderbuffer whose CPU copy is its current
+    // contents, sent to its Metal image before a copy on the GPU writes part
+    // of it: every sample of each pixel takes the pixel's value, with the
+    // rows in the order a draw under the clip origin stores them, and the
+    // CPU copy stops being read. The copy's rows are read in the order it
+    // records (as a readback reads them). False, with nothing sent, for an
+    // integer format (the copy holds 8-bit unsigned pixels) and for a format
+    // the frame graph declines.
+    bool sendMultisampleRenderbufferColorCopyToMetal(
+        GLRenderbufferObject& renderbuffer) {
+        if (frameGraph == nullptr || renderbuffer.metalTexture == nullptr ||
+            renderbuffer.width <= 0 || renderbuffer.height <= 0 ||
+            isIntegerInternalFormat(renderbuffer.internalFormat)) {
+            return false;
+        }
+        id<MTLTexture> metalTex =
+            (__bridge id<MTLTexture>)renderbuffer.metalTexture;
+        if (metalTex == nil || metalTex.sampleCount <= 1) {
+            return false;
+        }
+        materializeRenderbufferRGBA8Clear(renderbuffer);
+        const std::size_t rowBytes =
+            static_cast<std::size_t>(renderbuffer.width) * 4u;
+        const std::size_t imageBytes =
+            rowBytes * static_cast<std::size_t>(renderbuffer.height);
+        if (renderbuffer.rgba8.size() < imageBytes) {
+            return false;
+        }
+        const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+        const bool copyRowsFlipped =
+            renderbuffer.framebufferReadbackYFlip && lowerLeft;
+        std::vector<std::uint8_t> image(imageBytes);
+        for (GLsizei row = 0; row < renderbuffer.height; ++row) {
+            const GLsizei storageRow =
+                copyRowsFlipped ? renderbuffer.height - 1 - row : row;
+            std::memcpy(image.data() + static_cast<std::size_t>(row) * rowBytes,
+                        renderbuffer.rgba8.data() +
+                            static_cast<std::size_t>(storageRow) * rowBytes,
+                        rowBytes);
+        }
+        if (!frameGraph->writeMultisampleColorRegion(
+                renderbuffer.metalTexture, 0u, 0, 0, renderbuffer.width,
+                renderbuffer.height, image.data(), lowerLeft)) {
+            return false;
+        }
+        invalidateRenderbufferColorShadow(renderbuffer);
+        renderbuffer.framebufferReadbackYFlip = lowerLeft;
+        return true;
+    }
+
     bool writeMultisampleTextureColorToMetal(
         GLTextureObject& texture,
         GLuint textureName,
@@ -40337,8 +40387,9 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         // The staging below keeps one value per pixel and loses the
         // per-sample values. A scaled or reversed rectangle, a source whose
         // CPU copy holds its current contents, and a partial write into a
-        // destination whose CPU copy holds its current contents keep the
-        // staging, as do differing formats (the formats convert there).
+        // texture whose CPU copy holds its current contents keep the CPU
+        // route below, as do differing formats (the formats convert there);
+        // a renderbuffer's such copy is sent to its Metal image first.
         auto tryMetalMultisampleColorCopyBlit =
             [&](const GLFramebufferAttachment& srcAttachment,
                 const GLFramebufferAttachment& dstAttachment) {
@@ -40423,10 +40474,19 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 return false;
             }
             if (!wholeDestination &&
-                (attachmentHasAuthoritativeColorShadow(dstAttachment) ||
-                 (dstView.renderbufferObject != nullptr &&
-                  dstView.renderbufferObject->colorShadowCoveredPixels !=
-                      0))) {
+                dstView.renderbufferObject != nullptr &&
+                dstView.renderbufferObject->colorShadowCoveredPixels != 0) {
+                return false;
+            }
+            // A partial write keeps the destination's other pixels. Where
+            // the destination's CPU copy is its current image, that copy is
+            // sent to the Metal image first (below, once every check has
+            // passed), which then holds the image in the render order; a
+            // texture keeps the CPU route then.
+            const bool sendDestinationCopy =
+                !wholeDestination &&
+                attachmentHasAuthoritativeColorShadow(dstAttachment);
+            if (sendDestinationCopy && dstView.renderbufferObject == nullptr) {
                 return false;
             }
             // The order the destination's rows are written in: a texture
@@ -40435,7 +40495,7 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             // source's order when its whole image is written and keeps its
             // own otherwise.
             const bool dstRowsFlipped =
-                dstView.textureObject != nullptr
+                dstView.textureObject != nullptr || sendDestinationCopy
                     ? state->clipOrigin() != GL_UPPER_LEFT
                     : (wholeDestination ? srcView.yFlip : dstView.yFlip);
             const GLint srcCopyX =
@@ -40476,6 +40536,11 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             drainFramebufferAttachmentProducer(dstAttachment,
                                                kProducerFboColorWrite |
                                                kProducerCopyWrite);
+            if (sendDestinationCopy &&
+                !sendMultisampleRenderbufferColorCopyToMetal(
+                    *dstView.renderbufferObject)) {
+                return false;
+            }
             if (frameGraph != nullptr) {
                 frameGraph->materializePendingFboClearsForTexture(
                     (__bridge void*)srcView.texture);
