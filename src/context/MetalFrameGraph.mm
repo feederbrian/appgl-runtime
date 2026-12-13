@@ -24620,7 +24620,11 @@ struct MetalFrameGraph::Impl {
             // GS emulator decomposes these into the expanded output
             // topology upstream; this branch only runs when no GS is
             // in play, so emit MTLPrimitiveTypeTriangle / Line with
-            // only the base-primitive verts.
+            // only the base-primitive verts. Each primitive's first
+            // vertex is its provoking vertex of table 13.2 when the draw
+            // takes the rotation: the last of the two line vertices, or
+            // the third triangle vertex, under the last vertex
+            // convention.
             case GL_LINES_ADJACENCY: {
                 // 4 verts per line → [1, 2] pair per group.
                 primitive = MTLPrimitiveTypeLine;
@@ -24630,8 +24634,8 @@ struct MetalFrameGraph::Impl {
                 if (groups > 0) {
                     expandedIndices.reserve(static_cast<std::size_t>(groups) * 2);
                     for (GLsizei g = 0; g < groups; ++g) {
-                        expandedIndices.push_back(readPositional(g * 4 + 1));
-                        expandedIndices.push_back(readPositional(g * 4 + 2));
+                        expandedIndices.push_back(readPositional(g * 4 + (flatLast ? 2 : 1)));
+                        expandedIndices.push_back(readPositional(g * 4 + (flatLast ? 1 : 2)));
                     }
                     useExpandedIndices = true;
                 }
@@ -24645,15 +24649,16 @@ struct MetalFrameGraph::Impl {
                 if (n >= 4) {
                     expandedIndices.reserve(static_cast<std::size_t>(n - 3) * 2);
                     for (GLsizei i = 1; i <= n - 3; ++i) {
-                        expandedIndices.push_back(readPositional(i));
-                        expandedIndices.push_back(readPositional(i + 1));
+                        expandedIndices.push_back(readPositional(flatLast ? i + 1 : i));
+                        expandedIndices.push_back(readPositional(flatLast ? i : i + 1));
                     }
                     useExpandedIndices = true;
                 }
                 break;
             }
             case GL_TRIANGLES_ADJACENCY: {
-                // 6 verts per triangle → [0, 2, 4] triple per group.
+                // 6 verts per triangle → [0, 2, 4] triple per group;
+                // (4, 0, 2) under the last vertex convention.
                 primitive = MTLPrimitiveTypeTriangle;
                 const GLsizei n = (info.indices != nullptr && info.indexCount > 0)
                     ? info.indexCount : info.vertexCount;
@@ -24661,9 +24666,14 @@ struct MetalFrameGraph::Impl {
                 if (groups > 0) {
                     expandedIndices.reserve(static_cast<std::size_t>(groups) * 3);
                     for (GLsizei g = 0; g < groups; ++g) {
+                        if (flatLast) {
+                            expandedIndices.push_back(readPositional(g * 6 + 4));
+                        }
                         expandedIndices.push_back(readPositional(g * 6 + 0));
                         expandedIndices.push_back(readPositional(g * 6 + 2));
-                        expandedIndices.push_back(readPositional(g * 6 + 4));
+                        if (!flatLast) {
+                            expandedIndices.push_back(readPositional(g * 6 + 4));
+                        }
                     }
                     useExpandedIndices = true;
                 }
@@ -24678,7 +24688,11 @@ struct MetalFrameGraph::Impl {
                 //   even p : raw indices 2p,     2p + 2, 2p + 4
                 //   odd  p : raw indices 2p + 2, 2p,     2p + 4
                 // The odd-p swap preserves consistent winding — the
-                // strip alternates orientation with each step.
+                // strip alternates orientation with each step. Table 13.2
+                // makes raw index 2p the provoking vertex under the first
+                // vertex convention and 2p + 4 under the last: with the
+                // rotation, the triangle is rotated cyclically to start
+                // there.
                 primitive = MTLPrimitiveTypeTriangle;
                 const GLsizei n = (info.indices != nullptr && info.indexCount > 0)
                     ? info.indexCount : info.vertexCount;
@@ -24689,7 +24703,16 @@ struct MetalFrameGraph::Impl {
                         const GLsizei a = 2 * p + 0;
                         const GLsizei b = 2 * p + 2;
                         const GLsizei c = 2 * p + 4;
-                        if ((p & 1) == 0) {
+                        const bool even = (p & 1) == 0;
+                        if (flatLast) {
+                            expandedIndices.push_back(readPositional(c));
+                            expandedIndices.push_back(readPositional(even ? a : b));
+                            expandedIndices.push_back(readPositional(even ? b : a));
+                        } else if (flatFirst && !even) {
+                            expandedIndices.push_back(readPositional(a));
+                            expandedIndices.push_back(readPositional(c));
+                            expandedIndices.push_back(readPositional(b));
+                        } else if (even) {
                             expandedIndices.push_back(readPositional(a));
                             expandedIndices.push_back(readPositional(b));
                             expandedIndices.push_back(readPositional(c));
