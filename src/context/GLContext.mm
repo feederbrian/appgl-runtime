@@ -7422,6 +7422,108 @@ static MTLPixelFormat metalTextureImageFormat(GLenum internalFormat) {
     }
 }
 
+// Whether a Metal pixel format stores blocks of compressed texels.
+static bool metalPixelFormatIsBlockCompressed(MTLPixelFormat format) {
+    switch (format) {
+        case MTLPixelFormatBC1_RGBA: case MTLPixelFormatBC1_RGBA_sRGB:
+        case MTLPixelFormatBC2_RGBA: case MTLPixelFormatBC2_RGBA_sRGB:
+        case MTLPixelFormatBC3_RGBA: case MTLPixelFormatBC3_RGBA_sRGB:
+        case MTLPixelFormatBC4_RUnorm: case MTLPixelFormatBC4_RSnorm:
+        case MTLPixelFormatBC5_RGUnorm: case MTLPixelFormatBC5_RGSnorm:
+        case MTLPixelFormatBC6H_RGBFloat: case MTLPixelFormatBC6H_RGBUfloat:
+        case MTLPixelFormatBC7_RGBAUnorm: case MTLPixelFormatBC7_RGBAUnorm_sRGB:
+        case MTLPixelFormatEAC_R11Unorm: case MTLPixelFormatEAC_R11Snorm:
+        case MTLPixelFormatEAC_RG11Unorm: case MTLPixelFormatEAC_RG11Snorm:
+        case MTLPixelFormatEAC_RGBA8: case MTLPixelFormatEAC_RGBA8_sRGB:
+        case MTLPixelFormatETC2_RGB8: case MTLPixelFormatETC2_RGB8_sRGB:
+        case MTLPixelFormatETC2_RGB8A1: case MTLPixelFormatETC2_RGB8A1_sRGB:
+        case MTLPixelFormatASTC_4x4_LDR: case MTLPixelFormatASTC_4x4_sRGB:
+        case MTLPixelFormatASTC_5x4_LDR: case MTLPixelFormatASTC_5x4_sRGB:
+        case MTLPixelFormatASTC_5x5_LDR: case MTLPixelFormatASTC_5x5_sRGB:
+        case MTLPixelFormatASTC_6x5_LDR: case MTLPixelFormatASTC_6x5_sRGB:
+        case MTLPixelFormatASTC_6x6_LDR: case MTLPixelFormatASTC_6x6_sRGB:
+        case MTLPixelFormatASTC_8x5_LDR: case MTLPixelFormatASTC_8x5_sRGB:
+        case MTLPixelFormatASTC_8x6_LDR: case MTLPixelFormatASTC_8x6_sRGB:
+        case MTLPixelFormatASTC_8x8_LDR: case MTLPixelFormatASTC_8x8_sRGB:
+        case MTLPixelFormatASTC_10x5_LDR: case MTLPixelFormatASTC_10x5_sRGB:
+        case MTLPixelFormatASTC_10x6_LDR: case MTLPixelFormatASTC_10x6_sRGB:
+        case MTLPixelFormatASTC_10x8_LDR: case MTLPixelFormatASTC_10x8_sRGB:
+        case MTLPixelFormatASTC_10x10_LDR: case MTLPixelFormatASTC_10x10_sRGB:
+        case MTLPixelFormatASTC_12x10_LDR: case MTLPixelFormatASTC_12x10_sRGB:
+        case MTLPixelFormatASTC_12x12_LDR: case MTLPixelFormatASTC_12x12_sRGB:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The pixel format of the same texel layout as `format` that is read with
+// the sRGB decode (`srgb`) or without it; `format` itself when the layout
+// has only one of the two.
+static MTLPixelFormat metalPixelFormatWithSRGBDecode(MTLPixelFormat format,
+                                                     bool srgb) {
+    struct Pair { MTLPixelFormat linear; MTLPixelFormat encoded; };
+    static const Pair kPairs[] = {
+        {MTLPixelFormatRGBA8Unorm, MTLPixelFormatRGBA8Unorm_sRGB},
+        {MTLPixelFormatBGRA8Unorm, MTLPixelFormatBGRA8Unorm_sRGB},
+        {MTLPixelFormatBC1_RGBA, MTLPixelFormatBC1_RGBA_sRGB},
+        {MTLPixelFormatBC2_RGBA, MTLPixelFormatBC2_RGBA_sRGB},
+        {MTLPixelFormatBC3_RGBA, MTLPixelFormatBC3_RGBA_sRGB},
+        {MTLPixelFormatBC7_RGBAUnorm, MTLPixelFormatBC7_RGBAUnorm_sRGB},
+        {MTLPixelFormatETC2_RGB8, MTLPixelFormatETC2_RGB8_sRGB},
+        {MTLPixelFormatETC2_RGB8A1, MTLPixelFormatETC2_RGB8A1_sRGB},
+        {MTLPixelFormatEAC_RGBA8, MTLPixelFormatEAC_RGBA8_sRGB},
+        {MTLPixelFormatASTC_4x4_LDR, MTLPixelFormatASTC_4x4_sRGB},
+        {MTLPixelFormatASTC_5x4_LDR, MTLPixelFormatASTC_5x4_sRGB},
+        {MTLPixelFormatASTC_5x5_LDR, MTLPixelFormatASTC_5x5_sRGB},
+        {MTLPixelFormatASTC_6x5_LDR, MTLPixelFormatASTC_6x5_sRGB},
+        {MTLPixelFormatASTC_6x6_LDR, MTLPixelFormatASTC_6x6_sRGB},
+        {MTLPixelFormatASTC_8x5_LDR, MTLPixelFormatASTC_8x5_sRGB},
+        {MTLPixelFormatASTC_8x6_LDR, MTLPixelFormatASTC_8x6_sRGB},
+        {MTLPixelFormatASTC_8x8_LDR, MTLPixelFormatASTC_8x8_sRGB},
+        {MTLPixelFormatASTC_10x5_LDR, MTLPixelFormatASTC_10x5_sRGB},
+        {MTLPixelFormatASTC_10x6_LDR, MTLPixelFormatASTC_10x6_sRGB},
+        {MTLPixelFormatASTC_10x8_LDR, MTLPixelFormatASTC_10x8_sRGB},
+        {MTLPixelFormatASTC_10x10_LDR, MTLPixelFormatASTC_10x10_sRGB},
+        {MTLPixelFormatASTC_12x10_LDR, MTLPixelFormatASTC_12x10_sRGB},
+        {MTLPixelFormatASTC_12x12_LDR, MTLPixelFormatASTC_12x12_sRGB},
+    };
+    for (const Pair& pair : kPairs) {
+        if (format == pair.linear || format == pair.encoded) {
+            return srgb ? pair.encoded : pair.linear;
+        }
+    }
+    return format;
+}
+
+// The pixel format of a Metal view of `storage`, the Metal texture holding
+// the image of a texture of internal format `storageInternalFormat`, through
+// which a texture view of internal format `viewInternalFormat` reads that
+// image (GL 4.6 core section 8.18: the view shares the texture's data store
+// and reads it in its own format). A texture of a compressed format keeps
+// its texels uncompressed unless its blocks are stored (and a compressed
+// format may name an uncompressed pixel format), while Metal refuses a view
+// between a compressed and an uncompressed pixel format: such a view would
+// abort the process. Then the view reads the storage in the storage's own
+// pixel format, with the sRGB decode its format adds to or removes from the
+// texture's format. Invalid when the view's format names no pixel format.
+static MTLPixelFormat textureViewPixelFormat(MTLPixelFormat storage,
+                                             GLenum storageInternalFormat,
+                                             GLenum viewInternalFormat) {
+    const MTLPixelFormat named = metalRenderbufferFormat(viewInternalFormat);
+    if (named == MTLPixelFormatInvalid || storage == MTLPixelFormatInvalid ||
+        named == storage ||
+        metalPixelFormatIsBlockCompressed(named) ==
+            metalPixelFormatIsBlockCompressed(storage)) {
+        return named;
+    }
+    const bool viewDecodes = isSRGBTextureFormat(viewInternalFormat);
+    if (viewDecodes == isSRGBTextureFormat(storageInternalFormat)) {
+        return storage;
+    }
+    return metalPixelFormatWithSRGBDecode(storage, viewDecodes);
+}
+
 // A floating-point internal format clamps each component to the
 // representable range of its internal component (GL 4.6 core section 8.5.3).
 // BPTC float blocks hold half floats of magnitude at most 65504, the unsigned
@@ -21150,8 +21252,9 @@ struct GLContext::Impl {
             return false;
         }
 
-        const MTLPixelFormat viewPixelFormat =
-            metalRenderbufferFormat(viewObj.desc.internalFormat);
+        const MTLPixelFormat viewPixelFormat = textureViewPixelFormat(
+            baseTex.pixelFormat, rootObj->desc.internalFormat,
+            viewObj.desc.internalFormat);
         if (viewPixelFormat == MTLPixelFormatInvalid) {
             return false;
         }

@@ -2155,11 +2155,15 @@ bool GLContext::textureView(GLuint texture, GLenum target, GLuint origtexture, G
         !origObj->levels.empty()) {
         (void)impl_->replaceMetalTexture(*origObj, origtexture);
     }
-    MTLPixelFormat viewPixelFormat = metalRenderbufferFormat(internalformat);
-    if (viewPixelFormat != MTLPixelFormatInvalid &&
-        origObj->metalTexture != nullptr) {
+    if (origObj->metalTexture != nullptr) {
         id<MTLTexture> baseTex =
             (__bridge id<MTLTexture>)origObj->metalTexture;
+        const MTLPixelFormat viewPixelFormat = textureViewPixelFormat(
+            baseTex.pixelFormat, origObj->desc.internalFormat,
+            internalformat);
+        if (viewPixelFormat == MTLPixelFormatInvalid) {
+            return true;
+        }
         // A view of an image the sample-count-emulation option keeps as K
         // slices for each layer keeps the slices of the layers it views,
         // as a multisample array of its own layout.
