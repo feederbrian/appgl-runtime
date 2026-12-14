@@ -27582,8 +27582,17 @@ struct GLContext::Impl {
                                 bufObj->shadowBytes.size() - sourceOffset;
                             const std::size_t copyBytes =
                                 std::min<std::size_t>(sb.size, available);
+                            // The bytes the buffer holds now: a range mapped
+                            // with MAP_PERSISTENT_BIT and MAP_WRITE_BIT is
+                            // written through the mapping into the store
+                            // itself, which the shadow sees only at an unmap
+                            // or a flush, and a coherent mapping's writes are
+                            // seen by the commands that follow them (GL 4.6
+                            // section 6.2); application memory that is the
+                            // store is read in place. Any other buffer reads
+                            // its shadow, as before.
                             const auto* begin =
-                                bufObj->shadowBytes.data() + sourceOffset;
+                                bufferBytesForCpuRead(*bufObj) + sourceOffset;
                             sb.ownedData.assign(begin, begin + copyBytes);
                             // The shader reads a double as a pair of words;
                             // a read-only snapshot holds that form, not the
