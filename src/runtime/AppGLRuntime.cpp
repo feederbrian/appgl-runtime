@@ -5842,6 +5842,9 @@ void APIENTRY glViewport(GLint x, GLint y, GLsizei width, GLsizei height) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [x, y, width, height] { glViewport(x, y, width, height); })) {
+        return;
+    }
     if (width < 0 || height < 0) {
         recordValidationError(context, "glViewport", GL_INVALID_VALUE, "width and height must be non-negative");
         return;
@@ -5864,6 +5867,9 @@ void APIENTRY glScissor(GLint x, GLint y, GLsizei width, GLsizei height) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [x, y, width, height] { glScissor(x, y, width, height); })) {
+        return;
+    }
     if (width < 0 || height < 0) {
         recordValidationError(context, "glScissor", GL_INVALID_VALUE, "width and height must be non-negative");
         return;
@@ -5879,6 +5885,9 @@ void APIENTRY glScissor(GLint x, GLint y, GLsizei width, GLsizei height) {
 void APIENTRY glDepthRange(GLdouble nearValue, GLdouble farValue) {
     auto* context = requireCurrentContext("glDepthRange");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [nearValue, farValue] { glDepthRange(nearValue, farValue); })) {
         return;
     }
     context->setDepthRange(nearValue, farValue);
