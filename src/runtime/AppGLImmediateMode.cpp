@@ -2216,6 +2216,17 @@ extern "C" void APIENTRY glCopyPixels(GLint x,
     if (ctx == nullptr) {
         return;
     }
+    // GL 4.6 compatibility section 21.4: placed in a display list under
+    // construction; in COMPILE mode the copy is made when the list is
+    // called, from the framebuffer and at the raster position current
+    // then.
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback(
+            [x, y, width, height, type](appgl::GLContext& replayContext) {
+                (void)replayContext.copyPixelsCompat(x, y, width, height, type);
+            })) {
+        return;
+    }
     (void)ctx->copyPixelsCompat(x, y, width, height, type);
 }
 
@@ -2233,6 +2244,13 @@ extern "C" void APIENTRY glClearAccum(GLfloat red,
 extern "C" void APIENTRY glAccum(GLenum op, GLfloat value) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {
+        return;
+    }
+    // Placed in a display list under construction, as CopyPixels is.
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([op, value](appgl::GLContext& replayContext) {
+            (void)replayContext.accumCompat(op, value);
+        })) {
         return;
     }
     (void)ctx->accumCompat(op, value);
