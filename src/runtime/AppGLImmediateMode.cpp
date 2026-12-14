@@ -1214,6 +1214,15 @@ extern "C" void APIENTRY glLineStipple(GLint factor, GLushort pattern) {
     if (ctx == nullptr) {
         return;
     }
+    // GL 4.6 compatibility section 21.4: placed in a display list under
+    // construction; in COMPILE mode the pattern changes when the list is
+    // called.
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([factor, pattern](appgl::GLContext& replayContext) {
+            replayContext.setLineStipple(factor, pattern);
+        })) {
+        return;
+    }
     ctx->setLineStipple(factor, pattern);
 }
 

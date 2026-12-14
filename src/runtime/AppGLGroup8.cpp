@@ -301,6 +301,19 @@ GLContext* exportedEntryContextOrNull(
     return runtime.currentContext();
 }
 
+// GL 4.6 compatibility section 21.4: while a display list is compiled, a
+// command that section 21.4.1 does not name is placed in the list. In
+// COMPILE mode it is not executed: `command` runs the entry point again,
+// with its checks and errors, when the list is called. In
+// COMPILE_AND_EXECUTE mode it also runs now. True when the caller must
+// not run the command now.
+template <typename Command>
+bool placeCommandInList(GLContext* context, Command command) {
+    return context->displayListCompiling() &&
+           context->recordDisplayListCallback(
+               [command](GLContext&) { command(); });
+}
+
 void setCurrentFloatAttrib(GLuint index, GLdouble x, GLdouble y,
                            GLdouble z, GLdouble w, GLint count) {
     auto* context = currentContextOrNull();
@@ -386,6 +399,7 @@ void warnDataDroppedOnce(const char* functionName) {
 static void APIENTRY glPolygonMode(GLenum face, GLenum mode) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
+    if (placeCommandInList(context, [face, mode] { glPolygonMode(face, mode); })) return;
     context->setPolygonMode(face, mode);
 }
 
@@ -1644,6 +1658,14 @@ static void APIENTRY glMultiDrawElements(GLenum mode, const GLsizei *count, GLen
 }
 
 static void APIENTRY glPointParameterf(GLenum pname, GLfloat param) {
+    // The other three forms of the command reach the context through this
+    // one or record themselves (glPointParameterfv, glPointParameteri), so
+    // each call is placed in a display list under construction once.
+    if (auto* ctx = currentContextOrNull();
+        ctx != nullptr &&
+        placeCommandInList(ctx, [pname, param] { glPointParameterf(pname, param); })) {
+        return;
+    }
     if (pname == GL_POINT_SPRITE_COORD_ORIGIN) {
         if (auto* ctx = currentContextOrNull()) {
             (void)ctx->setPointSpriteCoordOrigin(static_cast<GLenum>(static_cast<GLint>(param)));
@@ -1665,6 +1687,15 @@ static void APIENTRY glPointParameterfv(GLenum pname, const GLfloat *params) {
         return;
     }
     if (auto* ctx = currentContextOrNull()) {
+        // POINT_DISTANCE_ATTENUATION holds three values, the others one.
+        if (ctx->displayListCompiling()) {
+            const bool three = pname == 0x8129;  // GL_POINT_DISTANCE_ATTENUATION
+            GLfloat values[3] = {params[0], three ? params[1] : params[0],
+                                 three ? params[2] : params[0]};
+            if (placeCommandInList(ctx, [pname, values] { glPointParameterfv(pname, values); })) {
+                return;
+            }
+        }
         ctx->setPointParameterFloatCompat(pname, params);
     }
 }
@@ -1672,6 +1703,9 @@ static void APIENTRY glPointParameterfv(GLenum pname, const GLfloat *params) {
 static void APIENTRY glPointParameteri(GLenum pname, GLint param) {
     if (pname == GL_POINT_SPRITE_COORD_ORIGIN) {
         if (auto* ctx = currentContextOrNull()) {
+            if (placeCommandInList(ctx, [pname, param] { glPointParameteri(pname, param); })) {
+                return;
+            }
             (void)ctx->setPointSpriteCoordOrigin(static_cast<GLenum>(param));
         }
         return;

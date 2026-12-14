@@ -344,6 +344,19 @@ GLContext* requireCurrentContext(std::string_view functionName) {
     return context;
 }
 
+// GL 4.6 compatibility section 21.4: while a display list is compiled, a
+// command that section 21.4.1 does not name is placed in the list. In
+// COMPILE mode it is not executed: `command` runs the entry point again,
+// with its checks and errors, when the list is called. In
+// COMPILE_AND_EXECUTE mode it also runs now. True when the caller must
+// not run the command now.
+template <typename Command>
+bool placeCommandInList(GLContext* context, Command command) {
+    return context->displayListCompiling() &&
+           context->recordDisplayListCallback(
+               [command](GLContext&) { command(); });
+}
+
 std::string formatFloat(GLfloat value) {
     std::ostringstream stream;
     stream.setf(std::ios::fixed);
@@ -8520,6 +8533,9 @@ void APIENTRY glCullFace(GLenum mode) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [mode] { glCullFace(mode); })) {
+        return;
+    }
     if (!isValidCullFaceMode(mode)) {
         recordValidationError(context, "glCullFace", GL_INVALID_ENUM, "cull-face mode is invalid");
         return;
@@ -8532,6 +8548,9 @@ void APIENTRY glCullFace(GLenum mode) {
 void APIENTRY glFrontFace(GLenum mode) {
     auto* context = requireCurrentContext("glFrontFace");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [mode] { glFrontFace(mode); })) {
         return;
     }
     if (!isValidFrontFace(mode)) {
@@ -8558,6 +8577,9 @@ void APIENTRY glLineWidth(GLfloat width) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [width] { glLineWidth(width); })) {
+        return;
+    }
     if (!std::isfinite(width) || width <= 0.0f) {
         recordValidationError(context, "glLineWidth", GL_INVALID_VALUE, "width must be positive");
         return;
@@ -8579,6 +8601,9 @@ void APIENTRY glPointSize(GLfloat size) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [size] { glPointSize(size); })) {
+        return;
+    }
     if (!std::isfinite(size) || size <= 0.0f) {
         recordValidationError(context, "glPointSize", GL_INVALID_VALUE, "size must be positive");
         return;
@@ -8591,6 +8616,9 @@ void APIENTRY glPointSize(GLfloat size) {
 void APIENTRY glHint(GLenum target, GLenum mode) {
     auto* context = requireCurrentContext("glHint");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [target, mode] { glHint(target, mode); })) {
         return;
     }
     if (!isValidHintTarget(target) || !isValidHintMode(mode)) {
