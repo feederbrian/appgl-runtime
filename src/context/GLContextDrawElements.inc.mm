@@ -192,9 +192,28 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         !impl_->validateCurrentProgramPipelineForDraw()) {
         return false;
     }
+    // GL 4.6 compatibility chapter 11 and section 10.4, as in drawArrays: a
+    // vertex shader that reads no attribute takes nothing from the client
+    // arrays. The draw is the program's own, and the fixed-function encoder,
+    // which draws the arrays without the program, does not take it.
+    const bool currentProgramReadsNoVertexAttribute = [&]() {
+        if (transformFeedbackActiveForLegacyDraw) {
+            return false;
+        }
+        const GLProgramObject* program = currentProgramForLegacyTf;
+        if (program == nullptr ||
+            !program->linked || !program->hasTranslatedPipeline ||
+            program->hasTessellation || program->gsPresent ||
+            !program->vertexReflection.vertexInputs.empty()) {
+            return false;
+        }
+        const auto& raster = impl_->state->rasterState();
+        return polygonModesFill(raster);
+    }();
     if (!suppressLegacyFixedFunctionForTf &&
         !requiresTranslatedLegacyTfCapture &&
         !routeLegacyClientArrayThroughTranslatedProgram &&
+        !currentProgramReadsNoVertexAttribute &&
         encodeLegacyClientArrayDraw(mode, 0, count, indices, type,
                                     /*indicesAlreadyResolved=*/false,
                                     "glDrawElements")) {
@@ -601,13 +620,15 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 "glDrawElements-translated-fallback")) {
             return true;
         }
-    } else if (usePrimitiveRestartIndices) {
+    } else if (usePrimitiveRestartIndices &&
+               !currentProgramReadsNoVertexAttribute) {
         // The early fixed-function dispatch above declines an indexed draw
         // while primitive restart is enabled, deferring the segmentation to
         // the expansion we have just performed.  Hand the expanded stream
         // back to that encoder: without this the draw has no remaining
         // consumer for raw fixed-function client arrays and is dropped by
-        // the solid-color fallback.
+        // the solid-color fallback. A program that reads no attribute
+        // draws the expanded stream itself below.
         if (encodeLegacyClientArrayDraw(
                 drawElementsMode, 0, drawElementsCount,
                 drawElementsIndexPtr, drawElementsIndexType,
