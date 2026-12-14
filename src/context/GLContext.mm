@@ -47641,6 +47641,35 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         bool depthBoundsTest = false;
         bool hasDepthBounds = false;
         GLDepthBoundsState depthBounds;
+        // ENABLE_BIT (GL 4.6 compatibility section 21.6; the "enable"
+        // attribute of the state tables): each enable of the group the
+        // context keeps one value of, the texture enables of each texture
+        // unit (one bit each), the scissor test of each viewport and the
+        // blend enable of each draw buffer.
+        bool hasEnables = false;
+        std::vector<std::pair<GLenum, bool>> enables;
+        std::vector<std::uint16_t> unitTextureEnables;
+        std::array<bool, 16> scissorTests{};
+        std::array<bool, 8> blendEnables{};
+        // CURRENT_BIT (the "current" attribute) besides the colour above:
+        // the secondary colour, the normal, the fog coordinate, each unit's
+        // texture coordinates, the edge flag and the current raster
+        // position with its valid bit, window coordinates, colours and
+        // texture coordinates.
+        bool hasCurrentValues = false;
+        GLfloat currentSecondaryColor[3] = {0.0f, 0.0f, 0.0f};
+        GLfloat currentNormal[3] = {0.0f, 0.0f, 1.0f};
+        GLfloat currentFogCoord = 0.0f;
+        std::array<std::array<GLfloat, 4>, kCompatRasterTextureUnits> currentTexcoords{};
+        bool currentEdgeFlag = true;
+        bool rasterPositionValid = true;
+        GLint rasterX = 0;
+        GLint rasterY = 0;
+        GLfloat rasterZ = 0.0f;
+        GLfloat rasterPosition[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        GLfloat rasterColor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        GLfloat rasterSecondaryColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        std::array<std::array<GLfloat, 4>, kCompatRasterTextureUnits> rasterTexcoords{};
     };
     std::vector<CompatAttribSnapshot> compatAttribStack;
     // One client attribute stack entry (GL 4.6 compatibility 21.6).

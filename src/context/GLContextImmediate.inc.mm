@@ -15,6 +15,12 @@
 #ifndef GL_CLAMP
 #define GL_CLAMP 0x2900
 #endif
+#ifndef GL_MAX_ATTRIB_STACK_DEPTH
+#define GL_MAX_ATTRIB_STACK_DEPTH 0x0D35
+#endif
+#ifndef GL_LINE_STIPPLE
+#define GL_LINE_STIPPLE 0x0B24
+#endif
 #ifndef GL_ADD
 #define GL_ADD 0x0104
 #endif
@@ -46,6 +52,36 @@ constexpr std::uint32_t kAppGLImmediateTextureBaseRGBA = 6u;
 // (BUMP_TEX_UNITS_ATI), TEXTURE0 and TEXTURE1: the units whose texture
 // environments the fixed-function draws apply (GL_MAX_TEXTURE_UNITS is 2).
 constexpr GLuint kAppGLBumpTextureUnits = 2u;
+
+// GL 4.6 compatibility section 21.6: the enables of the ENABLE_BIT group
+// (the "enable" attribute of the state tables) that the context keeps one
+// value of. DEPTH_CLAMP follows its two planes. The texture enables of each
+// unit, the scissor test of each viewport and the blend enable of each draw
+// buffer are saved by index (kAppGLAttribTextureEnableCaps over the
+// kAppGLAttribTextureUnits units glEnablei addresses).
+constexpr GLenum kAppGLAttribEnableCaps[] = {
+    GL_ALPHA_TEST, GL_COLOR_LOGIC_OP, GL_COLOR_MATERIAL,
+    GL_COLOR_SUM, GL_CULL_FACE, GL_DEPTH_BOUNDS_TEST_EXT,
+    GL_DEPTH_CLAMP_NEAR_AMD, GL_DEPTH_CLAMP_FAR_AMD, GL_DEPTH_TEST, GL_DITHER,
+    GL_FOG, GL_FRAMEBUFFER_SRGB, GL_LIGHTING, GL_LINE_SMOOTH, GL_LINE_STIPPLE,
+    GL_MULTISAMPLE, GL_NORMALIZE, GL_POINT_SMOOTH, GL_POINT_SPRITE,
+    GL_POLYGON_OFFSET_FILL, GL_POLYGON_OFFSET_LINE, GL_POLYGON_OFFSET_POINT,
+    GL_POLYGON_SMOOTH, GL_POLYGON_STIPPLE, GL_PROGRAM_POINT_SIZE,
+    GL_RESCALE_NORMAL, GL_SAMPLE_ALPHA_TO_COVERAGE, GL_SAMPLE_ALPHA_TO_ONE,
+    GL_SAMPLE_COVERAGE, GL_SAMPLE_SHADING, GL_STENCIL_TEST,
+    GL_VERTEX_PROGRAM_TWO_SIDE,
+};
+// The lights and the clip planes of the group, LIGHT0 + i and
+// CLIP_DISTANCE0 + i.
+constexpr GLenum kAppGLAttribIndexedEnableCount = 8u;
+constexpr GLenum kAppGLAttribTextureEnableCaps[] = {
+    GL_TEXTURE_1D, GL_TEXTURE_2D, GL_TEXTURE_3D, GL_TEXTURE_CUBE_MAP,
+    GL_TEXTURE_RECTANGLE, GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T,
+    GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q,
+};
+constexpr GLuint kAppGLAttribTextureUnits = 144u;
+constexpr std::size_t kAppGLAttribTextureEnableCapCount =
+    sizeof(kAppGLAttribTextureEnableCaps) / sizeof(kAppGLAttribTextureEnableCaps[0]);
 
 GLuint legacyTexCoordClientArrayUnit(GLuint unit) {
     return unit < MatrixStateMirror::kMaxTextureUnits ? unit : 0u;
@@ -5411,12 +5447,77 @@ void GLContext::pushAttribCompat(GLbitfield mask) {
         })) {
         return;
     }
+    // Section 21.6: a push at a depth of MAX_ATTRIB_STACK_DEPTH is
+    // STACK_OVERFLOW and pushes nothing.
+    GLint maxDepth = 0;
+    if (impl_->capabilities == nullptr ||
+        !impl_->capabilities->queryInteger(GL_MAX_ATTRIB_STACK_DEPTH, &maxDepth) ||
+        maxDepth < 16) {
+        maxDepth = 16;
+    }
+    if (impl_->compatAttribStack.size() >= static_cast<std::size_t>(maxDepth)) {
+        pushError(GL_STACK_OVERFLOW, "glPushAttrib", "attribute stack is full");
+        return;
+    }
     Impl::CompatAttribSnapshot snapshot;
     if ((mask & GL_CURRENT_BIT) != 0) {
         snapshot.hasCurrentColor = true;
         std::memcpy(snapshot.currentColor,
                     impl_->immediate.currentColor,
                     sizeof(snapshot.currentColor));
+        snapshot.hasCurrentValues = true;
+        std::memcpy(snapshot.currentSecondaryColor,
+                    impl_->fixedFunctionCurrentSecondaryColor,
+                    sizeof(snapshot.currentSecondaryColor));
+        std::memcpy(snapshot.currentNormal, impl_->lighting.currentNormal,
+                    sizeof(snapshot.currentNormal));
+        snapshot.currentFogCoord = impl_->fixedFunctionCurrentFogCoord;
+        snapshot.currentTexcoords = impl_->fixedFunctionCurrentTexcoords;
+        snapshot.currentEdgeFlag = impl_->immediate.currentEdgeFlag;
+        snapshot.rasterPositionValid = impl_->fixedFunctionRasterPositionValid;
+        snapshot.rasterX = impl_->fixedFunctionRasterX;
+        snapshot.rasterY = impl_->fixedFunctionRasterY;
+        snapshot.rasterZ = impl_->fixedFunctionRasterZ;
+        std::memcpy(snapshot.rasterPosition, impl_->fixedFunctionRasterPosition,
+                    sizeof(snapshot.rasterPosition));
+        std::memcpy(snapshot.rasterColor, impl_->fixedFunctionRasterColor,
+                    sizeof(snapshot.rasterColor));
+        std::memcpy(snapshot.rasterSecondaryColor,
+                    impl_->fixedFunctionRasterSecondaryColor,
+                    sizeof(snapshot.rasterSecondaryColor));
+        snapshot.rasterTexcoords = impl_->fixedFunctionRasterTexcoords;
+    }
+    if ((mask & GL_ENABLE_BIT) != 0) {
+        snapshot.hasEnables = true;
+        constexpr std::size_t capCount =
+            sizeof(kAppGLAttribEnableCaps) / sizeof(kAppGLAttribEnableCaps[0]);
+        snapshot.enables.reserve(capCount + 2u * kAppGLAttribIndexedEnableCount);
+        for (GLenum cap : kAppGLAttribEnableCaps) {
+            snapshot.enables.emplace_back(cap, impl_->state->isEnabled(cap));
+        }
+        for (GLenum i = 0; i < kAppGLAttribIndexedEnableCount; ++i) {
+            snapshot.enables.emplace_back(GL_LIGHT0 + i,
+                                          impl_->state->isEnabled(GL_LIGHT0 + i));
+            snapshot.enables.emplace_back(GL_CLIP_DISTANCE0 + i,
+                                          impl_->state->isEnabled(GL_CLIP_DISTANCE0 + i));
+        }
+        snapshot.unitTextureEnables.assign(kAppGLAttribTextureUnits, 0u);
+        for (GLuint unit = 0; unit < kAppGLAttribTextureUnits; ++unit) {
+            std::uint16_t bits = 0u;
+            for (std::size_t k = 0; k < kAppGLAttribTextureEnableCapCount; ++k) {
+                if (impl_->state->isTextureEnableIndexed(
+                        kAppGLAttribTextureEnableCaps[k], unit)) {
+                    bits = static_cast<std::uint16_t>(bits | (1u << k));
+                }
+            }
+            snapshot.unitTextureEnables[unit] = bits;
+        }
+        for (GLuint i = 0; i < snapshot.scissorTests.size(); ++i) {
+            snapshot.scissorTests[i] = impl_->state->isScissorTestIndexedEnabled(i);
+        }
+        for (GLuint i = 0; i < snapshot.blendEnables.size(); ++i) {
+            snapshot.blendEnables[i] = impl_->state->isBlendEnabledi(i);
+        }
     }
     // MSAA-TAIL-4: multisample enable group.
     if ((mask & (GL_MULTISAMPLE_BIT | GL_ENABLE_BIT)) != 0) {
@@ -5495,6 +5596,64 @@ void GLContext::popAttribCompat() {
                        snapshot.currentColor[1],
                        snapshot.currentColor[2],
                        snapshot.currentColor[3]);
+    }
+    // The rest of the current group, through the commands that set each
+    // value (the edge flag the next vertex takes, unit 0's coordinates the
+    // fixed-function vertex latches), and the current raster position.
+    if (snapshot.hasCurrentValues) {
+        setSecondaryColorCompat(snapshot.currentSecondaryColor[0],
+                                snapshot.currentSecondaryColor[1],
+                                snapshot.currentSecondaryColor[2]);
+        setNormalCompat(snapshot.currentNormal[0], snapshot.currentNormal[1],
+                        snapshot.currentNormal[2]);
+        immediateFogCoord(snapshot.currentFogCoord);
+        for (unsigned int unit = 0; unit < snapshot.currentTexcoords.size(); ++unit) {
+            const auto& coords = snapshot.currentTexcoords[unit];
+            immediateTexCoord(unit, coords[0], coords[1], coords[2], coords[3]);
+        }
+        immediateEdgeFlag(snapshot.currentEdgeFlag);
+        impl_->fixedFunctionRasterPositionValid = snapshot.rasterPositionValid;
+        impl_->fixedFunctionRasterX = snapshot.rasterX;
+        impl_->fixedFunctionRasterY = snapshot.rasterY;
+        impl_->fixedFunctionRasterZ = snapshot.rasterZ;
+        std::memcpy(impl_->fixedFunctionRasterPosition, snapshot.rasterPosition,
+                    sizeof(snapshot.rasterPosition));
+        std::memcpy(impl_->fixedFunctionRasterColor, snapshot.rasterColor,
+                    sizeof(snapshot.rasterColor));
+        std::memcpy(impl_->fixedFunctionRasterSecondaryColor,
+                    snapshot.rasterSecondaryColor,
+                    sizeof(snapshot.rasterSecondaryColor));
+        impl_->fixedFunctionRasterTexcoords = snapshot.rasterTexcoords;
+    }
+    // Every enable of the group, each through the command that sets it
+    // (its state's dirty marks with it), and only where it differs: the
+    // indexed ones last, so that an enable of every index does not stand
+    // for the values of single indices.
+    if (snapshot.hasEnables) {
+        for (const auto& [cap, enabled] : snapshot.enables) {
+            if (impl_->state->isEnabled(cap) != enabled) {
+                setEnabled(cap, enabled);
+            }
+        }
+        for (GLuint unit = 0; unit < snapshot.unitTextureEnables.size(); ++unit) {
+            for (std::size_t k = 0; k < kAppGLAttribTextureEnableCapCount; ++k) {
+                const GLenum cap = kAppGLAttribTextureEnableCaps[k];
+                const bool enabled = ((snapshot.unitTextureEnables[unit] >> k) & 1u) != 0;
+                if (impl_->state->isTextureEnableIndexed(cap, unit) != enabled) {
+                    impl_->state->setTextureEnableIndexed(cap, unit, enabled);
+                }
+            }
+        }
+        for (GLuint i = 0; i < snapshot.scissorTests.size(); ++i) {
+            if (impl_->state->isScissorTestIndexedEnabled(i) != snapshot.scissorTests[i]) {
+                impl_->state->setScissorTestIndexed(i, snapshot.scissorTests[i]);
+            }
+        }
+        for (GLuint i = 0; i < snapshot.blendEnables.size(); ++i) {
+            if (impl_->state->isBlendEnabledi(i) != snapshot.blendEnables[i]) {
+                impl_->state->setBlendEnabledi(i, snapshot.blendEnables[i]);
+            }
+        }
     }
     // MSAA-TAIL-4: restore the multisample enable group.
     if (snapshot.hasMultisampleEnables) {
