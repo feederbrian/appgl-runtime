@@ -27400,6 +27400,19 @@ struct GLContext::Impl {
                     mtlTex.textureType == MTLTextureType2DMultisample ||
                     mtlTex.textureType == MTLTextureType2DMultisampleArray;
                 if (nativeMultisampleTexture) {
+                    // imageSamples() is the image's sample count whether
+                    // or not the slot gets texels (GLSL 4.60 section 8.12):
+                    // the texture's own, or the count of an image the
+                    // sample-count emulation keeps as slices of a texture
+                    // with fewer samples. A companion read keeps it.
+                    sample_emulation::ImageLayout emulatedLayout;
+                    slot.samples =
+                        (sample_emulation::imageLayout(texObj->metalTexture,
+                                                       &emulatedLayout) &&
+                         emulatedLayout.samples > 0)
+                            ? emulatedLayout.samples
+                            : static_cast<std::uint32_t>(std::max<NSUInteger>(
+                                  mtlTex.sampleCount, 1u));
                     // Metal does not safely expose native MS texture bytes
                     // through getBytes: the texels come from the image's
                     // companion (fillMultisampleStorageImageSlot), else
