@@ -46054,6 +46054,131 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             state->stencilState().front.writeMask & 0xFFu);
     }
 
+    // ClearBuffer and ClearNamedFramebuffer of the default framebuffer's
+    // depth buffer (clearDepth, to depth) and stencil buffer (clearStencil,
+    // to stencil): GL 4.6 core section 17.4.3.1. The scissor box and the
+    // write masks apply as they do to Clear. The CPU copies take the values
+    // now; the render target takes them as the next pass's load action, or
+    // now, in order, as a region when the scissor test or a stencil write
+    // mask that keeps bits limits the clear.
+    void clearDefaultFramebufferDepthStencil(bool clearDepth,
+                                             GLfloat depth,
+                                             bool clearStencil,
+                                             GLint stencil) {
+        const bool scissorActive = state->isEnabled(GL_SCISSOR_TEST);
+        GLsizei requiredWidth = 0;
+        GLsizei requiredHeight = 0;
+        if (scissorActive) {
+            const GLScissorState& s = state->scissor();
+            if (s.width > 0 && s.height > 0) {
+                requiredWidth = std::max<GLsizei>(0, s.x + s.width);
+                requiredHeight = std::max<GLsizei>(0, s.y + s.height);
+            }
+        }
+        ensureDefaultFramebufferDepthStencilShadowAtLeast(
+            requiredWidth, requiredHeight);
+
+        GLsizei minX = 0;
+        GLsizei minY = 0;
+        GLsizei maxX = defaultFramebufferDepthStencilShadowWidth;
+        GLsizei maxY = defaultFramebufferDepthStencilShadowHeight;
+        if (scissorActive) {
+            const GLScissorState& s = state->scissor();
+            minX = std::max<GLsizei>(0, s.x);
+            minY = std::max<GLsizei>(0, s.y);
+            maxX = std::min<GLsizei>(
+                defaultFramebufferDepthStencilShadowWidth,
+                s.x + s.width);
+            maxY = std::min<GLsizei>(
+                defaultFramebufferDepthStencilShadowHeight,
+                s.y + s.height);
+            if (minX > maxX) maxX = minX;
+            if (minY > maxY) maxY = minY;
+        }
+
+        GLbitfield pendingBits = 0;
+        const GLfloat depthValue =
+            static_cast<GLfloat>(std::clamp(depth, 0.0f, 1.0f));
+        if (clearDepth && state->depthState().writeMask != GL_FALSE) {
+            for (GLsizei y = minY; y < maxY; ++y) {
+                std::fill(
+                    defaultFramebufferDepth32.begin() +
+                        static_cast<std::size_t>(y) *
+                            static_cast<std::size_t>(
+                                defaultFramebufferDepthStencilShadowWidth) +
+                        static_cast<std::size_t>(minX),
+                    defaultFramebufferDepth32.begin() +
+                        static_cast<std::size_t>(y) *
+                            static_cast<std::size_t>(
+                                defaultFramebufferDepthStencilShadowWidth) +
+                        static_cast<std::size_t>(maxX),
+                    depthValue);
+            }
+            defaultFramebufferDepthShadowValid = true;
+            occlusionApproxDepthKnown = true;
+            occlusionApproxDepth = depthValue;
+            pendingBits |= GL_DEPTH_BUFFER_BIT;
+        }
+
+        const std::uint8_t writeMask = clearStencil
+            ? static_cast<std::uint8_t>(
+                  state->stencilState().front.writeMask & 0xFFu)
+            : static_cast<std::uint8_t>(0u);
+        if (writeMask != 0) {
+            const std::uint8_t clearStencilValue =
+                static_cast<std::uint8_t>(stencil & 0xFF);
+            for (GLsizei y = minY; y < maxY; ++y) {
+                for (GLsizei x = minX; x < maxX; ++x) {
+                    std::uint8_t& stencilSlot =
+                        defaultFramebufferStencil8[
+                            static_cast<std::size_t>(y) *
+                                static_cast<std::size_t>(
+                                    defaultFramebufferDepthStencilShadowWidth) +
+                            static_cast<std::size_t>(x)];
+                    stencilSlot = static_cast<std::uint8_t>(
+                        (stencilSlot & ~writeMask) |
+                        (clearStencilValue & writeMask));
+                }
+            }
+            defaultFramebufferStencilShadowValid = true;
+        }
+        if (writeMask == 0xFFu) {
+            pendingBits |= GL_STENCIL_BUFFER_BIT;
+        }
+        // Under the scissor test, or with a stencil write mask that keeps
+        // bits, the clear writes part of the render target: it is encoded
+        // now, in order, and leaves the pending clear.
+        const bool depthRegion =
+            (pendingBits & GL_DEPTH_BUFFER_BIT) != 0 && scissorActive;
+        const bool stencilRegion =
+            writeMask != 0 && (scissorActive || writeMask != 0xFFu);
+        if ((depthRegion || stencilRegion) &&
+            encodeDefaultFramebufferDepthStencilClearRegion(
+                depthRegion, depthValue, stencilRegion, stencil)) {
+            if (depthRegion) {
+                pendingBits &= ~static_cast<GLbitfield>(GL_DEPTH_BUFFER_BIT);
+            }
+            if (stencilRegion) {
+                pendingBits &= ~static_cast<GLbitfield>(GL_STENCIL_BUFFER_BIT);
+            }
+        }
+
+        // The values of the bits that stay pending; a region encoded above
+        // has encoded an older pending clear with its own values.
+        if ((pendingBits & GL_DEPTH_BUFFER_BIT) != 0) {
+            pendingClearDepth = depthValue;
+        }
+        if ((pendingBits & GL_STENCIL_BUFFER_BIT) != 0) {
+            pendingClearStencil = stencil;
+        }
+        pendingMask |= pendingBits;
+        pendingClear =
+            (pendingMask &
+             (GL_COLOR_BUFFER_BIT |
+              GL_DEPTH_BUFFER_BIT |
+              GL_STENCIL_BUFFER_BIT)) != 0;
+    }
+
     bool copyDefaultFramebufferShadowPixels(
         GLint x,
         GLint y,
