@@ -37502,6 +37502,7 @@ struct GLContext::Impl {
         bool writableViewClassRawWrite = false;
         std::size_t writableViewClassBytes = 0;
         bool cpuCopyWasCurrent = false;
+        GLTextureImageLevel* writableCubeFaceImage = nullptr;
 
         if (attachment.kind == GLFramebufferAttachment::Kind::Texture) {
             const ResolvedTextureAttachment resolved =
@@ -37599,6 +37600,40 @@ struct GLContext::Impl {
             dest = level->second.rgba8.data();
             destWidth = sourceWidth;
             destHeight = sourceHeight;
+            // A cube map keeps each face's texels in a record of the face's
+            // own, from which its Metal texture is made again and which the
+            // face's readers take: the face the attachment names is written
+            // there, as one layer. The faces are first brought up to date
+            // from the Metal texture, so that the texels the write leaves
+            // keep the values last drawn into them.
+            if (writableTexture->target == GL_TEXTURE_CUBE_MAP &&
+                !writableThroughView) {
+                auto& faceLevels = writableTexture->cubeFaceLevels[
+                    static_cast<std::size_t>(destLayer)];
+                auto face = faceLevels.find(resolved.level);
+                if (face != faceLevels.end() && face->second.defined) {
+                    if (!materializeCubeFaceShadowsFromMetal(
+                            *writableTexture)) {
+                        return false;
+                    }
+                    GLTextureImageLevel& faceImage = face->second;
+                    const GLsizei faceWidth =
+                        std::max<GLsizei>(faceImage.desc.width, 1);
+                    const GLsizei faceHeight =
+                        std::max<GLsizei>(faceImage.desc.height, 1);
+                    if (faceImage.rgba8.size() <
+                        rgba8ByteCount(faceWidth, faceHeight, 1)) {
+                        faceImage.rgba8.assign(
+                            rgba8ByteCount(faceWidth, faceHeight, 1), 0);
+                    }
+                    writableImage = &faceImage;
+                    writableCubeFaceImage = &faceImage;
+                    dest = faceImage.rgba8.data();
+                    destWidth = faceWidth;
+                    destHeight = faceHeight;
+                    destLayer = 0;
+                }
+            }
             // Stored top-first under both clip origins (the rows below).
             setTextureLevelFramebufferYFlipped(
                 *writableTexture,
@@ -37899,6 +37934,11 @@ struct GLContext::Impl {
             }
         }
 
+        // The level's object-wide record of a cube map mirrors the face
+        // last written, as an upload into a face leaves it.
+        if (writableCubeFaceImage != nullptr) {
+            writableTexture->levels[writableLevel] = *writableCubeFaceImage;
+        }
         if (writableTexture != nullptr) {
             if (writableImage != nullptr) {
                 clearTextureLazyFboCanonicalClear(*writableImage);

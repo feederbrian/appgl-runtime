@@ -4069,9 +4069,12 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
     // A cube map face request the face branch above sends to the Metal
     // texture skips this branch too: it reads the level's mirror in
     // `levels`, which holds one face's record, not necessarily the
-    // requested face.
+    // requested face; and so does a read of the whole cube map, whose six
+    // faces that one record cannot hold.
     if (appglCompatProfileEnabled() && !packPBOBound &&
-        !cubeFaceFloatsFromMetal) {
+        !cubeFaceFloatsFromMetal &&
+        !(obj->target == GL_TEXTURE_CUBE_MAP &&
+          requestedCubeFaceIndex < 0)) {
         auto levelIt = obj->levels.find(level);
         if (levelIt != obj->levels.end() && levelIt->second.defined &&
             isLegacyCompatTextureFormatCombo(
@@ -4196,9 +4199,13 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
         }
     }
 
+    // A cube map's object-wide record of the level holds the face written
+    // last, not the six faces: its reads take the face records (above) or
+    // the Metal texture (below).
     if (!packPBOBound &&
         obj->colorShadowAuthoritative &&
         (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo) &&
+        obj->target != GL_TEXTURE_CUBE_MAP &&
         ((format == GL_RGBA && type == GL_FLOAT) ||
          (format == GL_RGBA && type == GL_UNSIGNED_BYTE))) {
         const auto levelIt = obj->levels.find(level);
