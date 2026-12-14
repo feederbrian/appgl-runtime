@@ -13011,6 +13011,55 @@ void GLContext::callListCompat(GLuint list) {
                         std::to_array(impl_->fixedFunctionCurrentSecondaryColor);
                     const GLfloat savedFogCoord = impl_->fixedFunctionCurrentFogCoord;
                     const bool savedEdgeFlag = impl_->immediate.currentEdgeFlag;
+                    // The generic attributes the command kept are put back
+                    // the same way: the context's current values and their
+                    // copies in the attributes of the vertex array object.
+                    using GenericArray = Impl::DisplayListCommand::DrawGenericArray;
+                    struct SavedGenericCopy {
+                        GLuint index = 0;
+                        GLVertexAttributeState::ImmediateKind kind{};
+                        std::array<GLdouble, 4> doubles{};
+                        std::array<GLint, 4> ints{};
+                        std::array<GLuint, 4> uints{};
+                    };
+                    const bool withGeneric = !command.drawGenericArrays.empty();
+                    const auto savedGenericDoubles = impl_->immediateDoubleAttribs;
+                    const auto savedGenericInts = impl_->immediateIntAttribs;
+                    const auto savedGenericUInts = impl_->immediateUIntAttribs;
+                    const auto savedGenericKinds = impl_->immediateAttribKinds;
+                    std::vector<SavedGenericCopy> savedGenericCopies;
+                    GLVertexArrayObject* genericVao =
+                        withGeneric ? impl_->currentVertexArrayOrDefault() : nullptr;
+                    if (genericVao != nullptr) {
+                        for (const GenericArray& array : command.drawGenericArrays) {
+                            if (array.index >= genericVao->attributes.size()) {
+                                continue;
+                            }
+                            const auto& attribute = genericVao->attributes[array.index];
+                            SavedGenericCopy copy;
+                            copy.index = array.index;
+                            copy.kind = attribute.immediateKind;
+                            std::copy(std::begin(attribute.immediateDouble),
+                                      std::end(attribute.immediateDouble),
+                                      copy.doubles.begin());
+                            std::copy(std::begin(attribute.immediateInt),
+                                      std::end(attribute.immediateInt),
+                                      copy.ints.begin());
+                            std::copy(std::begin(attribute.immediateUInt),
+                                      std::end(attribute.immediateUInt),
+                                      copy.uints.begin());
+                            savedGenericCopies.push_back(copy);
+                        }
+                    }
+                    if (withGeneric &&
+                        std::getenv("APPGL_TRACE_DISPLAY_LISTS") != nullptr) {
+                        std::fprintf(stderr,
+                                     "[APPGL_DISPLAY_LISTS] call draws the fixed-function "
+                                     "capture mode=0x%04x vertices=%zu generic-arrays=%zu\n",
+                                     command.enumValue, command.drawVertices.size(),
+                                     command.drawGenericArrays.size());
+                        std::fflush(stderr);
+                    }
                     beginImmediate(command.enumValue);
                     if (!impl_->immediate.active) {
                         break;
@@ -13058,11 +13107,51 @@ void GLContext::callListCompat(GLuint list) {
                             if ((mask & Command::kDrawEdgeFlag) != 0) {
                                 immediateEdgeFlag(attribute[0] != 0.0f);
                             }
+                            for (const GenericArray& array : command.drawGenericArrays) {
+                                if (i >= array.values.size()) {
+                                    continue;
+                                }
+                                const auto& value = array.values[i];
+                                if (array.kind == GenericArray::Kind::Float) {
+                                    (void)setVertexAttribImmediate(array.index, 4, value.data());
+                                } else {
+                                    GLint components[4] = {};
+                                    for (std::size_t c = 0; c < 4; ++c) {
+                                        components[c] = array.kind == GenericArray::Kind::Int
+                                            ? static_cast<GLint>(value[c])
+                                            : static_cast<GLint>(static_cast<GLuint>(value[c]));
+                                    }
+                                    (void)setVertexAttribIImmediate(
+                                        array.index, components,
+                                        array.kind == GenericArray::Kind::UnsignedInt);
+                                }
+                            }
                             immediateVertex(vertex.position[0], vertex.position[1],
                                             vertex.position[2], vertex.position[3]);
                         }
                     }
                     endImmediate();
+                    if (withGeneric) {
+                        impl_->immediateDoubleAttribs = savedGenericDoubles;
+                        impl_->immediateIntAttribs = savedGenericInts;
+                        impl_->immediateUIntAttribs = savedGenericUInts;
+                        impl_->immediateAttribKinds = savedGenericKinds;
+                        if (genericVao != nullptr) {
+                            for (const SavedGenericCopy& copy : savedGenericCopies) {
+                                if (copy.index >= genericVao->attributes.size()) {
+                                    continue;
+                                }
+                                auto& attribute = genericVao->attributes[copy.index];
+                                attribute.immediateKind = copy.kind;
+                                std::copy(copy.doubles.begin(), copy.doubles.end(),
+                                          attribute.immediateDouble);
+                                std::copy(copy.ints.begin(), copy.ints.end(),
+                                          attribute.immediateInt);
+                                std::copy(copy.uints.begin(), copy.uints.end(),
+                                          attribute.immediateUInt);
+                            }
+                        }
+                    }
                     std::copy(savedColor.begin(), savedColor.end(), impl_->immediate.currentColor);
                     std::copy(savedTexcoord.begin(), savedTexcoord.end(),
                               impl_->immediate.currentTexcoord);
@@ -14084,8 +14173,12 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
             const bool restartApplies = indexType != 0 &&
                 primitiveRestartValueForIndexedDraw(*impl_->state, indexType,
                                                     restartValue);
+            // The element number of each vertex kept, for the generic
+            // arrays read below.
+            std::vector<GLuint> capturedElements;
             if (captureOk) {
                 command.drawVertices.reserve(static_cast<std::size_t>(count));
+                capturedElements.reserve(static_cast<std::size_t>(count));
                 command.drawAttributes.reserve(
                     static_cast<std::size_t>(count) *
                     Command::drawAttributeStride(attributeMask));
@@ -14145,6 +14238,7 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                     }
                     if (captureOk) {
                         command.drawVertices.push_back(v);
+                        capturedElements.push_back(srcIndex);
                     }
                 }
             }
@@ -14154,9 +14248,26 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                 command.drawClientArrayHasColor = withColor;
                 command.drawClientArrayHasTexCoord = withTexCoord0;
                 command.drawAttributeMask = attributeMask;
+                // Section 10.7.4: ArrayElement also transfers the element
+                // of each enabled generic array, attribute 1 and up, with
+                // VertexAttrib commands; section 21.4: their data is read
+                // now as well, or the call would draw the attributes'
+                // current values in place of the arrays.
+                impl_->captureDisplayListGenericValues(capturedElements,
+                                                       command.drawGenericArrays);
             } else {
                 command.drawVertices.clear();
                 command.drawAttributes.clear();
+            }
+            if (!command.drawGenericArrays.empty() &&
+                std::getenv("APPGL_TRACE_DISPLAY_LISTS") != nullptr) {
+                std::fprintf(stderr,
+                             "[APPGL_DISPLAY_LISTS] compile %s fixed-function "
+                             "vertices=%zu generic-arrays=%zu\n",
+                             debugLabel ? debugLabel : "draw",
+                             command.drawVertices.size(),
+                             command.drawGenericArrays.size());
+                std::fflush(stderr);
             }
         }
     }
@@ -14259,6 +14370,12 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                         static_cast<std::ptrdiff_t>(segmentStart * stride),
                     command.drawAttributes.begin() +
                         static_cast<std::ptrdiff_t>(segmentEnd * stride));
+                for (std::size_t g = 0; g < segment.drawGenericArrays.size(); ++g) {
+                    const auto& values = command.drawGenericArrays[g].values;
+                    segment.drawGenericArrays[g].values.assign(
+                        values.begin() + static_cast<std::ptrdiff_t>(segmentStart),
+                        values.begin() + static_cast<std::ptrdiff_t>(segmentEnd));
+                }
                 impl_->displayLists.compileCommands.push_back(std::move(segment));
             }
             segmentStart = segmentEnd;

@@ -47914,11 +47914,31 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         }
         std::vector<float> drawAttributes;
         std::uint32_t drawAttributeMask = 0;
+        // A DrawClientArrays command compiled while generic arrays were
+        // enabled beside the fixed-function arrays: for each such array of
+        // attribute 1 and up, its values at each vertex of drawVertices, as
+        // the VertexAttrib or VertexAttribI commands of ArrayElement give
+        // them (section 10.7.4), read when the command was compiled.
+        struct DrawGenericArray {
+            enum class Kind { Float, Int, UnsignedInt };
+            GLuint index = 0;
+            Kind kind = Kind::Float;
+            std::vector<std::array<GLdouble, 4>> values;
+        };
+        std::vector<DrawGenericArray> drawGenericArrays;
         std::function<void(GLContext&)> callback;
         // A DrawArraysCall or DrawElementsCall: the elements it read from
         // its generic arrays when it was compiled.
         std::shared_ptr<const DisplayListDrawCapture> drawCapture;
     };
+    // The values the generic arrays of attribute 1 and up transfer for each
+    // element of `elements`, as the VertexAttrib and VertexAttribI commands
+    // of ArrayElement give them (section 10.7.4): one entry an enabled
+    // array. A double array (VertexAttribLPointer) and an array whose
+    // elements cannot all be read are left out.
+    void captureDisplayListGenericValues(
+        const std::vector<GLuint>& elements,
+        std::vector<DisplayListCommand::DrawGenericArray>& out);
     struct DisplayListObject {
         std::vector<DisplayListCommand> commands;
     };
@@ -63726,6 +63746,142 @@ void GLContext::Impl::drawDisplayListCapture(GLenum mode,
     state->markDirty(DirtyBit::VertexInput);
     if (boundVertexArrayName != 0) {
         (void)owner->bindVertexArray(boundVertexArrayName);
+    }
+}
+
+void GLContext::Impl::captureDisplayListGenericValues(
+    const std::vector<GLuint>& elements,
+    std::vector<DisplayListCommand::DrawGenericArray>& out)
+{
+    out.clear();
+    GLVertexArrayObject* vao = currentVertexArrayOrDefault();
+    if (vao == nullptr || objects == nullptr || elements.empty()) {
+        return;
+    }
+    using Generic = DisplayListCommand::DrawGenericArray;
+    static const float kDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    // Attribute 0 is the vertex; the capture takes it from the vertex
+    // array as before.
+    const std::size_t arrays =
+        std::min(vao->attributes.size(), kMaxImmediateDoubleAttribs);
+    for (std::size_t index = 1; index < arrays; ++index) {
+        const GLVertexAttributeState& attribute = vao->attributes[index];
+        if (!attribute.enabled || attribute.longData) {
+            continue;
+        }
+        const std::size_t elementBytes =
+            appglLegacyClientArrayElementSize(attribute.type, attribute.size);
+        if (elementBytes == 0) {
+            continue;
+        }
+        const ResolvedVertexAttrib resolved = resolveVertexAttrib(attribute, *vao);
+        const std::uint8_t* base = nullptr;
+        std::size_t availableBytes = 0;
+        if (resolved.bufferName != 0) {
+            // The storage of a persistent write mapping, else the shadow,
+            // as the fixed-function arrays are read.
+            GLBufferObject* buffer = objects->buffers().get(resolved.bufferName);
+            if (buffer == nullptr || buffer->shadowBytes.empty() ||
+                resolved.offset > buffer->shadowBytes.size()) {
+                continue;
+            }
+            base = bufferBytesForCpuRead(*buffer) + resolved.offset;
+            availableBytes = buffer->shadowBytes.size() - resolved.offset;
+        } else {
+            // A client array is a bare pointer: only the address arithmetic
+            // of the elements read is checked, as the drawing commands do.
+            if (attribute.useSeparatedFormat || resolved.offset == 0) {
+                continue;
+            }
+            base = reinterpret_cast<const std::uint8_t*>(resolved.offset);
+            availableBytes = std::numeric_limits<std::size_t>::max();
+        }
+        const std::size_t stride = resolved.stride;
+        // An instanced array gives every vertex its first element (a draw
+        // of instance zero, section 10.7.4).
+        const bool perInstance =
+            effectiveVertexAttribDivisor(attribute, *vao) != 0;
+        Generic array;
+        array.index = static_cast<GLuint>(index);
+        const bool signedType = attribute.type == GL_BYTE ||
+            attribute.type == GL_SHORT || attribute.type == GL_INT;
+        if (attribute.integer) {
+            array.kind = signedType ? Generic::Kind::Int
+                                    : Generic::Kind::UnsignedInt;
+        }
+        array.values.reserve(elements.size());
+        bool readable = true;
+        for (const GLuint vertexElement : elements) {
+            const GLuint element = perInstance ? 0u : vertexElement;
+            std::array<GLdouble, 4> value{0.0, 0.0, 0.0, 1.0};
+            if (attribute.integer) {
+                // VertexAttribI: the components stay integers (table 10.3).
+                const GLint components =
+                    appglVertexArrayComponentCount(attribute.size);
+                const std::size_t componentBytes = elementBytes /
+                    static_cast<std::size_t>(std::max<GLint>(components, 1));
+                if (stride != 0 &&
+                    element > std::numeric_limits<std::size_t>::max() / stride) {
+                    readable = false;
+                    break;
+                }
+                const std::size_t offset = static_cast<std::size_t>(element) * stride;
+                if (offset > availableBytes || elementBytes > availableBytes - offset) {
+                    readable = false;
+                    break;
+                }
+                const std::uint8_t* source = base + offset;
+                for (GLint c = 0; c < components && c < 4; ++c) {
+                    const std::uint8_t* at =
+                        source + static_cast<std::size_t>(c) * componentBytes;
+                    GLdouble component = 0.0;
+                    switch (attribute.type) {
+                        case GL_BYTE:
+                            component = appglReadUnalignedScalar<GLbyte>(at);
+                            break;
+                        case GL_UNSIGNED_BYTE:
+                            component = appglReadUnalignedScalar<GLubyte>(at);
+                            break;
+                        case GL_SHORT:
+                            component = appglReadUnalignedScalar<GLshort>(at);
+                            break;
+                        case GL_UNSIGNED_SHORT:
+                            component = appglReadUnalignedScalar<GLushort>(at);
+                            break;
+                        case GL_INT:
+                            component = appglReadUnalignedScalar<GLint>(at);
+                            break;
+                        case GL_UNSIGNED_INT:
+                            component = appglReadUnalignedScalar<GLuint>(at);
+                            break;
+                        default:
+                            readable = false;
+                            break;
+                    }
+                    value[static_cast<std::size_t>(c)] = component;
+                }
+                if (!readable) {
+                    break;
+                }
+            } else {
+                // VertexAttrib, normalized where the array's flag asks it.
+                float converted[4] = {};
+                if (!appglLegacyClientArrayReadFloatVector(
+                        base, availableBytes, element, stride, attribute.size,
+                        attribute.type, attribute.normalized, kDefaults,
+                        converted)) {
+                    readable = false;
+                    break;
+                }
+                for (std::size_t c = 0; c < 4; ++c) {
+                    value[c] = converted[c];
+                }
+            }
+            array.values.push_back(value);
+        }
+        if (readable) {
+            out.push_back(std::move(array));
+        }
     }
 }
 
