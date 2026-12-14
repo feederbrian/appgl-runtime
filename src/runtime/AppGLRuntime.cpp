@@ -8220,6 +8220,9 @@ void APIENTRY glBlendFunc(GLenum srcFactor, GLenum dstFactor) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [srcFactor, dstFactor] { glBlendFunc(srcFactor, dstFactor); })) {
+        return;
+    }
     if (!isValidBlendFactor(srcFactor) || !isValidBlendFactor(dstFactor)) {
         recordValidationError(context, "glBlendFunc", GL_INVALID_ENUM, "blend factor is invalid");
         return;
@@ -8232,6 +8235,9 @@ void APIENTRY glBlendFunc(GLenum srcFactor, GLenum dstFactor) {
 void APIENTRY glBlendFuncSeparate(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha) {
     auto* context = requireCurrentContext("glBlendFuncSeparate");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [srcRGB, dstRGB, srcAlpha, dstAlpha] { glBlendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha); })) {
         return;
     }
     if (!isValidBlendFactor(srcRGB) || !isValidBlendFactor(dstRGB)
@@ -8249,6 +8255,9 @@ void APIENTRY glBlendEquation(GLenum mode) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [mode] { glBlendEquation(mode); })) {
+        return;
+    }
     if (!isValidBlendEquation(mode) && !isAdvancedBlendEquation(mode)) {
         recordValidationError(context, "glBlendEquation", GL_INVALID_ENUM, "blend equation is invalid");
         return;
@@ -8261,6 +8270,9 @@ void APIENTRY glBlendEquation(GLenum mode) {
 void APIENTRY glBlendEquationSeparate(GLenum modeRGB, GLenum modeAlpha) {
     auto* context = requireCurrentContext("glBlendEquationSeparate");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [modeRGB, modeAlpha] { glBlendEquationSeparate(modeRGB, modeAlpha); })) {
         return;
     }
     if (!isValidBlendEquation(modeRGB) || !isValidBlendEquation(modeAlpha)) {
@@ -8391,6 +8403,9 @@ void APIENTRY glBlendColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alp
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [red, green, blue, alpha] { glBlendColor(red, green, blue, alpha); })) {
+        return;
+    }
     context->setBlendColor(red, green, blue, alpha);
     markStateFunction(FunctionId::glBlendColor, "Constant blend color is tracked and queryable.");
     Runtime::shared().recordBootstrapTrace(
@@ -8402,6 +8417,9 @@ void APIENTRY glBlendColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alp
 void APIENTRY glColorMask(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha) {
     auto* context = requireCurrentContext("glColorMask");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [red, green, blue, alpha] { glColorMask(red, green, blue, alpha); })) {
         return;
     }
     context->setColorMask(red, green, blue, alpha);
@@ -8428,6 +8446,9 @@ void APIENTRY glDepthFunc(GLenum func) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [func] { glDepthFunc(func); })) {
+        return;
+    }
     if (!isValidCompareFunc(func)) {
         recordValidationError(context, "glDepthFunc", GL_INVALID_ENUM, "depth function is invalid");
         return;
@@ -8442,6 +8463,9 @@ void APIENTRY glDepthMask(GLboolean flag) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [flag] { glDepthMask(flag); })) {
+        return;
+    }
     context->setDepthMask(flag);
     markStateFunction(FunctionId::glDepthMask, "Depth write mask is tracked and queryable.");
     Runtime::shared().recordBootstrapTrace("glDepthMask()");
@@ -8450,6 +8474,9 @@ void APIENTRY glDepthMask(GLboolean flag) {
 void APIENTRY glStencilFunc(GLenum func, GLint ref, GLuint mask) {
     auto* context = requireCurrentContext("glStencilFunc");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [func, ref, mask] { glStencilFunc(func, ref, mask); })) {
         return;
     }
     if (!isValidCompareFunc(func)) {
@@ -8466,6 +8493,9 @@ void APIENTRY glStencilFuncSeparate(GLenum face, GLenum func, GLint ref, GLuint 
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [face, func, ref, mask] { glStencilFuncSeparate(face, func, ref, mask); })) {
+        return;
+    }
     if (!isValidStencilFace(face) || !isValidCompareFunc(func)) {
         recordValidationError(context, "glStencilFuncSeparate", GL_INVALID_ENUM, "face or compare function is invalid");
         return;
@@ -8480,6 +8510,9 @@ void APIENTRY glStencilOp(GLenum fail, GLenum depthFail, GLenum depthPass) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [fail, depthFail, depthPass] { glStencilOp(fail, depthFail, depthPass); })) {
+        return;
+    }
     if (!isValidStencilOp(fail) || !isValidStencilOp(depthFail) || !isValidStencilOp(depthPass)) {
         recordValidationError(context, "glStencilOp", GL_INVALID_ENUM, "stencil operation is invalid");
         return;
@@ -8492,6 +8525,9 @@ void APIENTRY glStencilOp(GLenum fail, GLenum depthFail, GLenum depthPass) {
 void APIENTRY glStencilOpSeparate(GLenum face, GLenum fail, GLenum depthFail, GLenum depthPass) {
     auto* context = requireCurrentContext("glStencilOpSeparate");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [face, fail, depthFail, depthPass] { glStencilOpSeparate(face, fail, depthFail, depthPass); })) {
         return;
     }
     if (!isValidStencilFace(face) || !isValidStencilOp(fail)
@@ -8509,6 +8545,9 @@ void APIENTRY glStencilMask(GLuint mask) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [mask] { glStencilMask(mask); })) {
+        return;
+    }
     context->setStencilMaskSeparate(GL_FRONT_AND_BACK, mask);
     markStateFunction(FunctionId::glStencilMask, "Front/back stencil write mask is tracked.");
     Runtime::shared().recordBootstrapTrace("glStencilMask(" + std::to_string(mask) + ")");
@@ -8517,6 +8556,9 @@ void APIENTRY glStencilMask(GLuint mask) {
 void APIENTRY glStencilMaskSeparate(GLenum face, GLuint mask) {
     auto* context = requireCurrentContext("glStencilMaskSeparate");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [face, mask] { glStencilMaskSeparate(face, mask); })) {
         return;
     }
     if (!isValidStencilFace(face)) {
