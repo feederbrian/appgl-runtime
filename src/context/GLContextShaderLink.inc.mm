@@ -11395,56 +11395,6 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         }
     };
 
-    auto sourceUsesInterpolateAtSample = [](const std::string& source) {
-        const char* needle = "interpolateAtSample";
-        constexpr std::size_t needleSize = 19;
-        auto isIdentChar = [](unsigned char c) {
-            return std::isalnum(c) || c == '_';
-        };
-        bool lineComment = false;
-        bool blockComment = false;
-        for (std::size_t i = 0; i < source.size(); ++i) {
-            const char c = source[i];
-            const char next = (i + 1 < source.size()) ? source[i + 1] : '\0';
-            if (lineComment) {
-                if (c == '\n') {
-                    lineComment = false;
-                }
-                continue;
-            }
-            if (blockComment) {
-                if (c == '*' && next == '/') {
-                    blockComment = false;
-                    ++i;
-                }
-                continue;
-            }
-            if (c == '/' && next == '/') {
-                lineComment = true;
-                ++i;
-                continue;
-            }
-            if (c == '/' && next == '*') {
-                blockComment = true;
-                ++i;
-                continue;
-            }
-            if (i + needleSize > source.size() ||
-                source.compare(i, needleSize, needle) != 0) {
-                continue;
-            }
-            const bool beforeIdent =
-                i > 0 && isIdentChar(static_cast<unsigned char>(source[i - 1]));
-            const bool afterIdent =
-                i + needleSize < source.size() &&
-                isIdentChar(static_cast<unsigned char>(source[i + needleSize]));
-            if (!beforeIdent && !afterIdent) {
-                return true;
-            }
-        }
-        return false;
-    };
-
     auto applyResolvedVertexInputSourceLocations =
         [&](ShaderReflection& reflection) {
         if (reflection.vertexInputs.empty() ||
@@ -11658,24 +11608,6 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         options.fp64VaryingsReachFragmentDirectly =
             selfContainedVsFs &&
             programObject->transformFeedbackVaryingNames.empty();
-        // The framebuffer bound at the link gives the vertex text no
-        // draw-time Y sign, whatever its attachments: a program linked while
-        // a framebuffer object is bound stores the rows of its draws into
-        // any target as a program linked under the default framebuffer
-        // does, so that the scissor rectangle, gl_FragCoord and the one row
-        // order a renderbuffer records stay those of every other draw into
-        // it. A framebuffer object bound at the link also leaves out the
-        // sign a caller asks for (a fragment stage that interpolates at a
-        // sample, the vertex stage of a fragment-only program); linked under
-        // the default framebuffer, such a program keeps it.
-        if (std::strcmp(stageName, "vertex") == 0 &&
-            programObject->transformFeedbackVaryingNames.empty()) {
-            const GLuint drawFboName = impl_->state->boundDrawFramebuffer();
-            if (drawFboName != 0 &&
-                impl_->objects->framebuffers().get(drawFboName) != nullptr) {
-                options.enableClipControlYSignFixup = false;
-            }
-        }
         if (std::strcmp(stageName, "vertex") == 0) {
             // OVR_multiview: a draw into a multiview framebuffer goes to
             // every view, whether or not a shader reads gl_ViewID_OVR. The
@@ -12545,9 +12477,6 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 vsCullInVertexFunction &&
                 programObject->vertexClipDistanceSynthesized;
             vsOptions.forceArgumentBuffers = forceRasterArgBuf;
-            if (sourceUsesInterpolateAtSample(fragmentShader->source)) {
-                vsOptions.enableClipControlYSignFixup = true;
-            }
             appgl::TranslatorOptions fsOptions;
             fsOptions.forceArgumentBuffers = forceRasterArgBuf;
             applyShaderSpirvOptions(vsOptions, vertexShader);
@@ -13505,11 +13434,6 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                                                 linked.fragmentSpirv.size());
                     appgl::TranslatorOptions vsOptions;
                     vsOptions.forceArgumentBuffers = forceRasterArgBuf;
-                    vsOptions.enableClipControlYSignFixup = true;
-                    // Its clip distances come from eye coordinates, not from the
-                    // position the Y sign flips, so it keeps the parameter it had
-                    // without them.
-                    vsOptions.clipControlYSignFixupWithClipDistances = true;
                     appgl::TranslatorOptions fsOptions;
                     fsOptions.forceArgumentBuffers = forceRasterArgBuf;
                     ShaderReflection vsRefl, fsRefl;
