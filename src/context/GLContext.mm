@@ -72073,10 +72073,19 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                 const bool topFirstRowsUnderEitherOrigin =
                     tdi.clipOrigin == GL_LOWER_LEFT ||
                     translatedDrawMapsUpperLeftInClipSpace(tdi);
+                // Only under LOWER_LEFT does a draw that samples its own
+                // colour attachment keep the render target's row order. Under
+                // UPPER_LEFT, mapped in clip space, its fragment coordinate
+                // is flipped as any other draw's (MetalFrameGraph's
+                // flipToLowerLeft), so it stores its rows top-first and is
+                // marked as any other draw.
+                const bool selfRowsInRasterOrder =
+                    fragmentSamplesColorAttachment &&
+                    tdi.clipOrigin == GL_LOWER_LEFT;
                 const bool lowerLeftFramebufferReadbackFlip =
                     topFirstRowsUnderEitherOrigin &&
                     !clipControlShaderYFixup &&
-                    !fragmentSamplesColorAttachment;
+                    !selfRowsInRasterOrder;
                 const bool namesMSSampledSidecars =
                     tdi.fragmentMSL != nullptr &&
                     tdi.fragmentMSL->find("appgl_ms_sampled_sidecar_") !=
@@ -72144,7 +72153,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                 // deliberate: the broader change stripped the marker from legacy
                 // fixed-function FBO draws that never set it themselves and turned
                 // `spec@!opengl 1.4@triangle-rasterization-fbo` pass -> skip.
-                if (fragmentSamplesColorAttachment &&
+                if (selfRowsInRasterOrder &&
                     topFirstRowsUnderEitherOrigin &&
                     !clipControlShaderYFixup) {
                     for (const auto& kv : fbo->attachments) {

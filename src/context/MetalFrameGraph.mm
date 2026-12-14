@@ -23205,10 +23205,21 @@ struct MetalFrameGraph::Impl {
                     (info.markColorAttachmentReadbackFlip ||
                      !info.readImageTextureNames.empty() ||
                      !info.writtenImageTextureNames.empty());
+                // A draw that samples one of its own colour attachments keeps
+                // the render target's row order in gl_FragCoord.y under the
+                // LOWER_LEFT origin (the read-modify-write form a texture
+                // barrier allows: a fetch at gl_FragCoord reads the texel the
+                // fragment writes). A draw that maps the UPPER_LEFT origin in
+                // clip space stores its rows as under LOWER_LEFT and its
+                // fetches follow the level's recorded row order, so its
+                // coordinate is flipped as any other draw's: each fragment
+                // still addresses the texel it writes.
                 const bool flipToLowerLeft =
                     (info.clipOrigin != GL_UPPER_LEFT ||
                      upperLeftInClipSpace) &&
-                    !fragmentSamplesColorAttachment &&
+                    (!fragmentSamplesColorAttachment ||
+                     (info.clipOrigin == GL_UPPER_LEFT &&
+                      upperLeftInClipSpace)) &&
                     !rowsFollowWindowUnderMirror;
                 const auto viewportLowerLeftBase = [&]() -> float {
                     if (colorTexture == nil) {
