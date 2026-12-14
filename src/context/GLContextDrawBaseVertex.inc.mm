@@ -261,7 +261,12 @@ static bool appglBuildBaseVertexGenericClientDraw(
 // is added (section 10.3.6): the elements of each segment are drawn as
 // glDrawElements draws them. The draw is encoded from the snapshot; a draw
 // the snapshot refuses keeps the routes it had (false). True when the draw is
-// encoded or has no primitive to draw.
+// encoded or has no primitive to draw. A draw whose arrays are all in buffer
+// objects, one of them a packed array the vertex fetch has no format for
+// (size BGRA, or unnormalized), is drawn from the snapshot too, in either
+// profile, unless its elements come from an element buffer whose storage the
+// CPU cannot read as the GPU would: one the GPU has written since the CPU
+// did, or one that is mapped.
 template <typename ContextT, typename ImplT>
 static bool appglDrawBaseVertexElementsFromClientSnapshot(
     ContextT& context,
@@ -281,13 +286,24 @@ static bool appglDrawBaseVertexElementsFromClientSnapshot(
     GLVertexArrayObject& vao,
     const char* label)
 {
-    if (!appglCompatProfileEnabled() || effectivePtr == nullptr || count <= 0 ||
+    if (effectivePtr == nullptr || count <= 0 ||
         program.gsPresent || program.hasTessellation ||
         program.geometryEmulated || program.tessellationEmulated ||
         program.tessellationInterpreted || program.needsCullDistancePrepass ||
-        context.isTransformFeedbackActive() ||
-        !appglProgramReadsEnabledClientArray(program, vao)) {
+        context.isTransformFeedbackActive()) {
         return false;
+    }
+    if (!appglProgramReadsEnabledClientArray(program, vao)) {
+        const GLBufferObject* elementBuffer = vao.elementArrayBuffer != 0
+            ? impl.objects->buffers().get(vao.elementArrayBuffer)
+            : nullptr;
+        if (!appglProgramReadsBufferArrayWithoutVertexFormat(program, vao) ||
+            (elementBuffer != nullptr &&
+             (elementBuffer->producerPending.hasAny(kProducerAll) ||
+              elementBuffer->gpuAuthoredSinceCpuWrite ||
+              elementBuffer->mapped))) {
+            return false;
+        }
     }
     std::vector<std::uint32_t> restartExpanded;
     GLenum drawMode = mode;

@@ -3640,7 +3640,10 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             // per instance; the vertex numbers stay those of the draw. A draw
             // that reads a client array beside arrays in buffer objects
             // (section 10.3.9) reads every array from its own source: the
-            // snapshot copies the buffer arrays from their storage too.
+            // snapshot copies the buffer arrays from their storage too. So
+            // does a draw that reads a packed array of size BGRA, or an
+            // unnormalized one, from a buffer object: the vertex fetch has
+            // no format for it, and the snapshot converts it.
             AppGLGenericClientSnapshot clientSnapshot;
             const bool clientSnapshotEligible =
                 !program->gsPresent && !program->hasTessellation &&
@@ -3659,7 +3662,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     /*instanceCount=*/1, /*baseInstance=*/0,
                     /*convertAndInstanceArrays=*/true);
             if (clientSnapshotEligible && !useClientSnapshot &&
-                appglProgramReadsEnabledClientArray(*program, *vao)) {
+                appglProgramReadsArraysThroughSnapshot(*program, *vao)) {
                 const AppGLGenericArraySources arraySources =
                     appglGenericArraySourcesOf(*impl_);
                 useClientSnapshot = appglBuildGenericClientSnapshot(
@@ -4645,7 +4648,9 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             clientVao = impl_->currentVertexArrayOrDefault();
         }
         // A client array read beside arrays in buffer objects: every array
-        // from its own source (GL 4.6 compatibility section 10.3.9).
+        // from its own source (GL 4.6 compatibility section 10.3.9). A
+        // packed array of size BGRA, or an unnormalized one, read from a
+        // buffer object has no vertex format: the snapshot converts it.
         const bool clientSnapshotEligible =
             clientVao != nullptr &&
             !program->gsPresent && !program->hasTessellation &&
@@ -4663,7 +4668,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 instancecount, baseinstance,
                 /*convertAndInstanceArrays=*/true);
         if (clientSnapshotEligible && !useClientSnapshot &&
-            appglProgramReadsEnabledClientArray(*program, *clientVao)) {
+            appglProgramReadsArraysThroughSnapshot(*program, *clientVao)) {
             const AppGLGenericArraySources arraySources =
                 appglGenericArraySourcesOf(*impl_);
             useClientSnapshot = appglBuildGenericClientSnapshot(

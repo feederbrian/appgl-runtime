@@ -194,6 +194,49 @@ static bool appglProgramReadsEnabledClientArray(const GLProgramObject& program,
     return false;
 }
 
+// The packed 2_10_10_10 arrays the vertex fetch has no format for: an array
+// of size BGRA, whose first value is in bits 20-29 of the word and whose
+// third is in bits 0-9 (GL 4.6 core section 10.3.8, table 10.5), and an
+// unnormalized array, whose components are converted to floating point as
+// the integers they are (table 10.3).
+static bool appglPackedArrayHasNoVertexFormat(const GLVertexAttributeState& attr)
+{
+    return appglLegacyClientArrayTypeIsPacked(attr.type) && !attr.integer &&
+        !attr.longData &&
+        (appglVertexArraySizeIsBgra(attr.size) || attr.normalized == GL_FALSE);
+}
+
+// Whether an input of the program reads such an array, enabled, from a
+// buffer object. The snapshot reads it from the buffer's storage and
+// converts it as it converts a client array.
+static bool appglProgramReadsBufferArrayWithoutVertexFormat(
+    const GLProgramObject& program,
+    const GLVertexArrayObject& vao)
+{
+    for (const auto& input : program.vertexReflection.vertexInputs) {
+        if (input.sourceLocation >= vao.attributes.size()) {
+            continue;
+        }
+        const GLVertexAttributeState& attr = vao.attributes[input.sourceLocation];
+        if (attr.enabled && appglPackedArrayHasNoVertexFormat(attr) &&
+            resolveVertexAttrib(attr, vao).bufferName != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a draw of the program reads its generic arrays through the
+// snapshot, every array from its own source: one of them is in client
+// memory, or one in a buffer object has no vertex format.
+static bool appglProgramReadsArraysThroughSnapshot(
+    const GLProgramObject& program,
+    const GLVertexArrayObject& vao)
+{
+    return appglProgramReadsEnabledClientArray(program, vao) ||
+        appglProgramReadsBufferArrayWithoutVertexFormat(program, vao);
+}
+
 // GL 4.6 compatibility profile, section 10.7.4: a drawing command transfers
 // each element as ArrayElement does, and ArrayElement takes the vertex from
 // generic attribute 0 while that array is enabled and from the vertex array
@@ -339,7 +382,11 @@ static bool appglBuildGenericClientSnapshot(
     bool convertAndInstanceArrays = false,
     const AppGLGenericArraySources* sources = nullptr)
 {
-    if (!appglCompatProfileEnabled() || count <= 0 || first < 0 ||
+    // Client arrays exist in a compatibility context only. A buffer array
+    // the vertex fetch has no format for is read, given the sources, in
+    // either profile.
+    const bool compatibility = appglCompatProfileEnabled();
+    if ((!compatibility && sources == nullptr) || count <= 0 || first < 0 ||
         program.vertexReflection.vertexInputs.empty()) {
         return false;
     }
@@ -411,6 +458,7 @@ static bool appglBuildGenericClientSnapshot(
     std::vector<Attribute> instanced;
     AppGLGenericClientSnapshot candidate;
     bool hasClientArray = false;
+    bool hasBufferArrayWithoutVertexFormat = false;
     for (const auto& input : program.vertexReflection.vertexInputs) {
         // GL 4.6 compatibility table 10.3: an array VertexAttribIPointer
         // specifies keeps integer values for an input of an integer type.
@@ -485,7 +533,8 @@ static bool appglBuildGenericClientSnapshot(
                         buffer->gpuAuthoredSinceCpuWrite) {
                         return false;
                     }
-                } else if (state.useSeparatedFormat || state.pointer == 0) {
+                } else if (!compatibility || state.useSeparatedFormat ||
+                           state.pointer == 0) {
                     return false;
                 }
             }
@@ -529,6 +578,9 @@ static bool appglBuildGenericClientSnapshot(
                     buffer->shadowBytes.size() - resolved.offset;
                 attribute.sourceStride = resolved.stride;
                 ++candidate.bufferArrays;
+                if (appglPackedArrayHasNoVertexFormat(state)) {
+                    hasBufferArrayWithoutVertexFormat = true;
+                }
             } else {
                 attribute.base =
                     reinterpret_cast<const std::uint8_t*>(state.pointer);
@@ -582,7 +634,9 @@ static bool appglBuildGenericClientSnapshot(
         attributes.push_back(attribute);
         candidate.vertexStride += sizeof(GLfloat) * 4u;
     }
-    if (!hasClientArray) {
+    // A draw whose arrays are all in buffer objects keeps the vertex fetch
+    // unless one of them has no vertex format.
+    if (!hasClientArray && !hasBufferArrayWithoutVertexFormat) {
         return false;
     }
 
