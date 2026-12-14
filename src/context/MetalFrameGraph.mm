@@ -7800,6 +7800,21 @@ static MTLVertexFormat vaoTypeToMTLFormat(
         // packed format, and the fourth component is 1.
         case GL_UNSIGNED_INT_10F_11F_11F_REV:
             return MTLVertexFormatFloatRG11B10;
+        // The packed 2_10_10_10 types of size 4 (GL 4.6 core section
+        // 10.3.8, table 10.4: x in bits 0-9, y in 10-19, z in 20-29, w in
+        // 30-31), normalized by equations 2.1 and 2.2: Metal fetches the
+        // same words. Size BGRA and the unnormalized forms have no Metal
+        // vertex format and keep the fallback below.
+        case GL_INT_2_10_10_10_REV:
+            if (norm && components == 4) {
+                return MTLVertexFormatInt1010102Normalized;
+            }
+            return MTLVertexFormatFloat4;
+        case GL_UNSIGNED_INT_2_10_10_10_REV:
+            if (norm && components == 4) {
+                return MTLVertexFormatUInt1010102Normalized;
+            }
+            return MTLVertexFormatFloat4;
         default:
             return MTLVertexFormatFloat4;
     }
