@@ -1042,6 +1042,8 @@ void GLContext::feedbackImmediateCompat() {
                     std::memcpy(v.backMaterial.diffuse, snapshot.backDiffuse, sizeof(snapshot.backDiffuse));
                     std::memcpy(v.backMaterial.specular, snapshot.backSpecular, sizeof(snapshot.backSpecular));
                     std::memcpy(v.backMaterial.emission, snapshot.backEmission, sizeof(snapshot.backEmission));
+                    v.frontMaterial.shininess = snapshot.frontShininess;
+                    v.backMaterial.shininess = snapshot.backShininess;
                 }
             }
             feedbackPrimitivesCompat(mode, vertices.data(), vertices.size());

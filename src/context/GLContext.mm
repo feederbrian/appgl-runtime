@@ -438,6 +438,9 @@
 #ifndef GL_LIGHT_MODEL_TWO_SIDE
 #define GL_LIGHT_MODEL_TWO_SIDE 0x0B52
 #endif
+#ifndef GL_LIGHT_MODEL_LOCAL_VIEWER
+#define GL_LIGHT_MODEL_LOCAL_VIEWER 0x0B51
+#endif
 #ifndef GL_AMBIENT
 #define GL_AMBIENT 0x1200
 #endif
@@ -47333,6 +47336,8 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         float backDiffuse[4] = {0.8f, 0.8f, 0.8f, 1.0f};
         float backSpecular[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         float backEmission[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        float frontShininess = 0.0f;
+        float backShininess = 0.0f;
     };
     struct ImmediateModeCapture {
         bool active = false;
@@ -47949,6 +47954,9 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         std::array<FixedFunctionLight, 8> lights{};
         float modelAmbient[4] = {0.2f, 0.2f, 0.2f, 1.0f};
         bool twoSide = false;
+        // LIGHT_MODEL_LOCAL_VIEWER (v_bs of table 12.1): the viewer is at
+        // (0, 0, 0) in eye coordinates rather than at (0, 0, infinity).
+        bool localViewer = false;
         float currentNormal[3] = {0.0f, 0.0f, 1.0f};
 
         FixedFunctionLightingState() {
@@ -48059,14 +48067,22 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         }
     }
     // Section 12.2.1.1 at one vertex, for the face whose material is
-    // `face`: `out` receives the primary colour before clamping. n is the
-    // eye-coordinate normal (negated by the caller for the back colour of
-    // two-sided lighting). For each enabled light i the diffuse term is
+    // `face`: `out` receives the primary colour before clamping (the light
+    // model's colour control is SINGLE_COLOR, so the secondary colour is
+    // (0, 0, 0, 1)). n is the eye-coordinate normal (negated by the caller
+    // for the back colour of two-sided lighting). Each enabled light i adds
+    // its ambient, diffuse and specular terms weighted by its attenuation
+    // att_i (equation 12.4: 1 / (k0 + k1 d + k2 d^2), d the distance from
+    // the vertex to the light, for a light whose w is not zero) and its
+    // spotlight factor (12.5, from P_pli V = -VP_pli). The diffuse term is
     // weighted by n (.) VP_pli = max(n . VP_pli, 0), where VP_pli is the
     // unit vector from the vertex to the light's position (the light's
-    // direction when its w is zero), so a light behind the surface adds
-    // no diffuse colour; a light's ambient, diffuse and specular terms are
-    // weighted by its spotlight factor, computed from P_pli V = -VP_pli.
+    // direction when its w is zero); the specular term by
+    // f_i (n (.) h_i)^s_rm, where f_i (12.2) is 1 only while n (.) VP_pli
+    // is not zero, so a light behind the surface adds neither, s_rm is the
+    // material's shininess, and h_i (12.3) is VP_pli plus the unit vector
+    // from the vertex to the eye with a local viewer, VP_pli + (0, 0, 1)
+    // otherwise.
     void fixedFunctionLightVertex(const FixedFunctionLightingFrame& frame,
                                   const float* position,
                                   const std::array<float, 3>& n,
@@ -48084,6 +48100,21 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             out[c] = face.emission[c] + face.ambient[c] * lighting.modelAmbient[c];
         }
         out[3] = face.diffuse[3];
+        // VP_e of equation 12.3: the unit vector from the vertex to the eye,
+        // (0, 0, 0, 1) in eye coordinates, with a local viewer; the infinite
+        // viewer's direction (0, 0, 1) otherwise.
+        float toEye[3] = {0.0f, 0.0f, 1.0f};
+        if (lighting.localViewer) {
+            for (int c = 0; c < 3; ++c) {
+                toEye[c] = eye[3] != 0.0f ? -eye[c] / eye[3] : -eye[c];
+            }
+            const float toEyeLength = std::sqrt(toEye[0] * toEye[0] +
+                                                toEye[1] * toEye[1] +
+                                                toEye[2] * toEye[2]);
+            for (float& component : toEye) {
+                component = toEyeLength > 0.0f ? component / toEyeLength : 0.0f;
+            }
+        }
         for (std::size_t i = 0; i < lighting.lights.size(); ++i) {
             if (!state->isEnabled(GL_LIGHT0 + static_cast<GLenum>(i))) {
                 continue;
@@ -48109,6 +48140,18 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                     component /= vpLength;
                 }
             }
+            // Equation 12.4. A denominator that is not positive (the three
+            // factors all zero, or the vertex at the light with no constant
+            // factor) leaves the factor 1.
+            float attenuation = 1.0f;
+            if (p[3] != 0.0f) {
+                const float denominator = light.constantAttenuation +
+                    light.linearAttenuation * vpLength +
+                    light.quadraticAttenuation * vpLength * vpLength;
+                if (denominator > 0.0f) {
+                    attenuation = 1.0f / denominator;
+                }
+            }
             float spot = 1.0f;
             if (light.spotCutoff < 180.0f) {
                 const float* d = light.spotDirection;
@@ -48128,10 +48171,24 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             }
             const float diffuse =
                 std::max(0.0f, n[0] * vp[0] + n[1] * vp[1] + n[2] * vp[2]);
+            float specular = 0.0f;
+            if (diffuse > 0.0f) {
+                const float h[3] = {vp[0] + toEye[0], vp[1] + toEye[1],
+                                    vp[2] + toEye[2]};
+                const float hLength =
+                    std::sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+                const float nDotH = hLength > 0.0f
+                    ? (n[0] * h[0] + n[1] * h[1] + n[2] * h[2]) / hLength
+                    : 0.0f;
+                if (nDotH > 0.0f) {
+                    specular = std::pow(nDotH, face.shininess);
+                }
+            }
             for (int c = 0; c < 3; ++c) {
-                out[c] += spot * (face.ambient[c] * light.ambient[c] +
-                                  diffuse * face.diffuse[c] * light.diffuse[c] +
-                                  face.specular[c] * light.specular[c]);
+                out[c] += attenuation * spot *
+                          (face.ambient[c] * light.ambient[c] +
+                           diffuse * face.diffuse[c] * light.diffuse[c] +
+                           specular * face.specular[c] * light.specular[c]);
             }
         }
     }

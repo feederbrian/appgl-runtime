@@ -1069,6 +1069,18 @@ bool GLContext::queryWindowRectangleState(GLenum pname, GLdouble& value) const {
     }
 }
 
+/* GL 4.6 compatibility table 23.13: LIGHT_MODEL_LOCAL_VIEWER, the boolean
+ * v_bs of section 12.2.1 (initially FALSE), gettable by every Get* width
+ * (section 2.2.2) in a context that exposes the compatibility profile;
+ * otherwise the name is unknown. */
+bool GLContext::queryLightModelState(GLenum pname, GLdouble& value) const {
+    if (pname != GL_LIGHT_MODEL_LOCAL_VIEWER || !appglAdvertiseCompatProfile()) {
+        return false;
+    }
+    value = impl_->lighting.localViewer ? 1.0 : 0.0;
+    return true;
+}
+
 /* WINDOW_RECTANGLE_EXT, the box of one window rectangle (x, y, width,
  * height), by the indexed Get commands; an index of MAX_WINDOW_RECTANGLES_EXT
  * or more is INVALID_VALUE (the extension's Errors). */
@@ -1215,6 +1227,14 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         if (data != nullptr &&
             queryWindowRectangleState(pname, windowRectangleState)) {
             data[0] = windowRectangleState != 0.0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
+    {
+        // The light model's local viewer.
+        GLdouble lightModelState = 0.0;
+        if (data != nullptr && queryLightModelState(pname, lightModelState)) {
+            data[0] = lightModelState != 0.0 ? GL_TRUE : GL_FALSE;
             return true;
         }
     }
@@ -1557,6 +1577,14 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         if (data != nullptr &&
             queryWindowRectangleState(pname, windowRectangleState)) {
             data[0] = static_cast<GLint>(windowRectangleState);
+            return true;
+        }
+    }
+    {
+        // The light model's local viewer.
+        GLdouble lightModelState = 0.0;
+        if (data != nullptr && queryLightModelState(pname, lightModelState)) {
+            data[0] = static_cast<GLint>(lightModelState);
             return true;
         }
     }
@@ -2318,6 +2346,14 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         }
     }
     {
+        // The light model's local viewer.
+        GLdouble lightModelState = 0.0;
+        if (data != nullptr && queryLightModelState(pname, lightModelState)) {
+            data[0] = static_cast<GLint64>(lightModelState);
+            return true;
+        }
+    }
+    {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
         int assemblyCount = 0;
@@ -2909,6 +2945,14 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
         }
     }
     {
+        // The light model's local viewer.
+        GLdouble lightModelState = 0.0;
+        if (data != nullptr && queryLightModelState(pname, lightModelState)) {
+            data[0] = static_cast<GLfloat>(lightModelState);
+            return true;
+        }
+    }
+    {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
         int assemblyCount = 0;
@@ -3255,6 +3299,14 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         if (data != nullptr &&
             queryWindowRectangleState(pname, windowRectangleState)) {
             data[0] = windowRectangleState;
+            return true;
+        }
+    }
+    {
+        // The light model's local viewer.
+        GLdouble lightModelState = 0.0;
+        if (data != nullptr && queryLightModelState(pname, lightModelState)) {
+            data[0] = lightModelState;
             return true;
         }
     }

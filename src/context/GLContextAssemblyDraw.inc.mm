@@ -94,6 +94,7 @@ struct AssemblyFixedVertexState {
     GLenum colorMaterialMode = 0;
     GLenum colorMaterialFace = 0;
     bool twoSide = false;
+    bool localViewer = false;       // LIGHT_MODEL_LOCAL_VIEWER
     unsigned int lightMask = 0;     // bit i: LIGHTi enabled
     std::array<unsigned int, 8> texGenMask{};  // per unit, bit c: TEXTURE_GEN_S + c enabled
     std::array<std::array<GLenum, 4>, 8> texGenMode{};
@@ -155,15 +156,23 @@ std::string assemblyFixedVertexGlsl(const AssemblyFixedVertexState& s, std::stri
         body += "    gl_BackSecondaryColor = gl_SecondaryColor;\n";
     } else {
         // The lighting equation of the compatibility profile (section 12.2.1
-        // of the GL 4.6 compatibility text) with an infinite viewer, per
-        // enabled light; the colour material's tracked property is the
-        // current colour.
+        // of the GL 4.6 compatibility text) per enabled light, its half
+        // vector h_i (equation 12.3) taken towards the eye at (0, 0, 0) in
+        // eye coordinates with a local viewer and towards (0, 0, 1)
+        // otherwise; the colour material's tracked property is the current
+        // colour.
         const bool colorMaterial = s.colorMaterial;
         const GLenum cmMode = s.colorMaterialMode;
         const GLenum cmFace = s.colorMaterialFace;
         const bool twoSide = s.twoSide;
+        const char* const toEye = s.localViewer
+            ? "normalize(-eye.xyz / eye.w)"
+            : "vec3(0.0, 0.0, 1.0)";
         key += ":lit";
         key += twoSide ? ":2s" : ":1s";
+        if (s.localViewer) {
+            key += ":lv";
+        }
         if (colorMaterial) {
             key += ":cm" + std::to_string(cmMode) + "." + std::to_string(cmFace);
         }
@@ -210,7 +219,7 @@ std::string assemblyFixedVertexGlsl(const AssemblyFixedVertexState& s, std::stri
                      ".spotExponent) : 0.0;\n";
                 t += "            }\n";
                 t += "            float nl = max(dot(nf, l), 0.0);\n";
-                t += "            vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));\n";
+                t += std::string("            vec3 h = normalize(l + ") + toEye + ");\n";
                 t += "            float nh = max(dot(nf, h), 0.0);\n";
                 t += "            float sp = nl > 0.0 && nh > 0.0 ? pow(nh, " + std::string(mat) + ".shininess) : 0.0;\n";
                 if (productsHold) {
@@ -423,6 +432,7 @@ std::string GLContext::assemblyFixedFunctionVertexText(std::uint64_t attributesR
     s.colorMaterialMode = impl_->material.colorMaterialMode;
     s.colorMaterialFace = impl_->material.colorMaterialFace;
     s.twoSide = impl_->lighting.twoSide;
+    s.localViewer = impl_->lighting.localViewer;
     for (unsigned int light = 0; light < 8; ++light) {
         if (st.isEnabled(kFfLight0 + light)) {
             s.lightMask |= 1u << light;

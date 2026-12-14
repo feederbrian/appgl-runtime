@@ -191,6 +191,10 @@ public:
     /* queryFloat applies the ARB_color_buffer_float fragment clamp on top of this. */
     bool queryFloatUnclamped(GLenum pname, GLfloat* data);
     bool queryDouble(GLenum pname, GLdouble* data);
+    // The light model's LIGHT_MODEL_LOCAL_VIEWER (GL 4.6 compatibility
+    // table 23.13) in a context that exposes the compatibility profile.
+    // False for any other name.
+    bool queryLightModelState(GLenum pname, GLdouble& value) const;
     // The value of SAMPLES: the sample count of the framebuffer bound to
     // DRAW_FRAMEBUFFER (GL 4.6 sections 9.2.3.1 and 9.4.5).
     GLsizei drawFramebufferSampleCount() const;

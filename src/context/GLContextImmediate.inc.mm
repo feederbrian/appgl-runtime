@@ -2052,6 +2052,11 @@ void GLContext::setLightModelFloatCompat(GLenum pname, const GLfloat* params) {
         case GL_LIGHT_MODEL_TWO_SIDE:
             impl_->lighting.twoSide = params[0] != 0.0f;
             return;
+        // Table 12.1's v_bs, a boolean: FALSE when the value given is
+        // zero, TRUE otherwise.
+        case GL_LIGHT_MODEL_LOCAL_VIEWER:
+            impl_->lighting.localViewer = params[0] != 0.0f;
+            return;
         default:
             pushError(GL_INVALID_ENUM, "glLightModel", "pname is invalid");
             return;
@@ -8095,6 +8100,8 @@ void GLContext::immediateVertex(float x, float y, float z, float w) {
     std::memcpy(materialSnapshot.backEmission,
                 impl_->material.back.emission,
                 sizeof(materialSnapshot.backEmission));
+    materialSnapshot.frontShininess = impl_->material.front.shininess;
+    materialSnapshot.backShininess = impl_->material.back.shininess;
     impl_->immediate.materialSnapshots.push_back(materialSnapshot);
 }
 
@@ -9932,11 +9939,13 @@ void GLContext::endImmediate() {
                     copy4(capturedMaterial.diffuse, materialSnapshot->backDiffuse);
                     copy4(capturedMaterial.specular, materialSnapshot->backSpecular);
                     copy4(capturedMaterial.emission, materialSnapshot->backEmission);
+                    capturedMaterial.shininess = materialSnapshot->backShininess;
                 } else {
                     copy4(capturedMaterial.ambient, materialSnapshot->frontAmbient);
                     copy4(capturedMaterial.diffuse, materialSnapshot->frontDiffuse);
                     copy4(capturedMaterial.specular, materialSnapshot->frontSpecular);
                     copy4(capturedMaterial.emission, materialSnapshot->frontEmission);
+                    capturedMaterial.shininess = materialSnapshot->frontShininess;
                 }
                 materialPtr = &capturedMaterial;
             }
