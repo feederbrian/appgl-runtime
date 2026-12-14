@@ -155,7 +155,9 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 sourceLocation == 8 ||
                 appglLegacyRouteInputTakesCurrentValue(
                     "glDrawElements", *clientArrayProgram, input, currentVao,
-                    impl_->kMaxImmediateDoubleAttribs);
+                    impl_->kMaxImmediateDoubleAttribs) ||
+                appglLegacyRouteFeedsConventionalArray(
+                    "glDrawElements", *impl_, input);
             if (input.containsFp64 || !supportedLocation) {
                 return false;
             }

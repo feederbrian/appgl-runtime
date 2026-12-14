@@ -350,6 +350,34 @@ static bool appglLegacyRouteInputTakesCurrentValue(
     return takes;
 }
 
+// GL 4.6 compatibility sections 10.3.3 and 10.4: a drawing command transfers
+// every enabled conventional array the vertex shader reads. The translated
+// client-array route copies the arrays of the coordinate sets of units 1 to
+// 7, the normal and the fog coordinate beside its record when they are
+// enabled and readable, for the inputs the compatibility rewrite gives those
+// attributes (appendLegacyConventionalArrayBuffer). With
+// APPGL_TRACE_CLIENT_ARRAYS set, an input the route takes from its array is
+// printed.
+template <typename ImplT>
+static bool appglLegacyRouteFeedsConventionalArray(
+    const char* command,
+    const ImplT& impl,
+    const ShaderReflection::VertexInput& input)
+{
+    const auto* array = impl.legacyConventionalArrayBeyondRecord(input);
+    const bool feeds = array != nullptr && !input.containsFp64 &&
+        appglLegacyConventionalArrayReadable(*array);
+    if (feeds && std::getenv("APPGL_TRACE_CLIENT_ARRAYS") != nullptr) {
+        std::fprintf(stderr,
+                     "[APPGL_CLIENT_ARRAYS] command=%s route=fixed-function-arrays "
+                     "conventional-array input=%s location=%u\n",
+                     command, input.name.c_str(),
+                     static_cast<unsigned>(input.location));
+        std::fflush(stderr);
+    }
+    return feeds;
+}
+
 // With APPGL_TRACE_CLIENT_ARRAYS set, a draw whose generic arrays are read
 // through a snapshot prints the drawing command and what the snapshot holds.
 static void appglTraceGenericClientSnapshotDraw(

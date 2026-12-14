@@ -44144,7 +44144,8 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                                               const Matrix4* modelViewProjectionOverride = nullptr,
                                               bool feedEnabledGenericArrays = false,
                                               bool takeBoundPipeline = false,
-                                              bool recordHoldsGenericArrayZero = false);
+                                              bool recordHoldsGenericArrayZero = false,
+                                              bool feedConventionalArrays = false);
     // takeBoundPipeline: with no current program, a bound program pipeline
     // object's programs draw (Begin and End); without it the draw needs a
     // current program.
@@ -44154,6 +44155,16 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
     // recordHoldsGenericArrayZero: the record's position is generic array
     // 0's element (the vertex while that array is enabled), so an input that
     // reads generic attribute 0 takes it from the record.
+    // feedConventionalArrays: the enabled conventional arrays the record
+    // does not hold (appendLegacyConventionalArrayBuffer) are copied beside
+    // it, indexed by the same vertex numbers.
+    bool appendLegacyConventionalArrayBuffer(TranslatedDrawInfo& tdi,
+                                             const GLProgramObject& program,
+                                             const GLVertexArrayObject* vao,
+                                             const void* indices,
+                                             GLsizei indexCount,
+                                             GLenum indexType,
+                                             std::size_t vertexSlots);
     bool encodeLegacyClientArrayTranslatedProgramDraw(
         GLenum mode,
         const void* indices,
@@ -47464,6 +47475,31 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             immediateDoubleInputComponents(input.type) > 0 &&
             input.sourceLocation < kMaxImmediateDoubleAttribs &&
             name.rfind("appgl_", 0) != 0;
+    }
+    // The conventional array an input of the compatibility rewrite reads
+    // when the record of the translated client-array route does not hold
+    // it: the coordinate set of units 1 to 7, the normal or the fog
+    // coordinate (GL 4.6 compatibility section 10.3.3); nullptr for any
+    // other input.
+    const LegacyClientArray* legacyConventionalArrayBeyondRecord(
+        const ShaderReflection::VertexInput& input) const {
+        const int row = immediateConventionalInputRow(input);
+        if (row == static_cast<int>(ImmediateModeCapture::kConventionalNormalRow)) {
+            return &legacyNormalArray;
+        }
+        if (row == static_cast<int>(ImmediateModeCapture::kConventionalFogCoordRow)) {
+            return &legacyFogCoordArray;
+        }
+        const int firstTexCoordRow =
+            static_cast<int>(ImmediateModeCapture::kConventionalTexCoordRow);
+        if (row >= firstTexCoordRow && row < firstTexCoordRow + 7) {
+            const std::size_t unit =
+                static_cast<std::size_t>(row - firstTexCoordRow) + 1u;
+            return unit < legacyTexCoordArrays.size()
+                ? &legacyTexCoordArrays[unit]
+                : nullptr;
+        }
+        return nullptr;
     }
     // The components of a double scalar or vector input type, 0 for others.
     static GLint immediateDoubleInputComponents(GLenum type) {
@@ -68428,6 +68464,153 @@ static bool appendEnabledGenericArrayBuffers(
     return true;
 }
 
+// GL 4.6 compatibility sections 10.3.3, 10.4 and 10.7.4: a drawing command
+// transfers element i of every enabled conventional array the vertex shader
+// reads, each converted to floating point by table 10.4 (a normal of an
+// integer type normalized, texture and fog coordinates taken as given; the
+// components an array does not supply are (0, 0, 0, 1)). The record of the
+// translated client-array route holds the position, the two colours and the
+// coordinates of unit 0. The inputs the compatibility rewrite gives the
+// coordinate sets of units 1 to 7, the normal and the fog coordinate are
+// copied from their enabled arrays into a vertex buffer of their own beside
+// the record, one 16-byte slot an input, indexed by the same vertex numbers.
+// An input whose generic array is enabled reads that array instead, and an
+// input whose conventional array is disabled is left to the current-value
+// pass. An array that cannot be read, an element outside its storage or a
+// copy above the size limit refuses the draw (false), and the caller keeps
+// its other routes.
+bool GLContext::Impl::appendLegacyConventionalArrayBuffer(
+    TranslatedDrawInfo& tdi,
+    const GLProgramObject& program,
+    const GLVertexArrayObject* vao,
+    const void* indices,
+    GLsizei indexCount,
+    GLenum indexType,
+    std::size_t vertexSlots)
+{
+    struct Source {
+        GLuint location = 0;
+        GLint components = 4;
+        const LegacyClientArray* array = nullptr;
+        bool normalize = false;
+        const std::uint8_t* base = nullptr;
+        std::size_t availableBytes = 0;
+        std::size_t stride = 0;
+    };
+    std::vector<Source> sources;
+    for (const auto& input : program.vertexReflection.vertexInputs) {
+        const LegacyClientArray* array =
+            legacyConventionalArrayBeyondRecord(input);
+        if (array == nullptr || input.containsFp64 || !array->enabled ||
+            (vao != nullptr && input.sourceLocation < vao->attributes.size() &&
+             vao->attributes[input.sourceLocation].enabled) ||
+            translatedDrawHasVertexLayoutAt(tdi, input.location)) {
+            continue;
+        }
+        if (!appglLegacyConventionalArrayReadable(*array)) {
+            return false;
+        }
+        Source source;
+        source.location = input.location;
+        source.components = std::max<GLint>(
+            1, std::min<GLint>(4, shaderVertexInputComponentCount(input.type)));
+        source.array = array;
+        source.normalize = array == &legacyNormalArray;
+        if (array->bufferName != 0) {
+            GLBufferObject* buffer = objects->buffers().get(array->bufferName);
+            const std::uintptr_t offset =
+                reinterpret_cast<std::uintptr_t>(array->pointer);
+            if (buffer == nullptr || buffer->shadowBytes.empty() ||
+                offset > buffer->shadowBytes.size()) {
+                return false;
+            }
+            // The storage of a persistent write mapping, else the shadow.
+            source.base = bufferBytesForCpuRead(*buffer) +
+                static_cast<std::size_t>(offset);
+            source.availableBytes = buffer->shadowBytes.size() -
+                static_cast<std::size_t>(offset);
+        } else {
+            // A client array is a bare pointer with no length.
+            source.base = static_cast<const std::uint8_t*>(array->pointer);
+            source.availableBytes = std::numeric_limits<std::size_t>::max();
+        }
+        source.stride = array->stride > 0
+            ? static_cast<std::size_t>(array->stride)
+            : appglLegacyClientArrayElementSize(array->type, array->size);
+        sources.push_back(source);
+    }
+    if (sources.empty()) {
+        return true;
+    }
+
+    constexpr std::size_t kSlotBytes = 4u * sizeof(float);
+    constexpr std::size_t kMaxCopiedBytes = 16u * 1024u * 1024u;
+    const std::size_t recordBytes = kSlotBytes * sources.size();
+    if (vertexSlots == 0 || vertexSlots > kMaxCopiedBytes / recordBytes) {
+        return false;
+    }
+    TranslatedDrawInfo::ExtraVertexBuffer buffer;
+    buffer.divisor = 0;
+    buffer.constantStep = false;
+    buffer.stride = recordBytes;
+    buffer.byteCount = vertexSlots * recordBytes;
+    buffer.ownedData.assign(buffer.byteCount, 0u);
+    auto copyRecord = [&](std::uint64_t index) -> bool {
+        static constexpr float kDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        if (index >= vertexSlots || index > std::numeric_limits<GLuint>::max()) {
+            return false;
+        }
+        std::uint8_t* record = buffer.ownedData.data() +
+            static_cast<std::size_t>(index) * recordBytes;
+        for (std::size_t k = 0; k < sources.size(); ++k) {
+            const Source& source = sources[k];
+            float value[4] = {};
+            // The reader checks the element against the storage.
+            if (!appglLegacyClientArrayReadFloatVector(
+                    source.base, source.availableBytes,
+                    static_cast<GLuint>(index), source.stride,
+                    source.array->size, source.array->type, source.normalize,
+                    kDefaults, value)) {
+                return false;
+            }
+            std::memcpy(record + k * kSlotBytes, value, sizeof(value));
+        }
+        return true;
+    };
+    if (indices == nullptr) {
+        for (std::size_t index = 0; index < vertexSlots; ++index) {
+            if (!copyRecord(index)) {
+                return false;
+            }
+        }
+    } else {
+        for (GLsizei i = 0; i < indexCount; ++i) {
+            const std::uint64_t index = indexType == GL_UNSIGNED_SHORT
+                ? static_cast<std::uint64_t>(
+                      static_cast<const GLushort*>(indices)[i])
+                : static_cast<std::uint64_t>(
+                      static_cast<const GLuint*>(indices)[i]);
+            if (!copyRecord(index)) {
+                return false;
+            }
+        }
+    }
+    for (std::size_t k = 0; k < sources.size(); ++k) {
+        TranslatedDrawInfo::VertexAttributeLayout layout;
+        layout.location = sources[k].location;
+        layout.offset = k * kSlotBytes;
+        layout.glType = GL_FLOAT;
+        layout.glComponentCount = sources[k].components;
+        layout.glNormalized = GL_FALSE;
+        layout.glIsInteger = false;
+        buffer.attributes.push_back(layout);
+    }
+    buffer.data = buffer.ownedData.data();
+    tdi.extraVertexBuffers.push_back(std::move(buffer));
+    phase2PlanInvalidateVaoLayoutSegmentHash(tdi);
+    return true;
+}
+
 bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     GLenum mode,
     const void* vertices,
@@ -68447,7 +68630,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     const Matrix4* modelViewProjectionOverride,
     bool feedEnabledGenericArrays,
     bool takeBoundPipeline,
-    bool recordHoldsGenericArrayZero)
+    bool recordHoldsGenericArrayZero,
+    bool feedConventionalArrays)
 {
     const bool hasSecondaryColorData =
         secondaryColorOffset != std::numeric_limits<std::size_t>::max() &&
@@ -68853,6 +69037,12 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
             tdi.extraVertexBuffers.push_back(std::move(conventionalBuffer));
         }
     }
+    if (feedConventionalArrays &&
+        !appendLegacyConventionalArrayBuffer(
+            tdi, *program, vao, indices, indexCount, indexType,
+            vertexCount)) {
+        return false;
+    }
     if (feedEnabledGenericArrays && vao != nullptr &&
         !appendEnabledGenericArrayBuffers(
             tdi, *program, *vao, *objects,
@@ -69032,7 +69222,9 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
     // Keep the 48-byte prefix of the immediate-mode tuple (position,
     // colour, unit-0 coordinates) untouched. Indexed translated
     // client-array draws use this compatible prefix plus an appended
-    // conventional secondary-color attribute at location 4.
+    // conventional secondary-color attribute at location 4; the other
+    // conventional arrays the program reads are copied beside the record
+    // (appendLegacyConventionalArrayBuffer).
     struct LegacyTranslatedClientVertex {
         float position[4];
         float color[4];
@@ -69261,7 +69453,8 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         /*modelViewProjectionOverride=*/nullptr,
         feedEnabledGenericArrays,
         takeBoundPipeline,
-        /*recordHoldsGenericArrayZero=*/genericZero != nullptr);
+        /*recordHoldsGenericArrayZero=*/genericZero != nullptr,
+        /*feedConventionalArrays=*/true);
 }
 
 // Whether an input of the program's vertex stage reads a generic array that
