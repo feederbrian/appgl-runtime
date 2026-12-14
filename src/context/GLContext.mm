@@ -44143,13 +44143,17 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                                               std::size_t genericAttribSnapshotCount = 0,
                                               const Matrix4* modelViewProjectionOverride = nullptr,
                                               bool feedEnabledGenericArrays = false,
-                                              bool takeBoundPipeline = false);
+                                              bool takeBoundPipeline = false,
+                                              bool recordHoldsGenericArrayZero = false);
     // takeBoundPipeline: with no current program, a bound program pipeline
     // object's programs draw (Begin and End); without it the draw needs a
     // current program.
     // feedEnabledGenericArrays: the enabled generic arrays the program reads
     // are copied beside the fixed-function record, stepped per vertex or per
     // instance by their divisors; without it they are not consulted.
+    // recordHoldsGenericArrayZero: the record's position is generic array
+    // 0's element (the vertex while that array is enabled), so an input that
+    // reads generic attribute 0 takes it from the record.
     bool encodeLegacyClientArrayTranslatedProgramDraw(
         GLenum mode,
         const void* indices,
@@ -68169,7 +68173,10 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
 // function numbers apart from its attribute location, a copy above the size
 // limit or more vertex buffers than the slots below the uniform buffers
 // refuses the draw (false), and the caller keeps its other routes. Inputs
-// whose arrays are disabled are left to the current-value pass.
+// whose arrays are disabled are left to the current-value pass. When the
+// record's position is generic array 0's element (recordHoldsGenericArrayZero:
+// the vertex while that array is enabled, section 10.7.4), a float input that
+// reads generic attribute 0 at location 0 takes it from the record.
 static bool appendEnabledGenericArrayBuffers(
     TranslatedDrawInfo& tdi,
     const GLProgramObject& program,
@@ -68181,7 +68188,8 @@ static bool appendEnabledGenericArrayBuffers(
     GLenum indexType,
     std::size_t vertexSlots,
     GLsizei instanceCount,
-    GLuint baseInstance)
+    GLuint baseInstance,
+    bool recordHoldsGenericArrayZero)
 {
     struct Source {
         GLuint location = 0;
@@ -68211,6 +68219,13 @@ static bool appendEnabledGenericArrayBuffers(
         const bool floatInput =
             input.type == GL_FLOAT || input.type == GL_FLOAT_VEC2 ||
             input.type == GL_FLOAT_VEC3 || input.type == GL_FLOAT_VEC4;
+        if (recordHoldsGenericArrayZero && input.sourceLocation == 0 &&
+            input.location == 0) {
+            if (input.containsFp64 || !floatInput) {
+                return false;
+            }
+            continue;
+        }
         const bool floatArray = attr.type == GL_FLOAT;
         const std::size_t convertedBytes = floatArray
             ? 0u : appglLegacyClientArrayElementSize(attr.type, attr.size);
@@ -68431,7 +68446,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     std::size_t genericAttribSnapshotCount,
     const Matrix4* modelViewProjectionOverride,
     bool feedEnabledGenericArrays,
-    bool takeBoundPipeline)
+    bool takeBoundPipeline,
+    bool recordHoldsGenericArrayZero)
 {
     const bool hasSecondaryColorData =
         secondaryColorOffset != std::numeric_limits<std::size_t>::max() &&
@@ -68844,7 +68860,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
                 return bufferBytesForCpuRead(buffer);
             },
             indices, indexCount, indexType,
-            vertexCount, instanceCount, baseInstance)) {
+            vertexCount, instanceCount, baseInstance,
+            recordHoldsGenericArrayZero)) {
         return false;
     }
 
@@ -69110,6 +69127,63 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         return false;
     }
 
+    // GL 4.6 compatibility section 10.7.4: a drawing command transfers each
+    // element as ArrayElement does, which takes the vertex from generic
+    // attribute 0 while that array is enabled and from the vertex array only
+    // otherwise. The record's position is then generic array 0's element,
+    // converted by VertexAttribPointer's integer handling (table 10.3; the
+    // components the array does not supply are (0, 0, 0, 1)), and the inputs
+    // that read generic attribute 0 take it from the record. An integer or
+    // 64-bit array, one stepped per instance, or one whose storage cannot be
+    // resolved refuses the draw, as the generic copies do.
+    const GLVertexArrayObject* genericVao =
+        feedEnabledGenericArrays ? currentVertexArrayOrDefault() : nullptr;
+    const GLVertexAttributeState* genericZero =
+        genericVao != nullptr && !genericVao->attributes.empty() &&
+                genericVao->attributes[0].enabled
+            ? &genericVao->attributes[0]
+            : nullptr;
+    const std::uint8_t* genericZeroBase = nullptr;
+    std::size_t genericZeroAvailableBytes = 0;
+    std::size_t genericZeroStride = 0;
+    if (genericZero != nullptr) {
+        const GLint components =
+            appglVertexArrayComponentCount(genericZero->size);
+        if (genericZero->integer || genericZero->longData ||
+            !appglLegacyClientArrayTypeConvertibleToFloat(genericZero->type) ||
+            components < 1 || components > 4 ||
+            effectiveVertexAttribDivisor(*genericZero, *genericVao) != 0) {
+            return false;
+        }
+        const ResolvedVertexAttrib resolved =
+            resolveVertexAttrib(*genericZero, *genericVao);
+        genericZeroStride = resolved.stride;
+        if (genericZeroStride == 0) {
+            return false;
+        }
+        if (resolved.bufferName != 0) {
+            GLBufferObject* buffer = objects->buffers().get(resolved.bufferName);
+            if (buffer == nullptr || buffer->shadowBytes.empty() ||
+                resolved.offset > buffer->shadowBytes.size()) {
+                return false;
+            }
+            genericZeroBase = bufferBytesForCpuRead(*buffer) + resolved.offset;
+            genericZeroAvailableBytes =
+                buffer->shadowBytes.size() - resolved.offset;
+        } else {
+            // A client array is a bare pointer with no length: only the
+            // address arithmetic is guarded.
+            if (genericZero->useSeparatedFormat || resolved.offset == 0) {
+                return false;
+            }
+            genericZeroBase = reinterpret_cast<const std::uint8_t*>(
+                static_cast<std::uintptr_t>(resolved.offset));
+            genericZeroAvailableBytes = static_cast<std::size_t>(
+                std::numeric_limits<std::uintptr_t>::max() -
+                static_cast<std::uintptr_t>(resolved.offset));
+        }
+    }
+
     std::vector<LegacyTranslatedClientVertex> vertices(vertexSlots);
     std::vector<std::uint8_t> populated(vertexSlots, 0);
     for (GLsizei i = 0; i < indexCount; ++i) {
@@ -69121,11 +69195,17 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         // The position converted to floating point (table 10.4: not
         // normalized); z and w default to 0 and 1.
         static constexpr float kPositionDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-        if (!appglLegacyClientArrayReadFloatVector(
-                vertexBase, vertexAvailableBytes, sourceIndex, vertexStride,
-                vertexArray.size, vertexArray.type,
-                /*normalizeIntegral=*/false, kPositionDefaults,
-                vertex.position)) {
+        if (genericZero != nullptr
+                ? !appglLegacyClientArrayReadFloatVector(
+                      genericZeroBase, genericZeroAvailableBytes, sourceIndex,
+                      genericZeroStride, genericZero->size, genericZero->type,
+                      /*normalizeIntegral=*/genericZero->normalized != GL_FALSE,
+                      kPositionDefaults, vertex.position)
+                : !appglLegacyClientArrayReadFloatVector(
+                      vertexBase, vertexAvailableBytes, sourceIndex,
+                      vertexStride, vertexArray.size, vertexArray.type,
+                      /*normalizeIntegral=*/false, kPositionDefaults,
+                      vertex.position)) {
             return false;
         }
         // A component the array's size leaves out keeps the attribute's
@@ -69180,7 +69260,8 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         /*genericAttribSnapshotCount=*/0,
         /*modelViewProjectionOverride=*/nullptr,
         feedEnabledGenericArrays,
-        takeBoundPipeline);
+        takeBoundPipeline,
+        /*recordHoldsGenericArrayZero=*/genericZero != nullptr);
 }
 
 // Whether an input of the program's vertex stage reads a generic array that
