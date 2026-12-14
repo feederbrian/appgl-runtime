@@ -2435,6 +2435,18 @@ extern "C" void APIENTRY glClipPlane(GLenum plane, const GLdouble* equation) {
     if (ctx == nullptr) {
         return;
     }
+    // GL 4.6 compatibility section 21.4: placed in a display list under
+    // construction with its four coefficients; in COMPILE mode the plane is
+    // set, and transformed by the inverse of the model-view matrix current
+    // then, when the list is called.
+    if (equation != nullptr && ctx->displayListCompiling()) {
+        const GLdouble values[4] = {equation[0], equation[1], equation[2], equation[3]};
+        if (ctx->recordDisplayListCallback([plane, values](appgl::GLContext& replayContext) {
+                replayContext.setClipPlaneCompat(plane, values);
+            })) {
+            return;
+        }
+    }
     ctx->setClipPlaneCompat(plane, equation);
 }
 
