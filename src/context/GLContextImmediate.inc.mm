@@ -9549,9 +9549,31 @@ void GLContext::endImmediate() {
             }
             if (captured.size() >= 3) {
                 expanded.reserve((captured.size() - 2) * 3);
+                // Section 10.1.6: every second triangle of a strip takes
+                // its first two vertices in swapped order, (i + 1, i,
+                // i + 2), which is its orientation (the face two-sided
+                // lighting, the stencil test and culling take). Such a
+                // triangle is listed in the rotation of that order whose
+                // first vertex under the first vertex convention, and
+                // whose last under the last, is its provoking vertex of
+                // table 13.2 (vertex i or i + 2): a program's draw takes
+                // its flat outputs, its layer and its viewport from that
+                // end of each triangle.
                 for (std::size_t i = 0; i + 2 < captured.size(); ++i) {
-                    appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[pv(i, i + 2)],
-                                   materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(pv(i, i + 2)));
+                    std::size_t a = i;
+                    std::size_t b = i + 1;
+                    std::size_t c = i + 2;
+                    if ((i & 1u) != 0) {
+                        if (provokeFirst) {
+                            b = i + 2;
+                            c = i + 1;
+                        } else {
+                            a = i + 1;
+                            b = i;
+                        }
+                    }
+                    appendTriangle(captured[a], captured[b], captured[c], captured[pv(i, i + 2)],
+                                   materialAt(a), materialAt(b), materialAt(c), materialAt(pv(i, i + 2)));
                 }
                 drawVerts = expanded.data();
                 if (drawMaterials != nullptr) {
