@@ -94,10 +94,13 @@ GLint appglVertexArrayComponentCount(GLint size) {
 }
 
 // Bytes one array element occupies: a packed word, or `componentCount`
-// components of `type`. Zero for a type the reader cannot decode.
+// components of `type`. Zero for a type the reader cannot decode. The
+// packed float type of a generic array (UNSIGNED_INT_10F_11F_11F_REV, GL 4.6
+// core section 10.3.2) is one word as well.
 std::size_t appglLegacyClientArrayElementSize(GLenum type,
                                               GLint componentCount) {
-    if (appglLegacyClientArrayTypeIsPacked(type)) {
+    if (appglLegacyClientArrayTypeIsPacked(type) ||
+        type == GL_UNSIGNED_INT_10F_11F_11F_REV) {
         return sizeof(GLuint);
     }
     return static_cast<std::size_t>(std::max<GLint>(
@@ -107,6 +110,7 @@ std::size_t appglLegacyClientArrayElementSize(GLenum type,
 
 bool appglLegacyClientArrayTypeConvertibleToFloat(GLenum type) {
     return appglLegacyClientArrayTypeIsPacked(type) ||
+        type == GL_UNSIGNED_INT_10F_11F_11F_REV ||
         appglLegacyClientArrayComponentSize(type) != 0;
 }
 
@@ -211,6 +215,20 @@ bool appglLegacyClientArrayReadFloatVector(const std::uint8_t* base,
     }
     for (std::size_t component = 0; component < 4; ++component) {
         out[component] = defaults[component];
+    }
+    if (type == GL_UNSIGNED_INT_10F_11F_11F_REV) {
+        // Two 11-bit and one 10-bit unsigned float in one word (GL 4.6 core
+        // sections 10.3.2 and 2.3.4.3-2.3.4.4): x in bits 0-10, y in 11-21,
+        // z in 22-31; never normalized. The array takes the first
+        // `componentCount` of the three.
+        double unpacked[3] = {};
+        unpackUF_10F11F11F_REV(appglReadUnalignedScalar<GLuint>(base + offset),
+                               unpacked[0], unpacked[1], unpacked[2]);
+        for (GLint component = 0; component < componentCount && component < 3;
+             ++component) {
+            out[component] = static_cast<float>(unpacked[component]);
+        }
+        return true;
     }
     if (appglLegacyClientArrayTypeIsPacked(type)) {
         // x is in bits 0-9, y in 10-19, z in 20-29 and w in 30-31. The word
