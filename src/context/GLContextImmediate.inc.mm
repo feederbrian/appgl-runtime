@@ -10070,12 +10070,23 @@ void GLContext::endImmediate() {
         }
         return false;
     }();
+    // GL 4.6 compatibility chapter 12: lighting, the fog applied here and
+    // texture coordinate generation are fixed-function vertex operations,
+    // performed only without programmable vertex processing. The vertex
+    // stage the link synthesizes for a program without one is
+    // fixed-function processing, so a program with only a fragment shader
+    // keeps them; an application's vertex shader reads the vertices' own
+    // colours and coordinates (and the rebuild would also drop the
+    // per-vertex generic attribute values it reads).
+    const bool fixedFunctionVertexOperations =
+        !applicationVertexShaderActive &&
+        (impl_->state->isEnabled(GL_LIGHTING) ||
+         impl_->state->isEnabled(GL_FOG) ||
+         impl_->state->isEnabled(GL_TEXTURE_GEN_S) ||
+         impl_->state->isEnabled(GL_TEXTURE_GEN_T));
     const bool needsCompatVertexState =
         fixedFunctionClampVertexColor ||
-        impl_->state->isEnabled(GL_LIGHTING) ||
-        impl_->state->isEnabled(GL_FOG) ||
-        impl_->state->isEnabled(GL_TEXTURE_GEN_S) ||
-        impl_->state->isEnabled(GL_TEXTURE_GEN_T) ||
+        fixedFunctionVertexOperations ||
         anyCompatClipPlaneEnabled;
     if (needsCompatVertexState && drawVerts != nullptr && drawCount > 0) {
         fixedFunctionVertices.reserve(drawCount);
