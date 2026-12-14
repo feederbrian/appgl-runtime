@@ -1493,12 +1493,41 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
     impl_->fixedFunctionRasterPosition[1] = windowY;
     impl_->fixedFunctionRasterPosition[2] = windowZ;
     impl_->fixedFunctionRasterPosition[3] = clip[3];
-    std::memcpy(impl_->fixedFunctionRasterColor,
-                impl_->immediate.currentColor,
-                sizeof(impl_->fixedFunctionRasterColor));
-    std::memcpy(impl_->fixedFunctionRasterSecondaryColor,
-                impl_->fixedFunctionCurrentSecondaryColor,
-                sizeof(impl_->fixedFunctionRasterSecondaryColor));
+    // Section 14.7: the raster position's colours are generated from the
+    // current values "just as is done for a vertex". With lighting enabled
+    // the colour is the front colour lighting computes at the raster
+    // position from the current normal, the colour material tracking the
+    // current colour (section 12.2.1.1; a point always takes the front
+    // colour), and the secondary colour is lighting's c_sec, (0, 0, 0, 1)
+    // with the light model's colour control SINGLE_COLOR. Without lighting
+    // they are the current colour and secondary colour.
+    if (impl_->state->isEnabled(GL_LIGHTING)) {
+        const Impl::FixedFunctionLightingFrame frame =
+            impl_->fixedFunctionLightingFrame();
+        const std::array<float, 3> eyeNormal =
+            impl_->fixedFunctionEyeNormal(frame, impl_->lighting.currentNormal);
+        Impl::FixedFunctionMaterial front = impl_->material.front;
+        impl_->applyFixedFunctionColorMaterial(front, false,
+                                               impl_->immediate.currentColor);
+        const float objectPosition[4] = {x, y, z, w};
+        float lit[4] = {};
+        impl_->fixedFunctionLightVertex(frame, objectPosition, eyeNormal, front,
+                                        lit);
+        for (int c = 0; c < 4; ++c) {
+            impl_->fixedFunctionRasterColor[c] = std::clamp(lit[c], 0.0f, 1.0f);
+        }
+        impl_->fixedFunctionRasterSecondaryColor[0] = 0.0f;
+        impl_->fixedFunctionRasterSecondaryColor[1] = 0.0f;
+        impl_->fixedFunctionRasterSecondaryColor[2] = 0.0f;
+        impl_->fixedFunctionRasterSecondaryColor[3] = 1.0f;
+    } else {
+        std::memcpy(impl_->fixedFunctionRasterColor,
+                    impl_->immediate.currentColor,
+                    sizeof(impl_->fixedFunctionRasterColor));
+        std::memcpy(impl_->fixedFunctionRasterSecondaryColor,
+                    impl_->fixedFunctionCurrentSecondaryColor,
+                    sizeof(impl_->fixedFunctionRasterSecondaryColor));
+    }
     impl_->fixedFunctionRasterTexcoords = impl_->fixedFunctionCurrentTexcoords;
     impl_->fixedFunctionRasterPositionValid = true;
 }
