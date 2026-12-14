@@ -46702,6 +46702,29 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
     static constexpr std::size_t kCompatRasterTextureUnits = 8;
     std::array<std::array<GLfloat, 4>, kCompatRasterTextureUnits> fixedFunctionRasterTexcoords{};
     GLfloat fixedFunctionCurrentSecondaryColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    // Whether the CPU builders of Begin/End and client-array vertices fold
+    // a vertex's secondary colour (the current one, or the secondary
+    // colour array's element) into its colour for the colour sum (GL 4.6
+    // compatibility section 16.3). Only while lighting is disabled and no
+    // program with a programmable stage is in use: under a vertex shader
+    // the colour is an input of the shader and with a fragment shader
+    // active the colour sum has no effect; with lighting enabled the
+    // secondary colour summed is the one lighting produces (section
+    // 12.2.1.1), (0, 0, 0, 1) with the colour control SINGLE_COLOR, and
+    // the colour material tracks the colour alone. A program whose
+    // executable has no stage leaves both stages fixed-function.
+    bool colorSumFoldsSecondaryColor() const {
+        if (!state->isEnabled(GL_COLOR_SUM) || state->isEnabled(GL_LIGHTING)) {
+            return false;
+        }
+        const GLuint programName = immediateDrawProgramName();
+        if (programName == 0) {
+            return true;
+        }
+        const GLProgramObject* program = objects->programs().get(programName);
+        return program != nullptr && program->hasExecutable() &&
+               program->linkedStageBits == 0;
+    }
     // The current fog coordinate (GL 4.6 compatibility section 10.2.2;
     // initially 0).
     GLfloat fixedFunctionCurrentFogCoord = 0.0f;

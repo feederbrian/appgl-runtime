@@ -8070,7 +8070,7 @@ void GLContext::immediateVertex(float x, float y, float z, float w) {
     v.color[1] = impl_->immediate.currentColor[1];
     v.color[2] = impl_->immediate.currentColor[2];
     v.color[3] = impl_->immediate.currentColor[3];
-    if (impl_->state->isEnabled(GL_COLOR_SUM)) {
+    if (impl_->colorSumFoldsSecondaryColor()) {
         for (std::size_t channel = 0; channel < 3; ++channel) {
             v.color[channel] = std::clamp(
                 v.color[channel] +
@@ -14607,6 +14607,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     // array an unlit draw leaves enabled is never dereferenced; an
     // element that cannot be read leaves the current normal.
     const bool clientArrayLit = impl_->state->isEnabled(GL_LIGHTING);
+    // Section 16.3: the secondary colour each vertex carries is folded
+    // into its colour for the colour sum only where the sum adds it.
+    const bool foldSecondaryColor = impl_->colorSumFoldsSecondaryColor();
     const auto& normalArray = impl_->legacyNormalArray;
     const std::uint8_t* normalBase = nullptr;
     std::size_t normalAvailableBytes = 0;
@@ -14771,7 +14774,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         v.color[1] = color[1];
         v.color[2] = color[2];
         v.color[3] = color[3];
-        if (impl_->state->isEnabled(GL_COLOR_SUM)) {
+        if (foldSecondaryColor) {
             for (std::size_t channel = 0; channel < 3; ++channel) {
                 v.color[channel] = std::clamp(
                     v.color[channel] + secondaryColor[channel],
