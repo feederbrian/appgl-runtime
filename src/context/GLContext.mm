@@ -9474,6 +9474,88 @@ std::vector<std::uint8_t> downsampleUF10F11F11F(
     return dest;
 }
 
+// Box filter for GL_RGB9_E5 texel words, as downsampleUF10F11F11F above
+// filters GL_R11F_G11F_B10F: a texel is one 32-bit word of three 9-bit
+// mantissas sharing a 5-bit exponent (GL 4.6 core section 8.5.2), so each
+// word of the footprint is decoded, the channels are averaged and the
+// averages are encoded with the encoder the uploads use, so values above
+// 1.0 keep their range. A source shorter than its dimensions yields no
+// words.
+std::vector<std::uint8_t> downsampleUF5_9_9_9(
+    const std::vector<std::uint8_t>& source,
+    GLsizei sourceWidth,
+    GLsizei sourceHeight,
+    GLsizei sourceDepth,
+    GLsizei destWidth,
+    GLsizei destHeight,
+    GLsizei destDepth
+) {
+    if (sourceWidth <= 0 || sourceHeight <= 0 || sourceDepth <= 0 ||
+        destWidth <= 0 || destHeight <= 0 || destDepth <= 0) {
+        return {};
+    }
+    const std::size_t sourceTexels =
+        static_cast<std::size_t>(sourceWidth) *
+        static_cast<std::size_t>(sourceHeight) *
+        static_cast<std::size_t>(sourceDepth);
+    if (source.size() < sourceTexels * sizeof(std::uint32_t)) {
+        return {};
+    }
+    std::vector<std::uint8_t> dest(
+        static_cast<std::size_t>(destWidth) *
+            static_cast<std::size_t>(destHeight) *
+            static_cast<std::size_t>(destDepth) * sizeof(std::uint32_t),
+        0);
+    const bool reduceDepth = destDepth < sourceDepth;
+    const GLsizei depthSamples = reduceDepth ? 2 : 1;
+    for (GLsizei z = 0; z < destDepth; ++z) {
+        for (GLsizei y = 0; y < destHeight; ++y) {
+            for (GLsizei x = 0; x < destWidth; ++x) {
+                double sums[3] = {0.0, 0.0, 0.0};
+                int samples = 0;
+                for (GLsizei dz = 0; dz < depthSamples; ++dz) {
+                    const GLsizei sz = reduceDepth
+                        ? std::min<GLsizei>(z * 2 + dz, sourceDepth - 1)
+                        : std::min<GLsizei>(z, sourceDepth - 1);
+                    for (GLsizei dy = 0; dy < 2; ++dy) {
+                        const GLsizei sy = std::min<GLsizei>(y * 2 + dy, sourceHeight - 1);
+                        for (GLsizei dx = 0; dx < 2; ++dx) {
+                            const GLsizei sx = std::min<GLsizei>(x * 2 + dx, sourceWidth - 1);
+                            const std::size_t texel =
+                                (static_cast<std::size_t>(sz) * static_cast<std::size_t>(sourceHeight)
+                                    + static_cast<std::size_t>(sy))
+                                * static_cast<std::size_t>(sourceWidth)
+                                + static_cast<std::size_t>(sx);
+                            std::uint32_t word = 0;
+                            std::memcpy(&word,
+                                        source.data() + texel * sizeof(word),
+                                        sizeof(word));
+                            double r = 0.0;
+                            double g = 0.0;
+                            double b = 0.0;
+                            unpackUF_5_9_9_9_REV(word, r, g, b);
+                            sums[0] += r;
+                            sums[1] += g;
+                            sums[2] += b;
+                            ++samples;
+                        }
+                    }
+                }
+                const double count = static_cast<double>(samples);
+                const std::uint32_t word = packUF_5_9_9_9_REV(
+                    sums[0] / count, sums[1] / count, sums[2] / count);
+                const std::size_t texel =
+                    (static_cast<std::size_t>(z) * static_cast<std::size_t>(destHeight)
+                        + static_cast<std::size_t>(y))
+                    * static_cast<std::size_t>(destWidth)
+                    + static_cast<std::size_t>(x);
+                std::memcpy(dest.data() + texel * sizeof(word), &word, sizeof(word));
+            }
+        }
+    }
+    return dest;
+}
+
 std::vector<std::uint8_t> downsampleRGBA8(
     const std::vector<std::uint8_t>& source,
     GLsizei sourceWidth,
@@ -20311,24 +20393,22 @@ struct GLContext::Impl {
                 } else if (hasNativeBase &&
                            chainBase.nativeBpp == 4 &&
                            chainBase.desc.internalFormat == GL_RGB9_E5) {
-                    const std::size_t pixelCount =
-                        static_cast<std::size_t>(generated.desc.width) *
-                        static_cast<std::size_t>(generated.desc.height) *
-                        static_cast<std::size_t>(generated.desc.depth);
-                    generated.nativeData.resize(pixelCount * 4u, 0);
-                    for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
-                        const std::uint8_t* rgba =
-                            generated.rgba8.data() + pixel * 4u;
-                        const std::uint32_t word = packUF_5_9_9_9_REV(
-                            static_cast<double>(rgba[0]) / 255.0,
-                            static_cast<double>(rgba[1]) / 255.0,
-                            static_cast<double>(rgba[2]) / 255.0);
-                        std::memcpy(
-                            generated.nativeData.data() + pixel * 4u,
-                            &word,
-                            sizeof(word));
+                    // The derived level is filtered from the shared-exponent
+                    // words of the level above it, as the R11F_G11F_B10F
+                    // branch below filters its words: the RGBA8 copy holds
+                    // the channels clamped to [0, 1] at eight bits, and a
+                    // level packed from it lost every value above 1.0.
+                    generated.nativeData = downsampleUF5_9_9_9(
+                        previousLevel.nativeData,
+                        previousLevel.desc.width,
+                        previousRows,
+                        previousSlices,
+                        generated.desc.width,
+                        generatedRows,
+                        generatedSlices);
+                    if (!generated.nativeData.empty()) {
+                        generated.nativeBpp = 4;
                     }
-                    generated.nativeBpp = 4;
                 } else if (hasNativeBase &&
                            chainBase.nativeBpp == 4 &&
                            chainBase.desc.internalFormat == GL_R11F_G11F_B10F) {
