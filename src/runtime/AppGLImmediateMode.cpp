@@ -2238,6 +2238,15 @@ extern "C" void APIENTRY glClearAccum(GLfloat red,
     if (ctx == nullptr) {
         return;
     }
+    // GL 4.6 compatibility section 21.4: placed in a display list under
+    // construction, as the other clear values are.
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback(
+            [red, green, blue, alpha](appgl::GLContext& replayContext) {
+                replayContext.setAccumClearCompat(red, green, blue, alpha);
+            })) {
+        return;
+    }
     ctx->setAccumClearCompat(red, green, blue, alpha);
 }
 

@@ -5737,6 +5737,9 @@ void APIENTRY glClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alp
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [red, green, blue, alpha] { glClearColor(red, green, blue, alpha); })) {
+        return;
+    }
     context->setClearColor(red, green, blue, alpha);
     Runtime::shared().coverageStore().markSmokeTested(
         FunctionId::glClearColor,
@@ -5812,6 +5815,9 @@ void APIENTRY glClearDepth(GLdouble depth) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [depth] { glClearDepth(depth); })) {
+        return;
+    }
     context->setClearDepth(depth);
     Runtime::shared().coverageStore().markSmokeTested(
         FunctionId::glClearDepth,
@@ -5825,6 +5831,9 @@ void APIENTRY glClearDepth(GLdouble depth) {
 void APIENTRY glClearStencil(GLint stencil) {
     auto* context = requireCurrentContext("glClearStencil");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [stencil] { glClearStencil(stencil); })) {
         return;
     }
     context->setClearStencil(stencil);
