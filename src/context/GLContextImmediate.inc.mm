@@ -9401,6 +9401,23 @@ void GLContext::endImmediate() {
                 return false;
         }
     };
+    // Section 14.6.1: culling discards a polygon by its facing before it is
+    // rasterized. The fixed-function draw below fills every triangle it is
+    // given and culls none, so with no program processing the vertices the
+    // filled polygons are culled here, each triangle of a strip or a fan as
+    // GL forms it and each quadrilateral as a whole; a program's draw is
+    // culled where the program route draws it. `corner` holds a polygon's
+    // vertices' indices in `captured`, in the polygon's own order.
+    const bool cullFilledPolygons =
+        immediateProgramName == 0 && impl_->state->isEnabled(GL_CULL_FACE);
+    auto filledPolygonCulled = [&](const std::size_t* corner, std::size_t n) {
+        if (!cullFilledPolygons) {
+            return false;
+        }
+        return polygonFaceCulled(appglPolygonFrontFacing(
+            clipMvp, rasterStateForPolygonMode.frontFace, n,
+            [&](std::size_t k) { return captured[corner[k]].position; }));
+    };
     // GL 4.6 compatibility sections 10.1.17 and 14.6.4: polygon mode LINE
     // rasterizes the boundary edges of each polygon as line segments and
     // POINT the vertices that begin a boundary edge as points, after the
@@ -9529,9 +9546,13 @@ void GLContext::endImmediate() {
             if (decomposeUnfilledPolygons()) {
                 break;
             }
-            if (flat) {
+            if (flat || cullFilledPolygons) {
                 expanded.reserve((captured.size() / 3) * 3);
                 for (std::size_t i = 0; i + 2 < captured.size(); i += 3) {
+                    const std::size_t corner[3] = {i, i + 1, i + 2};
+                    if (filledPolygonCulled(corner, 3)) {
+                        continue;
+                    }
                     appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[pv(i, i + 2)],
                                    materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(pv(i, i + 2)));
                 }
@@ -9572,6 +9593,12 @@ void GLContext::endImmediate() {
                             b = i;
                         }
                     }
+                    // (a, b, c) is a rotation of the triangle's own order:
+                    // the same facing under either convention.
+                    const std::size_t corner[3] = {a, b, c};
+                    if (filledPolygonCulled(corner, 3)) {
+                        continue;
+                    }
                     appendTriangle(captured[a], captured[b], captured[c], captured[pv(i, i + 2)],
                                    materialAt(a), materialAt(b), materialAt(c), materialAt(pv(i, i + 2)));
                 }
@@ -9590,6 +9617,10 @@ void GLContext::endImmediate() {
             if (captured.size() >= 3) {
                 expanded.reserve((captured.size() - 2) * 3);
                 for (std::size_t i = 1; i + 1 < captured.size(); ++i) {
+                    const std::size_t corner[3] = {0, i, i + 1};
+                    if (filledPolygonCulled(corner, 3)) {
+                        continue;
+                    }
                     appendTriangle(captured[0], captured[i], captured[i + 1], captured[pv(i, i + 1)],
                                    materialAt(0), materialAt(i), materialAt(i + 1), materialAt(pv(i, i + 1)));
                 }
@@ -9640,6 +9671,10 @@ void GLContext::endImmediate() {
             }
             expanded.reserve((captured.size() / 4) * 6);
             for (std::size_t i = 0; i + 3 < captured.size(); i += 4) {
+                const std::size_t corner[4] = {i, i + 1, i + 2, i + 3};
+                if (filledPolygonCulled(corner, 4)) {
+                    continue;
+                }
                 appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[pvq(i, i + 3)],
                                materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(pvq(i, i + 3)));
                 appendTriangle(captured[i + 0], captured[i + 2], captured[i + 3], captured[pvq(i, i + 3)],
@@ -9659,6 +9694,12 @@ void GLContext::endImmediate() {
             if (captured.size() >= 4) {
                 expanded.reserve(((captured.size() - 2) / 2) * 6);
                 for (std::size_t i = 0; i + 3 < captured.size(); i += 2) {
+                    // Section 10.1.9: quadrilateral i of a strip has the
+                    // vertices 2i, 2i + 1, 2i + 3 and 2i + 2, in that order.
+                    const std::size_t corner[4] = {i, i + 1, i + 3, i + 2};
+                    if (filledPolygonCulled(corner, 4)) {
+                        continue;
+                    }
                     appendTriangle(captured[i + 0], captured[i + 1], captured[i + 3], captured[pvq(i, i + 3)],
                                    materialAt(i + 0), materialAt(i + 1), materialAt(i + 3), materialAt(pvq(i, i + 3)));
                     appendTriangle(captured[i + 0], captured[i + 3], captured[i + 2], captured[pvq(i, i + 3)],
