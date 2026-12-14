@@ -9532,6 +9532,92 @@ std::vector<std::uint8_t> downsampleRGBA8(
     return dest;
 }
 
+// The box filter of downsampleRGBA8 over texels of `channels` bytes whose
+// first `srgbChannels` components are sRGB-encoded: each of those is
+// decoded to a linear value, the footprint is averaged in linear space and
+// the average is encoded again; the other components, alpha among them,
+// are linear and averaged as stored (EXT_texture_sRGB, issue 24:
+// downsampling an sRGB level in a linear colour space).
+std::vector<std::uint8_t> downsampleSRGBBytes(
+    const std::vector<std::uint8_t>& source,
+    std::size_t channels,
+    std::size_t srgbChannels,
+    GLsizei sourceWidth,
+    GLsizei sourceHeight,
+    GLsizei sourceDepth,
+    GLsizei destWidth,
+    GLsizei destHeight,
+    GLsizei destDepth
+) {
+    std::vector<std::uint8_t> dest(
+        static_cast<std::size_t>(std::max<GLsizei>(destWidth, 0)) *
+            static_cast<std::size_t>(std::max<GLsizei>(destHeight, 0)) *
+            static_cast<std::size_t>(std::max<GLsizei>(destDepth, 0)) *
+            channels,
+        0);
+    const std::size_t sourceBytes =
+        static_cast<std::size_t>(std::max<GLsizei>(sourceWidth, 0)) *
+        static_cast<std::size_t>(std::max<GLsizei>(sourceHeight, 0)) *
+        static_cast<std::size_t>(std::max<GLsizei>(sourceDepth, 0)) *
+        channels;
+    if (channels == 0 || channels > 4 || srgbChannels > channels ||
+        source.size() < sourceBytes || dest.empty()) {
+        return dest;
+    }
+    const bool reduceDepth = destDepth < sourceDepth;
+    const GLsizei depthSamples = reduceDepth ? 2 : 1;
+    for (GLsizei z = 0; z < destDepth; ++z) {
+        for (GLsizei y = 0; y < destHeight; ++y) {
+            for (GLsizei x = 0; x < destWidth; ++x) {
+                double linear[4] = {};
+                std::uint32_t totals[4] = {};
+                std::uint32_t samples = 0;
+                for (GLsizei dz = 0; dz < depthSamples; ++dz) {
+                    const GLsizei sourceZ = reduceDepth
+                        ? std::min<GLsizei>(z * 2 + dz, sourceDepth - 1)
+                        : std::min<GLsizei>(z, sourceDepth - 1);
+                    for (GLsizei dy = 0; dy < 2; ++dy) {
+                        const GLsizei sourceY = std::min<GLsizei>(y * 2 + dy, sourceHeight - 1);
+                        for (GLsizei dx = 0; dx < 2; ++dx) {
+                            const GLsizei sourceX = std::min<GLsizei>(x * 2 + dx, sourceWidth - 1);
+                            const std::size_t sourceOffset =
+                                ((static_cast<std::size_t>(sourceZ) * static_cast<std::size_t>(sourceHeight)
+                                    + static_cast<std::size_t>(sourceY))
+                                    * static_cast<std::size_t>(sourceWidth)
+                                    + static_cast<std::size_t>(sourceX))
+                                * channels;
+                            for (std::size_t component = 0; component < channels; ++component) {
+                                const std::uint8_t value = source[sourceOffset + component];
+                                if (component < srgbChannels) {
+                                    linear[component] += srgbToLinearValue(
+                                        static_cast<GLfloat>(value) / 255.0f);
+                                } else {
+                                    totals[component] += value;
+                                }
+                            }
+                            ++samples;
+                        }
+                    }
+                }
+                const std::size_t destOffset =
+                    ((static_cast<std::size_t>(z) * static_cast<std::size_t>(destHeight)
+                        + static_cast<std::size_t>(y))
+                        * static_cast<std::size_t>(destWidth)
+                        + static_cast<std::size_t>(x))
+                    * channels;
+                for (std::size_t component = 0; component < channels; ++component) {
+                    dest[destOffset + component] = component < srgbChannels
+                        ? normalizedByte(linearToSRGBValue(static_cast<GLfloat>(
+                              linear[component] / static_cast<double>(samples))))
+                        : static_cast<std::uint8_t>(
+                              (totals[component] + samples / 2u) / samples);
+                }
+            }
+        }
+    }
+    return dest;
+}
+
 std::vector<std::uint8_t> downsampleRGBA8NearestHigh(
     const std::vector<std::uint8_t>& source,
     GLsizei sourceWidth,
@@ -20063,6 +20149,13 @@ struct GLContext::Impl {
                 }
             }
 
+            // An sRGB level is filtered in linear space unless the
+            // texture's TEXTURE_SRGB_DECODE_EXT is SKIP_DECODE_EXT, which
+            // filters the stored values as for any other format
+            // (EXT_texture_sRGB_decode, issue 10).
+            const bool linearSRGBFilter =
+                isSRGBTextureFormat(chainBase.desc.internalFormat) &&
+                object.params.srgbDecode != GL_SKIP_DECODE_EXT;
             GLTextureImageLevel previousLevel = chainBase;
             for (GLint levelIndex = baseLevelIndex + 1;
                  levelIndex <= finalLevel;
@@ -20128,24 +20221,53 @@ struct GLContext::Impl {
                           generated.desc.width,
                           generatedRows,
                           generatedSlices)
-                    : downsampleRGBA8(
-                          previousLevel.rgba8,
-                          previousLevel.desc.width,
-                          previousRows,
-                          previousSlices,
-                          generated.desc.width,
-                          generatedRows,
-                          generatedSlices);
+                    : (linearSRGBFilter
+                           ? downsampleSRGBBytes(
+                                 previousLevel.rgba8,
+                                 4u,
+                                 3u,
+                                 previousLevel.desc.width,
+                                 previousRows,
+                                 previousSlices,
+                                 generated.desc.width,
+                                 generatedRows,
+                                 generatedSlices)
+                           : downsampleRGBA8(
+                                 previousLevel.rgba8,
+                                 previousLevel.desc.width,
+                                 previousRows,
+                                 previousSlices,
+                                 generated.desc.width,
+                                 generatedRows,
+                                 generatedSlices));
                 if (hasNativeBase && nativeFmt.channels > 0) {
-                    generated.nativeData = downsampleNative(
-                        previousLevel.nativeData,
-                        previousLevel.desc.width,
-                        previousRows,
-                        previousSlices,
-                        generated.desc.width,
-                        generatedRows,
-                        generatedSlices,
-                        nativeFmt);
+                    // The native texels of an sRGB format are 8-bit
+                    // normalized components, the first three (one or two
+                    // in the one- and two-component formats) encoded.
+                    generated.nativeData =
+                        (linearSRGBFilter &&
+                         nativeFmt.kind == NativeDownsampleFormat::UNorm &&
+                         nativeFmt.channelBytes == 1)
+                            ? downsampleSRGBBytes(
+                                  previousLevel.nativeData,
+                                  static_cast<std::size_t>(nativeFmt.channels),
+                                  std::min<std::size_t>(
+                                      static_cast<std::size_t>(nativeFmt.channels), 3u),
+                                  previousLevel.desc.width,
+                                  previousRows,
+                                  previousSlices,
+                                  generated.desc.width,
+                                  generatedRows,
+                                  generatedSlices)
+                            : downsampleNative(
+                                  previousLevel.nativeData,
+                                  previousLevel.desc.width,
+                                  previousRows,
+                                  previousSlices,
+                                  generated.desc.width,
+                                  generatedRows,
+                                  generatedSlices,
+                                  nativeFmt);
                     generated.nativeBpp = chainBase.nativeBpp;
                     if (useGenerationInternalFormat &&
                         generationClassBytes > 0u &&
