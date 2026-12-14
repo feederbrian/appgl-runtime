@@ -491,6 +491,17 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         pushError(GL_INVALID_ENUM);
         return false;
     }
+    // GL 4.6 compatibility section 21.4: while a display list is compiled
+    // the command is placed in it, the elements it transfers read now, as
+    // DrawElements is (DrawRangeElements and the multi-draw command reach
+    // this function too); in COMPILE mode it is not executed. The recorded
+    // draw keeps no base vertex, so a command whose base vertex is not zero
+    // is executed as before.
+    if (basevertex == 0 &&
+        recordDisplayListClientArrayDraw(mode, 0, count, indices, type,
+                                         "glDrawElementsBaseVertex")) {
+        return true;
+    }
     if (!impl_->state->validateForDraw()) {
         pushError(GL_INVALID_OPERATION);
         return false;
