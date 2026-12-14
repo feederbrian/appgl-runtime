@@ -6789,6 +6789,9 @@ void APIENTRY glActiveTexture(GLenum texture) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [texture] { glActiveTexture(texture); })) {
+        return;
+    }
     if (texture < GL_TEXTURE0 || texture >= GL_TEXTURE0 + kPhaseAMaxTextureUnits) {
         recordValidationError(context, "glActiveTexture", GL_INVALID_ENUM, "texture unit exceeds Phase A limit");
         return;
@@ -6834,6 +6837,9 @@ GLboolean APIENTRY glIsTexture(GLuint texture) {
 void APIENTRY glBindTexture(GLenum target, GLuint texture) {
     auto* context = requireCurrentContext("glBindTexture");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [target, texture] { glBindTexture(target, texture); })) {
         return;
     }
     if (!isValidTextureTarget(target)) {
@@ -7085,6 +7091,16 @@ void APIENTRY glTexParameteriv(GLenum target, GLenum pname, const GLint* params)
     if (context == nullptr) {
         return;
     }
+    // TEXTURE_BORDER_COLOR and TEXTURE_SWIZZLE_RGBA hold four values, the
+    // other names one; the scalar form reaches this one.
+    if (params != nullptr && context->displayListCompiling()) {
+        const bool four = pname == GL_TEXTURE_BORDER_COLOR || pname == GL_TEXTURE_SWIZZLE_RGBA;
+        const GLint values[4] = {params[0], four ? params[1] : params[0],
+                                 four ? params[2] : params[0], four ? params[3] : params[0]};
+        if (placeCommandInList(context, [target, pname, values] { glTexParameteriv(target, pname, values); })) {
+            return;
+        }
+    }
     if (!isValidTargetForGetTexParameter(target) || !isValidTextureParameterPname(pname)) {
         recordValidationError(context, "glTexParameteriv", GL_INVALID_ENUM, "target or pname is invalid");
         return;
@@ -7114,6 +7130,16 @@ void APIENTRY glTexParameterfv(GLenum target, GLenum pname, const GLfloat* param
     auto* context = requireCurrentContext("glTexParameterfv");
     if (context == nullptr) {
         return;
+    }
+    // TEXTURE_BORDER_COLOR and TEXTURE_SWIZZLE_RGBA hold four values, the
+    // other names one; the scalar form reaches this one.
+    if (params != nullptr && context->displayListCompiling()) {
+        const bool four = pname == GL_TEXTURE_BORDER_COLOR || pname == GL_TEXTURE_SWIZZLE_RGBA;
+        const GLfloat values[4] = {params[0], four ? params[1] : params[0],
+                                 four ? params[2] : params[0], four ? params[3] : params[0]};
+        if (placeCommandInList(context, [target, pname, values] { glTexParameterfv(target, pname, values); })) {
+            return;
+        }
     }
     if (!isValidTargetForGetTexParameter(target) || !isValidTextureParameterPname(pname)) {
         recordValidationError(context, "glTexParameterfv", GL_INVALID_ENUM, "target or pname is invalid");

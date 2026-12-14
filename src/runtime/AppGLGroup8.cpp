@@ -1294,6 +1294,7 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
 static void APIENTRY glCopyTexImage1D(GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
+    if (placeCommandInList(context, [target, level, internalformat, x, y, width, border] { glCopyTexImage1D(target, level, internalformat, x, y, width, border); })) return;
     (void)context->copyTexImage1D(target, level, internalformat,
                                   x, y, width, border);
 }
@@ -1301,6 +1302,7 @@ static void APIENTRY glCopyTexImage1D(GLenum target, GLint level, GLenum interna
 static void APIENTRY glCopyTexImage2D(GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
+    if (placeCommandInList(context, [target, level, internalformat, x, y, width, height, border] { glCopyTexImage2D(target, level, internalformat, x, y, width, height, border); })) return;
     if (!context->copyTexImage2D(target, level, internalformat, x, y,
                                  width, height, border)) {
         return;
@@ -1310,12 +1312,14 @@ static void APIENTRY glCopyTexImage2D(GLenum target, GLint level, GLenum interna
 static void APIENTRY glCopyTexSubImage1D(GLenum target, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
+    if (placeCommandInList(context, [target, level, xoffset, x, y, width] { glCopyTexSubImage1D(target, level, xoffset, x, y, width); })) return;
     (void)context->copyTexSubImage1D(target, level, xoffset, x, y, width);
 }
 
 static void APIENTRY glCopyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
+    if (placeCommandInList(context, [target, level, xoffset, yoffset, x, y, width, height] { glCopyTexSubImage2D(target, level, xoffset, yoffset, x, y, width, height); })) return;
     (void)context->copyTexSubImage2D(target, level, xoffset, yoffset,
                                      x, y, width, height);
 }
@@ -1334,6 +1338,7 @@ static void APIENTRY glDrawRangeElements(GLenum mode, GLuint start, GLuint end, 
 static void APIENTRY glCopyTexSubImage3D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLint x, GLint y, GLsizei width, GLsizei height) {
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return;
+    if (placeCommandInList(ctx, [target, level, xoffset, yoffset, zoffset, x, y, width, height] { glCopyTexSubImage3D(target, level, xoffset, yoffset, zoffset, x, y, width, height); })) return;
     (void)ctx->copyTexSubImage3D(target, level,
                                  xoffset, yoffset, zoffset,
                                  x, y, width, height);
