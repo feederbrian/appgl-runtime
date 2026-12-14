@@ -1107,6 +1107,15 @@ extern "C" void APIENTRY glListBase(GLuint base) {
     if (ctx == nullptr) {
         return;
     }
+    // GL 4.6 compatibility section 21.4: ListBase is placed in a display
+    // list under construction (section 21.4.1 does not name it); in
+    // COMPILE mode the base changes when the list is called.
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([base](appgl::GLContext& replayContext) {
+            replayContext.listBaseCompat(base);
+        })) {
+        return;
+    }
     ctx->listBaseCompat(base);
 }
 
@@ -1515,9 +1524,18 @@ extern "C" GLint APIENTRY glRenderMode(GLenum mode) {
     return ctx->renderModeCompat(mode);
 }
 
+// GL 4.6 compatibility section 21.4: the name stack commands are placed in
+// a display list under construction; in COMPILE mode the stack changes
+// when the list is called.
 extern "C" void APIENTRY glInitNames(void) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {
+        return;
+    }
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([](appgl::GLContext& replayContext) {
+            replayContext.initNamesCompat();
+        })) {
         return;
     }
     ctx->initNamesCompat();
@@ -1528,6 +1546,12 @@ extern "C" void APIENTRY glPushName(GLuint name) {
     if (ctx == nullptr) {
         return;
     }
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([name](appgl::GLContext& replayContext) {
+            replayContext.pushNameCompat(name);
+        })) {
+        return;
+    }
     ctx->pushNameCompat(name);
 }
 
@@ -1536,12 +1560,24 @@ extern "C" void APIENTRY glPopName(void) {
     if (ctx == nullptr) {
         return;
     }
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([](appgl::GLContext& replayContext) {
+            replayContext.popNameCompat();
+        })) {
+        return;
+    }
     ctx->popNameCompat();
 }
 
 extern "C" void APIENTRY glLoadName(GLuint name) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {
+        return;
+    }
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([name](appgl::GLContext& replayContext) {
+            replayContext.loadNameCompat(name);
+        })) {
         return;
     }
     ctx->loadNameCompat(name);
