@@ -4825,8 +4825,17 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                     ? clientSnapshot.vertexBytes.data() : vbo->shadowBytes.data();
                 const std::size_t vertexByteCount = useClientSnapshot
                     ? clientSnapshot.vertexBytes.size() : vbo->shadowBytes.size();
+                // An instanced array that is the object's first enabled array
+                // leaves the record of the layout by divisors with no
+                // per-vertex attribute: it is read at the element its divisor
+                // and the base instance give, so the record is not moved to
+                // the draw's first vertex.
+                const bool recordHoldsNoPerVertexAttribute =
+                    vaoLayout.hasEnabledAttributes &&
+                    vaoLayout.primaryAttributes.empty();
                 const bool canRebaseSingleArrayDraw =
                     !useClientSnapshot &&
+                    !recordHoldsNoPerVertexAttribute &&
                     instancecount == 1 &&
                     baseinstance == 0 &&
                     !programUsesDrawArrayVertexBaseBuiltins(
