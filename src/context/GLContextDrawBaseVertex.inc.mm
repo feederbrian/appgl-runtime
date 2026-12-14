@@ -653,11 +653,7 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
             currentProgramForLegacyDraw->gsPresent) {
             return false;
         }
-        const auto& vertexArray = impl_->legacyVertexArray;
-        if (!vertexArray.enabled ||
-            (vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
-            vertexArray.type != GL_FLOAT ||
-            vertexArray.size < 2 || vertexArray.size > 4) {
+        if (!appglLegacyVertexArrayReadable(impl_->legacyVertexArray)) {
             return false;
         }
         // An input whose generic array is enabled reads that array at any
@@ -1555,11 +1551,7 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
             currentProgramForLegacyDraw->gsPresent) {
             return false;
         }
-        const auto& vertexArray = impl_->legacyVertexArray;
-        if (!vertexArray.enabled ||
-            (vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
-            vertexArray.type != GL_FLOAT ||
-            vertexArray.size < 2 || vertexArray.size > 4) {
+        if (!appglLegacyVertexArrayReadable(impl_->legacyVertexArray)) {
             return false;
         }
         // An input whose generic array is enabled reads that array at any

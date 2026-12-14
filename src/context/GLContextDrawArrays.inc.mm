@@ -90,13 +90,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         return false;
     };
     auto legacyVertexArrayHasUsableSource = [&]() {
-        const auto& vertexArray = impl_->legacyVertexArray;
         return appglCompatProfileEnabled() &&
-            vertexArray.enabled &&
-            (vertexArray.pointer != nullptr || vertexArray.bufferName != 0) &&
-            vertexArray.type == GL_FLOAT &&
-            vertexArray.size >= 2 &&
-            vertexArray.size <= 4;
+            appglLegacyVertexArrayReadable(impl_->legacyVertexArray);
     };
     bool routeLegacyClientArrayThroughTranslatedProgram = false;
     // Set below for a program that reads the vertex array beside an enabled
@@ -976,12 +971,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             return nullptr;
         }
         const auto& legacyVertexArray = impl_->legacyVertexArray;
-        if (!legacyVertexArray.enabled ||
-            (legacyVertexArray.pointer == nullptr &&
-             legacyVertexArray.bufferName == 0) ||
-            legacyVertexArray.type != GL_FLOAT ||
-            legacyVertexArray.size < 2 ||
-            legacyVertexArray.size > 4) {
+        if (!appglLegacyVertexArrayReadable(legacyVertexArray)) {
             return nullptr;
         }
         impl_->objects->initializeVertexArray(out);
@@ -990,8 +980,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         }
         const std::size_t stride = legacyVertexArray.stride > 0
             ? static_cast<std::size_t>(legacyVertexArray.stride)
-            : static_cast<std::size_t>(legacyVertexArray.size) *
-                  sizeof(GLfloat);
+            : appglLegacyClientArrayElementSize(legacyVertexArray.type,
+                                                legacyVertexArray.size);
         GLVertexAttributeState& attr = out.attributes[0];
         attr.enabled = true;
         attr.size = legacyVertexArray.size;
@@ -1983,12 +1973,6 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 availableBytes = static_cast<std::size_t>(-1);
                 return true;
             };
-            auto legacyArrayElementFits = [](std::size_t offset,
-                                             std::size_t need,
-                                             std::size_t availableBytes) {
-                return offset <= availableBytes &&
-                    need <= availableBytes - offset;
-            };
             auto addFloatLayout = [](TranslatedDrawInfo& tdi,
                                      GLuint location,
                                      std::size_t offset,
@@ -2026,15 +2010,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             }
             if (appglCompatProfileEnabled() &&
                 programWantsLegacyVertex &&
-                legacyVertexArray.enabled &&
-                (legacyVertexArray.pointer != nullptr ||
-                 legacyVertexArray.bufferName != 0) &&
-                legacyVertexArray.type == GL_FLOAT &&
-                legacyVertexArray.size >= 2 &&
-                legacyVertexArray.size <= 4) {
+                appglLegacyVertexArrayReadable(legacyVertexArray)) {
                 const std::size_t legacyStride = legacyVertexArray.stride > 0
                     ? static_cast<std::size_t>(legacyVertexArray.stride)
-                    : static_cast<std::size_t>(legacyVertexArray.size) * sizeof(GLfloat);
+                    : appglLegacyClientArrayElementSize(legacyVertexArray.type,
+                                                        legacyVertexArray.size);
                 const std::size_t colorStride = legacyColorArray.stride > 0
                     ? static_cast<std::size_t>(legacyColorArray.stride)
                     : appglLegacyClientArrayElementSize(legacyColorArray.type,
@@ -2100,22 +2080,20 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         break;
                     }
                     const auto sourceIndex = static_cast<std::size_t>(logical);
-                    const std::size_t vertexOffset = sourceIndex * legacyStride;
-                    const std::size_t vertexNeed =
-                        static_cast<std::size_t>(legacyVertexArray.size) *
-                        sizeof(GLfloat);
-                    if (!legacyArrayElementFits(
-                            vertexOffset, vertexNeed, legacyAvailableBytes)) {
+                    // The position converted to floating point (table 10.4:
+                    // not normalized); z and w default to 0 and 1.
+                    static constexpr float kPositionDefaults[4] = {
+                        0.0f, 0.0f, 0.0f, 1.0f};
+                    LegacyTranslatedVertex v{};
+                    if (!appglLegacyClientArrayReadFloatVector(
+                            legacyBase, legacyAvailableBytes,
+                            static_cast<GLuint>(sourceIndex), legacyStride,
+                            legacyVertexArray.size, legacyVertexArray.type,
+                            /*normalizeIntegral=*/false, kPositionDefaults,
+                            v.position)) {
                         legacyRangeOk = false;
                         break;
                     }
-                    const auto* src = reinterpret_cast<const GLfloat*>(
-                        legacyBase + vertexOffset);
-                    LegacyTranslatedVertex v{};
-                    v.position[0] = src[0];
-                    v.position[1] = src[1];
-                    v.position[2] = legacyVertexArray.size >= 3 ? src[2] : 0.0f;
-                    v.position[3] = legacyVertexArray.size >= 4 ? src[3] : 1.0f;
                     // A component the array's size leaves out keeps the
                     // attribute's current value; an element outside its
                     // storage refuses the draw.
@@ -4306,10 +4284,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 !legacyProgram->transformFeedbackVaryingNames.empty()) {
                 return false;
             }
-            const auto& vertexArray = impl_->legacyVertexArray;
-            if ((vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
-                vertexArray.type != GL_FLOAT ||
-                vertexArray.size < 2 || vertexArray.size > 4) {
+            if (!appglLegacyVertexArrayReadable(impl_->legacyVertexArray)) {
                 return false;
             }
             // An input whose generic array is enabled reads that array at

@@ -114,6 +114,19 @@ bool appglLegacyClientArrayTypeConvertibleToFloat(GLenum type) {
         appglLegacyClientArrayComponentSize(type) != 0;
 }
 
+// GL 4.6 compatibility section 10.3.3 and table 10.4: VertexPointer takes
+// two to four values an element of SHORT, INT, HALF_FLOAT, FLOAT, DOUBLE or
+// a packed type, each converted to floating point. Whether the conventional
+// vertex array is one the program and copy routes can read: enabled, with
+// storage (a pointer or a buffer) and such a type and size.
+template <typename LegacyArray>
+static bool appglLegacyVertexArrayReadable(const LegacyArray& array) {
+    return array.enabled &&
+        (array.pointer != nullptr || array.bufferName != 0) &&
+        appglLegacyClientArrayTypeConvertibleToFloat(array.type) &&
+        array.size >= 2 && array.size <= 4;
+}
+
 template <typename T>
 T appglReadUnalignedScalar(const std::uint8_t* ptr) {
     T value{};

@@ -125,11 +125,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
             clientArrayProgram->gsPresent) {
             return false;
         }
-        const auto& vertexArray = impl_->legacyVertexArray;
-        if (!vertexArray.enabled ||
-            (vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
-            vertexArray.type != GL_FLOAT ||
-            vertexArray.size < 2 || vertexArray.size > 4) {
+        if (!appglLegacyVertexArrayReadable(impl_->legacyVertexArray)) {
             return false;
         }
         // An input whose generic array is enabled reads that array at any
@@ -929,18 +925,13 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         if (impl_->state->boundVertexArray() == 0 &&
             appglCompatProfileEnabled()) {
             const auto& legacyVertexArray = impl_->legacyVertexArray;
-            if (legacyVertexArray.enabled &&
-                (legacyVertexArray.pointer != nullptr ||
-                 legacyVertexArray.bufferName != 0) &&
-                legacyVertexArray.type == GL_FLOAT &&
-                legacyVertexArray.size >= 2 &&
-                legacyVertexArray.size <= 4) {
+            if (appglLegacyVertexArrayReadable(legacyVertexArray)) {
                 impl_->objects->initializeVertexArray(legacyClientVao);
                 if (!legacyClientVao.attributes.empty()) {
                     const std::size_t stride = legacyVertexArray.stride > 0
                         ? static_cast<std::size_t>(legacyVertexArray.stride)
-                        : static_cast<std::size_t>(legacyVertexArray.size) *
-                              sizeof(GLfloat);
+                        : appglLegacyClientArrayElementSize(
+                              legacyVertexArray.type, legacyVertexArray.size);
                     GLVertexAttributeState& attr = legacyClientVao.attributes[0];
                     attr.enabled = true;
                     attr.size = legacyVertexArray.size;

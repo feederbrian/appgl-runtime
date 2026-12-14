@@ -67897,10 +67897,7 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
     // Texture unit 0's coordinate array (GL 4.6 compatibility section
     // 10.7.4), not the array CLIENT_ACTIVE_TEXTURE selects.
     const auto& texCoordArray = legacyTexCoordArrays[0];
-    if (!vertexArray.enabled ||
-        (vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
-        vertexArray.type != GL_FLOAT || vertexArray.size < 2 ||
-        vertexArray.size > 4) {
+    if (!appglLegacyVertexArrayReadable(vertexArray)) {
         return false;
     }
 
@@ -67975,7 +67972,7 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
 
     const std::size_t vertexStride = vertexArray.stride > 0
         ? static_cast<std::size_t>(vertexArray.stride)
-        : static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat);
+        : appglLegacyClientArrayElementSize(vertexArray.type, vertexArray.size);
     const std::size_t colorStride = colorArrayUsable
         ? (colorArray.stride > 0
                ? static_cast<std::size_t>(colorArray.stride)
@@ -68029,9 +68026,17 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
             vertices.clear();
             return false;
         }
-        const GLfloat* position = elementPointer(
-            vertexBase, vertexAvailableBytes, sourceIndex, vertexStride,
-            static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat));
+        // The position converted to floating point (table 10.4: not
+        // normalized); z and w default to 0 and 1.
+        static constexpr float kPositionDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        float position[4];
+        const bool positionRead =
+            sourceIndex <= std::numeric_limits<GLuint>::max() &&
+            appglLegacyClientArrayReadFloatVector(
+                vertexBase, vertexAvailableBytes,
+                static_cast<GLuint>(sourceIndex), vertexStride,
+                vertexArray.size, vertexArray.type,
+                /*normalizeIntegral=*/false, kPositionDefaults, position);
         const GLfloat* color = colorArrayUsable
             ? elementPointer(
                   colorBase, colorAvailableBytes, sourceIndex, colorStride,
@@ -68049,7 +68054,7 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
                   static_cast<std::size_t>(texCoordArray.size) *
                       sizeof(GLfloat))
             : nullptr;
-        if (position == nullptr || (colorArrayUsable && color == nullptr) ||
+        if (!positionRead || (colorArrayUsable && color == nullptr) ||
             (secondaryColorArrayUsable && secondaryColor == nullptr) ||
             (texCoordArrayUsable && texCoord == nullptr)) {
             vertices.clear();
@@ -68057,10 +68062,7 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
         }
 
         LegacyCompatClientVertex& out = vertices[i];
-        out.position[0] = position[0];
-        out.position[1] = position[1];
-        out.position[2] = vertexArray.size >= 3 ? position[2] : 0.0f;
-        out.position[3] = vertexArray.size >= 4 ? position[3] : 1.0f;
+        std::memcpy(out.position, position, sizeof(out.position));
         std::memcpy(out.color, immediate.currentColor, sizeof(out.color));
         if (color != nullptr) {
             out.color[0] = color[0];
@@ -68978,10 +68980,7 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
     // Texture unit 0's coordinate array (GL 4.6 compatibility section
     // 10.7.4), not the array CLIENT_ACTIVE_TEXTURE selects.
     const auto& texCoordArray = legacyTexCoordArrays[0];
-    if (!vertexArray.enabled ||
-        (vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
-        vertexArray.type != GL_FLOAT ||
-        vertexArray.size < 2 || vertexArray.size > 4) {
+    if (!appglLegacyVertexArrayReadable(vertexArray)) {
         return false;
     }
 
@@ -69069,26 +69068,9 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         availableBytes = std::numeric_limits<std::size_t>::max();
         return true;
     };
-    auto elementPointer = [](const std::uint8_t* base,
-                             std::size_t availableBytes,
-                             GLuint sourceIndex,
-                             std::size_t stride,
-                             std::size_t need) -> const GLfloat* {
-        if (stride != 0 &&
-            static_cast<std::size_t>(sourceIndex) >
-                std::numeric_limits<std::size_t>::max() / stride) {
-            return nullptr;
-        }
-        const std::size_t offset = static_cast<std::size_t>(sourceIndex) * stride;
-        if (offset > availableBytes || need > availableBytes - offset) {
-            return nullptr;
-        }
-        return reinterpret_cast<const GLfloat*>(base + offset);
-    };
-
     const std::size_t vertexStride = vertexArray.stride > 0
         ? static_cast<std::size_t>(vertexArray.stride)
-        : static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat);
+        : appglLegacyClientArrayElementSize(vertexArray.type, vertexArray.size);
     const std::size_t colorStride = colorArray.stride > 0
         ? static_cast<std::size_t>(colorArray.stride)
         : appglLegacyClientArrayElementSize(colorArray.type, colorArray.size);
@@ -69135,17 +69117,17 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         if (populated[sourceIndex] != 0) {
             continue;
         }
-        const GLfloat* vp = elementPointer(
-            vertexBase, vertexAvailableBytes, sourceIndex, vertexStride,
-            static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat));
-        if (vp == nullptr) {
+        LegacyTranslatedClientVertex& vertex = vertices[sourceIndex];
+        // The position converted to floating point (table 10.4: not
+        // normalized); z and w default to 0 and 1.
+        static constexpr float kPositionDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        if (!appglLegacyClientArrayReadFloatVector(
+                vertexBase, vertexAvailableBytes, sourceIndex, vertexStride,
+                vertexArray.size, vertexArray.type,
+                /*normalizeIntegral=*/false, kPositionDefaults,
+                vertex.position)) {
             return false;
         }
-        LegacyTranslatedClientVertex& vertex = vertices[sourceIndex];
-        vertex.position[0] = vp[0];
-        vertex.position[1] = vp[1];
-        vertex.position[2] = vertexArray.size >= 3 ? vp[2] : 0.0f;
-        vertex.position[3] = vertexArray.size >= 4 ? vp[3] : 1.0f;
         // A component the array's size leaves out keeps the attribute's
         // current value; an element outside its storage refuses the draw.
         std::memcpy(vertex.color, immediate.currentColor, sizeof(vertex.color));
@@ -73177,15 +73159,13 @@ bool GLContext::Impl::tryFillRectangleVertexReplay(GLenum mode,
         : (appglCompatProfileEnabled() ? currentVertexArrayOrDefault() : nullptr);
     GLVertexArrayObject legacyClientVao;
     if (vaoName == 0 && appglCompatProfileEnabled() &&
-        legacyVertexArray.enabled &&
-        (legacyVertexArray.pointer != nullptr || legacyVertexArray.bufferName != 0) &&
-        legacyVertexArray.type == GL_FLOAT &&
-        legacyVertexArray.size >= 2 && legacyVertexArray.size <= 4) {
+        appglLegacyVertexArrayReadable(legacyVertexArray)) {
         objects->initializeVertexArray(legacyClientVao);
         if (!legacyClientVao.attributes.empty()) {
             const std::size_t stride = legacyVertexArray.stride > 0
                 ? static_cast<std::size_t>(legacyVertexArray.stride)
-                : static_cast<std::size_t>(legacyVertexArray.size) * sizeof(GLfloat);
+                : appglLegacyClientArrayElementSize(legacyVertexArray.type,
+                                                    legacyVertexArray.size);
             GLVertexAttributeState& attr = legacyClientVao.attributes[0];
             attr.enabled = true;
             attr.size = legacyVertexArray.size;
