@@ -27458,6 +27458,9 @@ struct GLContext::Impl {
             auto stageHasWrite = [&](const ShaderReflection* reflection) -> bool {
                 if (reflection == nullptr) return false;
                 for (const auto& ssbo : reflection->storageBuffers) {
+                    // A block the stage never uses is not bound (below) and
+                    // does not make its binding point a written one.
+                    if (!ssbo.active) continue;
                     GLuint effectiveBinding = ssbo.glBinding;
                     for (const auto& rb : program.resourceStorageBlocks) {
                         if (rb.name == ssbo.name && rb.location >= 0) {
@@ -27499,6 +27502,15 @@ struct GLContext::Impl {
                                 bool isVertex, bool isFragment) {
             if (reflection == nullptr) return;
             for (const auto& ssbo : reflection->storageBuffers) {
+                // A block the stage declares but never uses has no place in
+                // the stage's translated function: it is neither a buffer
+                // argument nor a member of the argument buffer, whose
+                // members are the used blocks only. Binding a buffer for it
+                // would set an argument buffer index that the buffer does
+                // not hold and so overwrite a used block's buffer. Its
+                // binding point is not read by the stage (GL 4.6 section
+                // 7.8), so nothing is bound for it.
+                if (!ssbo.active) continue;
                 // Resolve the effective GL binding: the shader's
                 // layout(binding=N) value UNLESS glShaderStorageBlockBinding
                 // has remapped it. resourceStorageBlocks holds the
