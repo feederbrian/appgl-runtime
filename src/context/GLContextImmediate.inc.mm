@@ -13196,9 +13196,16 @@ void GLContext::callListCompat(GLuint list) {
                     !impl_->displayListDrawSourcesUnchanged(
                         *command.drawCapture, 0, command.count, indexPtr,
                         command.enumValue2,
-                        /*indicesKeptByList=*/!command.drawIndices.empty())) {
+                        /*indicesKeptByList=*/!command.drawIndices.empty(),
+                        command.baseVertex)) {
                     impl_->drawDisplayListCapture(command.enumValue,
                                                   *command.drawCapture);
+                    break;
+                }
+                if (command.baseVertex != 0) {
+                    drawElementsBaseVertex(command.enumValue, command.count,
+                                           command.enumValue2, indexPtr,
+                                           command.baseVertex, 0);
                     break;
                 }
                 drawElements(command.enumValue, command.count,
@@ -13993,7 +14000,8 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                                                  GLsizei count,
                                                  const void* indices,
                                                  GLenum indexType,
-                                                 const char* debugLabel) {
+                                                 const char* debugLabel,
+                                                 GLint baseVertex) {
     if (!impl_->displayLists.compiling || impl_->displayLists.replaying) {
         return false;
     }
@@ -14192,6 +14200,20 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                         captureSegmentEnds.push_back(command.drawVertices.size());
                         continue;
                     }
+                    // Section 10.4: the element transferred is the index
+                    // plus the base vertex, added after the restart
+                    // comparison (section 10.3.6).
+                    if (baseVertex != 0) {
+                        const std::int64_t based =
+                            static_cast<std::int64_t>(srcIndex) + baseVertex;
+                        if (based < 0 ||
+                            based > static_cast<std::int64_t>(
+                                        std::numeric_limits<GLuint>::max())) {
+                            captureOk = false;
+                            break;
+                        }
+                        srcIndex = static_cast<GLuint>(based);
+                    }
                     Impl::ImmediateModeVertex v{};
                     captureOk = impl_->readLegacyArrayElement(
                         vertexArray, srcIndex, vertexArray.size, false, v.position);
@@ -14280,6 +14302,7 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
         replayCommand.enumValue2 = indexType;
         replayCommand.first = first;
         replayCommand.count = count;
+        replayCommand.baseVertex = baseVertex;
 
         if (indexType != 0) {
             std::size_t indexSize = 0;
@@ -14328,7 +14351,7 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                 impl_->captureDisplayListDraw(first, count, indices, indexType,
                                               /*readClientArrays=*/true,
                                               /*readClientIndices=*/true,
-                                              *capture) &&
+                                              *capture, baseVertex) &&
                 !capture->arrays.empty();
             if (std::getenv("APPGL_TRACE_DISPLAY_LISTS") != nullptr) {
                 std::fprintf(stderr,

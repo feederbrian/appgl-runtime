@@ -47787,16 +47787,21 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
     bool readLegacyArrayElement(const LegacyClientArray& array, GLuint element,
                                 GLint componentCount, bool normalize,
                                 float out[4]);
+    // `baseVertex` is added to each element index read (section 10.4),
+    // after the index is compared with the primitive restart index (section
+    // 10.3.6).
     bool captureDisplayListDraw(GLint first, GLsizei count,
                                 const void* indices, GLenum indexType,
                                 bool readClientArrays, bool readClientIndices,
-                                DisplayListDrawCapture& out);
+                                DisplayListDrawCapture& out,
+                                GLint baseVertex = 0);
     // Whether the arrays a compiled command finds when its list is called
     // would transfer exactly the elements it kept.
     bool displayListDrawSourcesUnchanged(const DisplayListDrawCapture& capture,
                                          GLint first, GLsizei count,
                                          const void* indices, GLenum indexType,
-                                         bool indicesKeptByList);
+                                         bool indicesKeptByList,
+                                         GLint baseVertex = 0);
     // Draws the elements a compiled command kept.
     void drawDisplayListCapture(GLenum mode,
                                 const DisplayListDrawCapture& capture);
@@ -47864,6 +47869,8 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         GLsizei width = 0;
         GLsizei height = 0;
         GLint first = 0;
+        // A DrawElementsCall of a BaseVertex command: its base vertex.
+        GLint baseVertex = 0;
         GLint location = 0;
         GLint rows = 0;
         GLint cols = 0;
@@ -63358,7 +63365,8 @@ bool GLContext::Impl::captureDisplayListDraw(GLint first,
                                              GLenum indexType,
                                              bool readClientArrays,
                                              bool readClientIndices,
-                                             DisplayListDrawCapture& out)
+                                             DisplayListDrawCapture& out,
+                                             GLint baseVertex)
 {
     out = DisplayListDrawCapture{};
     if (!appglCompatProfileEnabled() || objects == nullptr ||
@@ -63495,7 +63503,15 @@ bool GLContext::Impl::captureDisplayListDraw(GLint first,
                 out.primitiveEnds.push_back(elements.size());
                 continue;
             }
-            elements.push_back(element);
+            // Section 10.4: the element transferred is the index plus the
+            // base vertex; one outside the arrays cannot be read.
+            const std::int64_t based =
+                static_cast<std::int64_t>(element) + baseVertex;
+            if (based < 0 ||
+                based > static_cast<std::int64_t>(std::numeric_limits<GLuint>::max())) {
+                return false;
+            }
+            elements.push_back(static_cast<GLuint>(based));
         }
     }
     if (elements.empty()) {
@@ -63595,7 +63611,8 @@ bool GLContext::Impl::displayListDrawSourcesUnchanged(
     GLsizei count,
     const void* indices,
     GLenum indexType,
-    bool indicesKeptByList)
+    bool indicesKeptByList,
+    GLint baseVertex)
 {
     // Client memory is read when the list is compiled and never again: the
     // list holds the only copy the GL may rely on.
@@ -63606,7 +63623,7 @@ bool GLContext::Impl::displayListDrawSourcesUnchanged(
     if (!captureDisplayListDraw(first, count, indices, indexType,
                                 /*readClientArrays=*/false,
                                 /*readClientIndices=*/indicesKeptByList,
-                                live) ||
+                                live, baseVertex) ||
         live.vertexCount != capture.vertexCount ||
         live.primitiveEnds != capture.primitiveEnds ||
         live.arrays.size() != capture.arrays.size()) {

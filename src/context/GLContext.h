@@ -1076,7 +1076,9 @@ public:
     bool recordDisplayListCallback(std::function<void(GLContext&)> callback,
                                    bool vertexData = false);
     bool displayListCompiling() const;
-    bool recordDisplayListClientArrayDraw(GLenum mode, GLint first, GLsizei count, const void* indices, GLenum indexType, const char* debugLabel);
+    // baseVertex: added to each element index read (an element draw of the
+    // BaseVertex commands); the primitive restart index is compared first.
+    bool recordDisplayListClientArrayDraw(GLenum mode, GLint first, GLsizei count, const void* indices, GLenum indexType, const char* debugLabel, GLint baseVertex = 0);
     bool recordDisplayListUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint program);
     bool recordDisplayListUniformBlockBinding(GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding);
     bool rejectDisplayListCompileIndirectDraw(const char* debugLabel);
