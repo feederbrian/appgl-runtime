@@ -298,6 +298,67 @@ float appglClipControlWindowY(GLenum clipOrigin,
         normalizedY * static_cast<float>(viewportHeight);
 }
 
+// GL 4.6 compatibility section 14.6.1, equation 14.8: whether a polygon of
+// `count` vertices is front-facing. The sign of its area in window
+// coordinates decides, reversed under FrontFace(CW); a polygon whose area
+// is not positive is back-facing. The viewport transformation scales x and
+// y by the viewport's positive width and height, and under the upper-left
+// clip origin y is negated twice (the y_d of section 13.7 and the f of
+// equation 14.8), so the sign is that of the area of the normalized device
+// coordinates x_c / w_c, y_c / w_c. `clipMatrix` takes a vertex's
+// coordinates (`positionAt(i)`, four floats) to its clip coordinates. A
+// polygon with a vertex at w_c <= 0 is drawn only where it lies in front of
+// the eye (section 13.7): the orientation of that part is the sign of the
+// determinants of its fan's triangles in (x_c, y_c, w_c), which equal the
+// area above times w_c of each vertex where every w_c is positive.
+template <typename PositionAt>
+bool appglPolygonFrontFacing(const Matrix4& clipMatrix,
+                             GLenum frontFace,
+                             std::size_t count,
+                             PositionAt positionAt) {
+    if (count < 3) {
+        return false;
+    }
+    auto clipAt = [&](std::size_t index) {
+        const float* p = positionAt(index);
+        static constexpr int kRows[3] = {0, 1, 3};
+        std::array<double, 3> clip{};
+        for (int k = 0; k < 3; ++k) {
+            const int row = kRows[k];
+            clip[static_cast<std::size_t>(k)] =
+                static_cast<double>(clipMatrix.m[0 * 4 + row]) * p[0] +
+                static_cast<double>(clipMatrix.m[1 * 4 + row]) * p[1] +
+                static_cast<double>(clipMatrix.m[2 * 4 + row]) * p[2] +
+                static_cast<double>(clipMatrix.m[3 * 4 + row]) * p[3];
+        }
+        return clip;
+    };
+    const std::array<double, 3> first = clipAt(0);
+    std::array<double, 3> previous = first;
+    bool inFrontOfEye = first[2] > 0.0;
+    double deviceArea = 0.0;
+    double fanDeterminant = 0.0;
+    for (std::size_t i = 1; i <= count; ++i) {
+        const std::array<double, 3> current = i < count ? clipAt(i) : first;
+        if (!(current[2] > 0.0)) {
+            inFrontOfEye = false;
+        }
+        if (inFrontOfEye) {
+            deviceArea += (previous[0] / previous[2]) * (current[1] / current[2]) -
+                          (current[0] / current[2]) * (previous[1] / previous[2]);
+        }
+        if (i >= 2 && i < count) {
+            fanDeterminant +=
+                first[0] * (previous[1] * current[2] - previous[2] * current[1]) -
+                first[1] * (previous[0] * current[2] - previous[2] * current[0]) +
+                first[2] * (previous[0] * current[1] - previous[1] * current[0]);
+        }
+        previous = current;
+    }
+    const double area = inFrontOfEye ? deviceArea : fanDeterminant;
+    return frontFace == GL_CW ? area < 0.0 : area > 0.0;
+}
+
 bool appglImmediateTextureFormatIsDepth(GLenum internalFormat) {
     switch (internalFormat) {
         case GL_DEPTH_COMPONENT:
@@ -9106,17 +9167,14 @@ void GLContext::endImmediate() {
         appendExpandedLightingSource(b, provoking);
     };
     const auto& rasterStateForPolygonMode = impl_->state->rasterState();
+    // Section 14.6.1: a polygon's facing, from the window coordinates of
+    // its vertices (object coordinates, which clipMvp takes to clip
+    // coordinates).
     auto polygonIsFrontFacing = [&](const Impl::ImmediateModeVertex* verts,
                                     std::size_t count) {
-        double twiceArea = 0.0;
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto& a = verts[i];
-            const auto& b = verts[(i + 1) % count];
-            twiceArea += static_cast<double>(a.position[0]) * b.position[1] -
-                         static_cast<double>(b.position[0]) * a.position[1];
-        }
-        const bool ccw = twiceArea >= 0.0;
-        return rasterStateForPolygonMode.frontFace == GL_CW ? !ccw : ccw;
+        return appglPolygonFrontFacing(
+            clipMvp, rasterStateForPolygonMode.frontFace, count,
+            [&](std::size_t i) { return verts[i].position; });
     };
     // Only take the CPU line path when BOTH faces are in GL_LINE mode, so
     // the per-quad facing decision cannot disagree with the decomposition
@@ -14868,17 +14926,15 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         pointVertices.push_back(ta);
     };
     const auto& raster = impl_->state->rasterState();
+    // Section 14.6.1: a polygon's facing, from its vertices' window
+    // coordinates (the clip coordinates the draw below takes them to).
+    const Matrix4 facingClipMatrix = impl_->viewportSwizzledClipMatrix(
+        impl_->matrixState.modelViewProjection());
     auto polygonIsFrontFacing = [&](const Impl::ImmediateModeVertex* verts,
                                     std::size_t n) {
-        double twiceArea = 0.0;
-        for (std::size_t i = 0; i < n; ++i) {
-            const auto& a = verts[i];
-            const auto& b = verts[(i + 1) % n];
-            twiceArea += static_cast<double>(a.position[0]) * b.position[1] -
-                         static_cast<double>(b.position[0]) * a.position[1];
-        }
-        const bool ccw = twiceArea >= 0.0;
-        return raster.frontFace == GL_CW ? !ccw : ccw;
+        return appglPolygonFrontFacing(
+            facingClipMatrix, raster.frontFace, n,
+            [&](std::size_t i) { return verts[i].position; });
     };
     auto polygonFaceCulled = [&](bool frontFacing) {
         if (!impl_->state->isEnabled(GL_CULL_FACE)) {
