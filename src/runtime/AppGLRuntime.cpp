@@ -7470,6 +7470,9 @@ void APIENTRY glDrawBuffer(GLenum buffer) {
     if (context == nullptr) {
         return;
     }
+    if (placeCommandInList(context, [buffer] { glDrawBuffer(buffer); })) {
+        return;
+    }
     if (context->drawBuffer(buffer)) {
         markFramebufferFunction(FunctionId::glDrawBuffer, "Single draw-buffer state is tracked for default and user framebuffers.");
         Runtime::shared().recordBootstrapTrace("glDrawBuffer(" + std::to_string(buffer) + ")");
@@ -7480,6 +7483,19 @@ void APIENTRY glDrawBuffers(GLsizei n, const GLenum* buffers) {
     auto* context = requireCurrentContext("glDrawBuffers");
     if (context == nullptr) {
         return;
+    }
+    // The list keeps the n names the command reads (none when n is out of
+    // range: the call then generates the command's error).
+    if (context->displayListCompiling()) {
+        std::vector<GLenum> names;
+        if (buffers != nullptr && n > 0 && n <= static_cast<GLsizei>(kPhaseAMaxDrawBuffers)) {
+            names.assign(buffers, buffers + n);
+        }
+        if (placeCommandInList(context, [n, names] {
+                glDrawBuffers(n, names.empty() ? nullptr : names.data());
+            })) {
+            return;
+        }
     }
     if (n > static_cast<GLsizei>(kPhaseAMaxDrawBuffers)) {
         recordValidationError(context, "glDrawBuffers", GL_INVALID_VALUE, "draw-buffer count exceeds Phase A limit");
@@ -7494,6 +7510,9 @@ void APIENTRY glDrawBuffers(GLsizei n, const GLenum* buffers) {
 void APIENTRY glReadBuffer(GLenum buffer) {
     auto* context = requireCurrentContext("glReadBuffer");
     if (context == nullptr) {
+        return;
+    }
+    if (placeCommandInList(context, [buffer] { glReadBuffer(buffer); })) {
         return;
     }
     if (context->readBuffer(buffer)) {
