@@ -1403,9 +1403,19 @@ extern "C" void APIENTRY glGetMaterialiv(GLenum face, GLenum pname, GLint* param
 
 // ── Fixed-function fog state ────────────────────────────────────────
 
+// GL 4.6 compatibility section 21.4: Fog is placed in a display list under
+// construction; in COMPILE mode the fog state changes when the list is
+// called. Fogi and Fogiv reach these two forms, so each call is placed in
+// the list once.
 extern "C" void APIENTRY glFogf(GLenum pname, GLfloat param) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {
+        return;
+    }
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([pname, param](appgl::GLContext& replayContext) {
+            replayContext.setFogFloat(pname, param);
+        })) {
         return;
     }
     ctx->setFogFloat(pname, param);
@@ -1418,6 +1428,20 @@ extern "C" void APIENTRY glFogfv(GLenum pname, const GLfloat* params) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {
         return;
+    }
+    // FOG_COLOR holds four values, the other names one.
+    if (ctx->displayListCompiling()) {
+        GLfloat values[4] = {params[0], 0.0f, 0.0f, 0.0f};
+        if (pname == GL_FOG_COLOR) {
+            values[1] = params[1];
+            values[2] = params[2];
+            values[3] = params[3];
+        }
+        if (ctx->recordDisplayListCallback([pname, values](appgl::GLContext& replayContext) {
+                replayContext.setFogFloatVector(pname, values);
+            })) {
+            return;
+        }
     }
     ctx->setFogFloatVector(pname, params);
 }
