@@ -44261,6 +44261,20 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
     GLProgramObject* ensurePipelineTessSynthesizedProgram(
         GLProgramPipelineObject& ppo);
 
+    // GL 4.6 sections 7.4 and 11.2: with no program current, every drawing
+    // command runs the tessellation stages of the bound program pipeline.
+    // Returns the program that carries them for a draw: the program
+    // synthesized from the pipeline's stage programs
+    // (ensurePipelineTessSynthesizedProgram), else the program of its
+    // evaluation stage; nullptr while a program is current, with no
+    // pipeline bound, or when the pipeline has neither. outProgramName is
+    // the returned program's name, 0 for the synthesized one.
+    // outPipelineHasEmulatedGeometry tells whether the pipeline's geometry
+    // stage runs on the CPU interpreter, whose route runs the tessellation
+    // stages with it (resolvePipelineEmulationProgram).
+    GLProgramObject* resolvePipelineTessellationProgram(
+        GLuint& outProgramName, bool& outPipelineHasEmulatedGeometry);
+
     // Phase 3B.5 [metal-tess-TF]: after the Metal tess encoder runs the
     // TES-as-compute dispatch, walk the resulting per-vertex output
     // bytes and deposit them into the bound GL_TRANSFORM_FEEDBACK_BUFFER
@@ -65210,6 +65224,38 @@ GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(
 
     ppo.syntheticTessProgram = std::move(synth);
     return ppo.syntheticTessProgram.get();
+}
+
+GLProgramObject* GLContext::Impl::resolvePipelineTessellationProgram(
+    GLuint& outProgramName, bool& outPipelineHasEmulatedGeometry) {
+    outProgramName = 0;
+    outPipelineHasEmulatedGeometry = false;
+    if (state->currentProgram() != 0) {
+        return nullptr;
+    }
+    const GLuint ppoId = state->currentProgramPipeline();
+    if (ppoId == 0) {
+        return nullptr;
+    }
+    GLProgramPipelineObject* ppo = objects->programPipelines().get(ppoId);
+    if (ppo == nullptr) {
+        return nullptr;
+    }
+    if (ppo->geometryProgram != 0) {
+        if (GLProgramObject* gs = objects->programs().get(ppo->geometryProgram)) {
+            outPipelineHasEmulatedGeometry = gs->geometryEmulated;
+        }
+    }
+    if (GLProgramObject* synth = ensurePipelineTessSynthesizedProgram(*ppo)) {
+        return synth;  // synthetic: no GL program name
+    }
+    if (ppo->tessEvalProgram != 0) {
+        if (GLProgramObject* tes = objects->programs().get(ppo->tessEvalProgram)) {
+            outProgramName = ppo->tessEvalProgram;
+            return tes;
+        }
+    }
+    return nullptr;
 }
 
 static bool mslWritesRenderTargetArrayIndex(const std::string* msl) {

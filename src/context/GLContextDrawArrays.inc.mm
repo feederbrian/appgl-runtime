@@ -646,29 +646,13 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     GLProgramObject* tessProgram = program;
     GLuint tessProgramName = programName;
     bool pipelineHasEmulatedGeometry = false;
-    if (impl_->state->currentProgram() == 0) {
-        const GLuint ppoId = impl_->state->currentProgramPipeline();
-        if (ppoId != 0) {
-            if (GLProgramPipelineObject* ppo =
-                    impl_->objects->programPipelines().get(ppoId)) {
-                if (ppo->geometryProgram != 0) {
-                    if (GLProgramObject* gs =
-                            impl_->objects->programs().get(ppo->geometryProgram)) {
-                        pipelineHasEmulatedGeometry = gs->geometryEmulated;
-                    }
-                }
-                if (GLProgramObject* synth =
-                        impl_->ensurePipelineTessSynthesizedProgram(*ppo)) {
-                    tessProgram = synth;
-                    tessProgramName = 0;  // synthetic — no GL program name
-                } else if (ppo->tessEvalProgram != 0) {
-                    if (GLProgramObject* tes =
-                            impl_->objects->programs().get(ppo->tessEvalProgram)) {
-                        tessProgram = tes;
-                        tessProgramName = ppo->tessEvalProgram;
-                    }
-                }
-            }
+    {
+        GLuint pipelineTessProgramName = 0;
+        if (GLProgramObject* pipelineTessProgram =
+                impl_->resolvePipelineTessellationProgram(
+                    pipelineTessProgramName, pipelineHasEmulatedGeometry)) {
+            tessProgram = pipelineTessProgram;
+            tessProgramName = pipelineTessProgramName;
         }
     }
     constexpr GLuint kLegacyTessClientBufferSentinel =
@@ -4363,11 +4347,30 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         }
     }
 
+    // GL 4.6 sections 7.4 and 11.2: with no program current, the bound
+    // program pipeline's tessellation stages run for this command as for
+    // glDrawArrays. The emulated route below takes the program that
+    // carries them (resolvePipelineTessellationProgram), unless the
+    // pipeline's geometry stage runs on the CPU interpreter, whose route
+    // further down runs them with it.
+    GLProgramObject* tessProgram = program;
+    GLuint tessProgramName = programName;
+    {
+        bool pipelineHasEmulatedGeometry = false;
+        GLuint pipelineTessProgramName = 0;
+        GLProgramObject* pipelineTessProgram =
+            impl_->resolvePipelineTessellationProgram(
+                pipelineTessProgramName, pipelineHasEmulatedGeometry);
+        if (pipelineTessProgram != nullptr && !pipelineHasEmulatedGeometry) {
+            tessProgram = pipelineTessProgram;
+            tessProgramName = pipelineTessProgramName;
+        }
+    }
     // Tessellation hook for instanced drawArrays. The emulator expands the
     // instances itself, stepping gl_InstanceID per patch.
-    if (program != nullptr &&
-        (program->tessellationEmulated || program->tessellationInterpreted) &&
-        !program->geometryEmulated && count > 0 && instancecount > 0) {
+    if (tessProgram != nullptr &&
+        (tessProgram->tessellationEmulated || tessProgram->tessellationInterpreted) &&
+        !tessProgram->geometryEmulated && count > 0 && instancecount > 0) {
         const GLuint vaoName = impl_->state->boundVertexArray();
         // A compatibility context draws from the default vertex array when
         // none is bound, the same fallback drawArrays takes.
@@ -4391,35 +4394,35 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                     }
                 }
                 if (pushSynthesizedMatrixUniforms(
-                        *program, impl_->matrixState,
+                        *tessProgram, impl_->matrixState,
                         impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
                         impl_->vertexColorClampActive(),
                         0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
                         &impl_->clipPlanes, emulClipMask)) {
-                    program->markUniformsDirty();
+                    tessProgram->markUniformsDirty();
                 }
             }
             appgl::SampledTextureMap vsSamMap, vsImgMap, tcsSamMap, tcsImgMap, tesSamMap, tesImgMap;
-            if (!program->vertexSpirv.empty()) {
+            if (!tessProgram->vertexSpirv.empty()) {
                 vsSamMap = impl_->buildSampledTextureMap(
-                    program->vertexSpirv, &program->vertexReflection, *program);
+                    tessProgram->vertexSpirv, &tessProgram->vertexReflection, *tessProgram);
                 vsImgMap = impl_->buildStorageImageMap(
-                    program->vertexSpirv, &program->vertexReflection, *program);
+                    tessProgram->vertexSpirv, &tessProgram->vertexReflection, *tessProgram);
             }
-            if (!program->tessControlSpirv.empty()) {
+            if (!tessProgram->tessControlSpirv.empty()) {
                 tcsSamMap = impl_->buildSampledTextureMap(
-                    program->tessControlSpirv, &program->tessControlReflection, *program);
+                    tessProgram->tessControlSpirv, &tessProgram->tessControlReflection, *tessProgram);
                 tcsImgMap = impl_->buildStorageImageMap(
-                    program->tessControlSpirv, &program->tessControlReflection, *program);
+                    tessProgram->tessControlSpirv, &tessProgram->tessControlReflection, *tessProgram);
             }
-            if (!program->tessEvalSpirv.empty()) {
+            if (!tessProgram->tessEvalSpirv.empty()) {
                 tesSamMap = impl_->buildSampledTextureMap(
-                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+                    tessProgram->tessEvalSpirv, &tessProgram->tessEvalAsComputeReflection, *tessProgram);
                 tesImgMap = impl_->buildStorageImageMap(
-                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+                    tessProgram->tessEvalSpirv, &tessProgram->tessEvalAsComputeReflection, *tessProgram);
             }
             appgl::EmulatedDraw ted = appgl::emulateTessellationDraw(
-                *program, *tvao, *impl_->objects, *impl_->state,
+                *tessProgram, *tvao, *impl_->objects, *impl_->state,
                 mode, count, first, /*elementIndices=*/nullptr,
                 instancecount, baseinstance,
                 tcsSamMap.empty() ? nullptr : &tcsSamMap,
@@ -4429,9 +4432,9 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 vsSamMap.empty() ? nullptr : &vsSamMap,
                 vsImgMap.empty() ? nullptr : &vsImgMap);
             if (ted.ok) {
-                if (impl_->writeGsXfbAndCheckDiscard(*program, ted)) return true;
+                if (impl_->writeGsXfbAndCheckDiscard(*tessProgram, ted)) return true;
                 if (ted.vertexCount == 0) return true;
-                if (impl_->encodeEmulatedGsDraw(*program, programName, ted)) return true;
+                if (impl_->encodeEmulatedGsDraw(*tessProgram, tessProgramName, ted)) return true;
             }
         }
     }

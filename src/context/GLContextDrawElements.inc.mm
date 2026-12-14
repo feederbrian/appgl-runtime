@@ -657,6 +657,25 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         }
     }
 
+    // GL 4.6 sections 7.4 and 11.2: with no program current, the bound
+    // program pipeline's tessellation stages run for this command as for
+    // glDrawArrays. The emulated route below takes the program that
+    // carries them (resolvePipelineTessellationProgram), unless the
+    // pipeline's geometry stage runs on the CPU interpreter, whose route
+    // further down runs them with it.
+    GLProgramObject* tessProgram = program;
+    GLuint tessProgramName = programName;
+    {
+        bool pipelineHasEmulatedGeometry = false;
+        GLuint pipelineTessProgramName = 0;
+        GLProgramObject* pipelineTessProgram =
+            impl_->resolvePipelineTessellationProgram(
+                pipelineTessProgramName, pipelineHasEmulatedGeometry);
+        if (pipelineTessProgram != nullptr && !pipelineHasEmulatedGeometry) {
+            tessProgram = pipelineTessProgram;
+            tessProgramName = pipelineTessProgramName;
+        }
+    }
     // Phase 3f-16: CPU TES emulation hook for drawElements. Mirrors
     // the drawArrays block but feeds the resolved index buffer into
     // emulateTessellationDraw so the VS pre-pass reads the indexed
@@ -665,9 +684,9 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     // 3f-15 or classifier rejected) we fall through to the GS-emul
     // path below, which in turn falls through to the legacy
     // translated pipeline.
-    if (program != nullptr &&
-        (program->tessellationEmulated || program->tessellationInterpreted) &&
-        !program->geometryEmulated && count > 0) {
+    if (tessProgram != nullptr &&
+        (tessProgram->tessellationEmulated || tessProgram->tessellationInterpreted) &&
+        !tessProgram->geometryEmulated && count > 0) {
         std::vector<std::uint32_t> idx32;
         if (effectiveType == GL_UNSIGNED_INT) {
             idx32.assign(count, 0);
@@ -695,35 +714,35 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     }
                 }
                 if (pushSynthesizedMatrixUniforms(
-                        *program, impl_->matrixState,
+                        *tessProgram, impl_->matrixState,
                         impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
                         impl_->vertexColorClampActive(),
                         0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
                         &impl_->clipPlanes, emulClipMask)) {
-                    program->markUniformsDirty();
+                    tessProgram->markUniformsDirty();
                 }
             }
             appgl::SampledTextureMap vsSamMap, vsImgMap, tcsSamMap, tcsImgMap, tesSamMap, tesImgMap;
-            if (!program->vertexSpirv.empty()) {
+            if (!tessProgram->vertexSpirv.empty()) {
                 vsSamMap = impl_->buildSampledTextureMap(
-                    program->vertexSpirv, &program->vertexReflection, *program);
+                    tessProgram->vertexSpirv, &tessProgram->vertexReflection, *tessProgram);
                 vsImgMap = impl_->buildStorageImageMap(
-                    program->vertexSpirv, &program->vertexReflection, *program);
+                    tessProgram->vertexSpirv, &tessProgram->vertexReflection, *tessProgram);
             }
-            if (!program->tessControlSpirv.empty()) {
+            if (!tessProgram->tessControlSpirv.empty()) {
                 tcsSamMap = impl_->buildSampledTextureMap(
-                    program->tessControlSpirv, &program->tessControlReflection, *program);
+                    tessProgram->tessControlSpirv, &tessProgram->tessControlReflection, *tessProgram);
                 tcsImgMap = impl_->buildStorageImageMap(
-                    program->tessControlSpirv, &program->tessControlReflection, *program);
+                    tessProgram->tessControlSpirv, &tessProgram->tessControlReflection, *tessProgram);
             }
-            if (!program->tessEvalSpirv.empty()) {
+            if (!tessProgram->tessEvalSpirv.empty()) {
                 tesSamMap = impl_->buildSampledTextureMap(
-                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+                    tessProgram->tessEvalSpirv, &tessProgram->tessEvalAsComputeReflection, *tessProgram);
                 tesImgMap = impl_->buildStorageImageMap(
-                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+                    tessProgram->tessEvalSpirv, &tessProgram->tessEvalAsComputeReflection, *tessProgram);
             }
             appgl::EmulatedDraw ted = appgl::emulateTessellationDraw(
-                *program, *vao, *impl_->objects, *impl_->state,
+                *tessProgram, *vao, *impl_->objects, *impl_->state,
                 mode, tessCount, /*first=*/0, idx32.data(),
                 /*instanceCount=*/1, /*baseInstance=*/0,
                 tcsSamMap.empty() ? nullptr : &tcsSamMap,
@@ -733,9 +752,9 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 vsSamMap.empty() ? nullptr : &vsSamMap,
                 vsImgMap.empty() ? nullptr : &vsImgMap);
             if (ted.ok) {
-                if (impl_->writeGsXfbAndCheckDiscard(*program, ted)) return true;
+                if (impl_->writeGsXfbAndCheckDiscard(*tessProgram, ted)) return true;
                 if (ted.vertexCount == 0) return true;
-                if (impl_->encodeEmulatedGsDraw(*program, programName, ted)) return true;
+                if (impl_->encodeEmulatedGsDraw(*tessProgram, tessProgramName, ted)) return true;
             }
         }
     }

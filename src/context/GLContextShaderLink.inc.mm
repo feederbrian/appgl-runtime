@@ -15681,6 +15681,31 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 programObject->tessEvalAsComputeReflection =
                     reflectStageOnly(tessEvalShader, tesComputeOpts);
                 programObject->hasTessellation = true;
+                // A program pipeline that takes its tessellation stages from
+                // this program draws them from their SPIR-V, as it does the
+                // stages of a separable program of one tessellation stage
+                // (the TessControlOnly and TessEvalOnly kinds above): keep
+                // it, with the evaluation stage's primitive mode, spacing,
+                // vertex order and point mode, which the program queries of
+                // section 7.14 report, and let the emulator detect the stages
+                // it can run.
+                if (tessControlShader != nullptr && !tessControlShader->spirv.empty()) {
+                    programObject->tessControlSpirv = tessControlShader->spirv;
+                    programObject->tessControlParsedModule.reset();
+                }
+                if (tessEvalShader != nullptr && !tessEvalShader->spirv.empty()) {
+                    auto teModes = extractTessellationModes(
+                        tessEvalShader->spirv.data(),
+                        tessEvalShader->spirv.size());
+                    programObject->tessGenMode = teModes.genMode;
+                    programObject->tessGenSpacing = teModes.genSpacing;
+                    programObject->tessGenVertexOrder = teModes.genVertexOrder;
+                    programObject->tessGenPointMode =
+                        teModes.pointMode ? GL_TRUE : GL_FALSE;
+                    programObject->tessEvalSpirv = tessEvalShader->spirv;
+                    programObject->tessEvalParsedModule.reset();
+                    (void)appgl::detectTessellationEmulatable(*programObject);
+                }
             }
             rasterTranslationOk = true;
             break;
