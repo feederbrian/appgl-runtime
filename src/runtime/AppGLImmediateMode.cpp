@@ -2451,6 +2451,15 @@ extern "C" void APIENTRY glPixelTransferf(GLenum pname, GLfloat param) {
     if (ctx == nullptr) {
         return;
     }
+    // GL 4.6 compatibility section 21.4: placed in a display list under
+    // construction; in COMPILE mode the pixel transfer state changes when
+    // the list is called.
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([pname, param](appgl::GLContext& replayContext) {
+            (void)replayContext.pixelTransferCompat(pname, param);
+        })) {
+        return;
+    }
     (void)ctx->pixelTransferCompat(pname, param);
 }
 
@@ -2461,6 +2470,12 @@ extern "C" void APIENTRY glPixelTransferi(GLenum pname, GLint param) {
     }
     auto* ctx = immediateContext();
     if (ctx == nullptr) {
+        return;
+    }
+    if (ctx->displayListCompiling() &&
+        ctx->recordDisplayListCallback([pname, param](appgl::GLContext& replayContext) {
+            (void)replayContext.pixelTransferCompat(pname, static_cast<GLfloat>(param));
+        })) {
         return;
     }
     (void)ctx->pixelTransferCompat(pname, static_cast<GLfloat>(param));
