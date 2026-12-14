@@ -341,13 +341,16 @@ static bool appglDrawBaseVertexElementsFromClientSnapshot(
     }
     const AppGLGenericArraySources arraySources =
         appglGenericArraySourcesOf(impl);
+    const AppGLConventionalCurrentValues conventionalValues =
+        appglConventionalCurrentValuesOf(impl);
     AppGLGenericClientSnapshot snapshot;
     if (!appglBuildGenericClientSnapshot(
             program, vao, impl.immediateDoubleAttribs.data(),
             impl.immediateDoubleAttribs.size(), 0, elementCount,
             vertexNumbers.data(), GL_UNSIGNED_INT, snapshot,
             instanceCount, baseInstance,
-            /*convertAndInstanceArrays=*/true, &arraySources)) {
+            /*convertAndInstanceArrays=*/true, &arraySources,
+            &conventionalValues)) {
         return false;
     }
     appglTraceGenericClientSnapshotDraw(label, snapshot);

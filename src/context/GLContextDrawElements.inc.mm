@@ -1436,6 +1436,8 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 !program->tessellationInterpreted &&
                 !program->needsCullDistancePrepass &&
                 !isTransformFeedbackActive();
+            const AppGLConventionalCurrentValues conventionalValues =
+                appglConventionalCurrentValuesOf(*impl_);
             bool useClientSnapshot = clientSnapshotEligible &&
                 vbo == nullptr &&
                 clientSnapshotIndicesReady() &&
@@ -1446,7 +1448,8 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     0, drawElementsCount, drawElementsIndexPtr,
                     drawElementsIndexType, clientSnapshot,
                     /*instanceCount=*/1, /*baseInstance=*/0,
-                    /*convertAndInstanceArrays=*/true);
+                    /*convertAndInstanceArrays=*/true, /*sources=*/nullptr,
+                    &conventionalValues);
             if (clientSnapshotEligible && !useClientSnapshot &&
                 appglProgramReadsArraysThroughSnapshot(*program, *vao) &&
                 clientSnapshotIndicesReady()) {
@@ -1459,7 +1462,8 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     0, drawElementsCount, drawElementsIndexPtr,
                     drawElementsIndexType, clientSnapshot,
                     /*instanceCount=*/1, /*baseInstance=*/0,
-                    /*convertAndInstanceArrays=*/true, &arraySources);
+                    /*convertAndInstanceArrays=*/true, &arraySources,
+                    &conventionalValues);
             }
             if (vbo == nullptr && !useClientSnapshot) {
                 reportTranslatedFallbackOnce(program, programName,

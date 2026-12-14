@@ -19,7 +19,132 @@ struct AppGLGenericClientSnapshot {
     std::size_t instancedArrays = 0;
     std::size_t bufferArrays = 0;
     std::size_t integerInputs = 0;
+    // Inputs of conventional attributes given their own current values.
+    std::size_t conventionalCurrentValues = 0;
 };
+
+// The current values of the conventional attributes a compatibility vertex
+// shader reads through the inputs the compatibility rewrite gives them, and
+// whether each one's array is enabled. The colours, the normal, the fog
+// coordinate and the texture coordinate sets keep current values of their
+// own, apart from those of the generic attributes (GL 4.6 compatibility
+// sections 10.2 and 10.2.1). Slot 0 is the colour, 1 the secondary colour,
+// 2 the normal, 3 the fog coordinate and 4 + i the coordinates of unit i.
+struct AppGLConventionalCurrentValues {
+    std::array<std::array<GLfloat, 4>, 12> values{};
+    std::array<bool, 12> arrayEnabled{};
+};
+
+// The slot of AppGLConventionalCurrentValues an input of the rewrite reads,
+// or -1 for any other input, the vertex position included.
+static int appglConventionalCurrentValueSlot(
+    const ShaderReflection::VertexInput& input)
+{
+    std::string_view name(input.name);
+    if (!name.empty() && name.front() == '_') {
+        name.remove_prefix(1);
+    }
+    if (name == "appgl_Color") {
+        return 0;
+    }
+    if (name == "appgl_SecondaryColor") {
+        return 1;
+    }
+    if (name == "appgl_Normal") {
+        return 2;
+    }
+    if (name == "appgl_FogCoord") {
+        return 3;
+    }
+    constexpr std::string_view kTexCoord = "appgl_MultiTexCoord";
+    if (name.size() == kTexCoord.size() + 1 &&
+        name.compare(0, kTexCoord.size(), kTexCoord) == 0 &&
+        name.back() >= '0' && name.back() <= '7') {
+        return 4 + (name.back() - '0');
+    }
+    return -1;
+}
+
+// The conventional current values of the context: the colour and unit 0's
+// coordinates the client-array record takes, and the rows the Begin and End
+// route latches for the others (currentImmediateGenericAttribSnapshot).
+template <typename ImplT>
+static AppGLConventionalCurrentValues appglConventionalCurrentValuesOf(
+    const ImplT& impl)
+{
+    using Capture = typename ImplT::ImmediateModeCapture;
+    AppGLConventionalCurrentValues out;
+    const auto rows = impl.currentImmediateGenericAttribSnapshot().conventional;
+    for (std::size_t c = 0; c < 4; ++c) {
+        out.values[0][c] = impl.immediate.currentColor[c];
+        out.values[4][c] = impl.immediate.currentTexcoord[c];
+    }
+    out.values[1] = rows[Capture::kConventionalSecondaryColorRow];
+    out.values[2] = rows[Capture::kConventionalNormalRow];
+    out.values[3] = rows[Capture::kConventionalFogCoordRow];
+    for (std::size_t unit = 1; unit < 8; ++unit) {
+        out.values[4 + unit] = rows[Capture::kConventionalTexCoordRow + unit - 1];
+    }
+    out.arrayEnabled[0] = impl.legacyColorArray.enabled;
+    out.arrayEnabled[1] = impl.legacySecondaryColorArray.enabled;
+    out.arrayEnabled[2] = impl.legacyNormalArray.enabled;
+    out.arrayEnabled[3] = impl.legacyFogCoordArray.enabled;
+    for (std::size_t unit = 0; unit < 8 && unit < impl.legacyTexCoordArrays.size();
+         ++unit) {
+        out.arrayEnabled[4 + unit] = impl.legacyTexCoordArrays[unit].enabled;
+    }
+    return out;
+}
+
+// A route whose record holds the program's enabled generic arrays leaves its
+// other inputs to the encode's current-value step, which gives each the
+// current value of the generic attribute at its location. An input the
+// rewrite gives a conventional attribute whose array is disabled takes that
+// attribute's own current value instead (GL 4.6 compatibility sections 10.2,
+// 10.2.1 and 10.4): it is given here, the same at every vertex, before that
+// step runs.
+static void appglAppendConventionalCurrentValues(
+    TranslatedDrawInfo& tdi,
+    const GLProgramObject& program,
+    const GLVertexArrayObject& vao,
+    const AppGLConventionalCurrentValues& conventional)
+{
+    TranslatedDrawInfo::ExtraVertexBuffer buffer;
+    buffer.constantStep = true;
+    buffer.divisor = 0;
+    for (const auto& input : program.vertexReflection.vertexInputs) {
+        const int slot = appglConventionalCurrentValueSlot(input);
+        if (slot < 0 || input.containsFp64 ||
+            input.location != input.sourceLocation ||
+            conventional.arrayEnabled[static_cast<std::size_t>(slot)] ||
+            (input.sourceLocation < vao.attributes.size() &&
+             vao.attributes[input.sourceLocation].enabled) ||
+            translatedDrawHasVertexLayoutAt(tdi, input.location)) {
+            continue;
+        }
+        const std::size_t offset = buffer.ownedData.size();
+        buffer.ownedData.resize(offset + 16u, 0u);
+        std::memcpy(buffer.ownedData.data() + offset,
+                    conventional.values[static_cast<std::size_t>(slot)].data(),
+                    16u);
+        TranslatedDrawInfo::VertexAttributeLayout layout;
+        layout.location = input.location;
+        layout.offset = offset;
+        layout.glType = GL_FLOAT;
+        layout.glComponentCount = std::max<GLint>(
+            1, std::min<GLint>(4, shaderVertexInputComponentCount(input.type)));
+        layout.glNormalized = GL_FALSE;
+        layout.glIsInteger = false;
+        buffer.attributes.push_back(layout);
+    }
+    if (buffer.attributes.empty()) {
+        return;
+    }
+    buffer.byteCount = buffer.ownedData.size();
+    buffer.stride = buffer.byteCount;
+    tdi.extraVertexBuffers.push_back(std::move(buffer));
+    phase2PlanInvalidateVaoLayoutSegmentHash(tdi);
+}
 
 // GL 4.6 compatibility section 10.3.9: the arrays of one drawing command may
 // be sourced from any combination of client memory and buffer objects, an
@@ -403,6 +528,12 @@ static void appglTraceGenericClientSnapshotDraw(
                  command, snapshot.layouts.size() + snapshot.instancedArrays,
                  snapshot.convertedArrays, snapshot.instancedArrays,
                  snapshot.bufferArrays, snapshot.integerInputs);
+    if (snapshot.conventionalCurrentValues != 0) {
+        std::fprintf(stderr,
+                     "[APPGL_CLIENT_ARRAYS] command=%s route=snapshot "
+                     "conventional-current-values=%zu\n",
+                     command, snapshot.conventionalCurrentValues);
+    }
     std::fflush(stderr);
 }
 
@@ -419,7 +550,8 @@ static bool appglBuildGenericClientSnapshot(
     GLsizei instanceCount = 1,
     GLuint baseInstance = 0,
     bool convertAndInstanceArrays = false,
-    const AppGLGenericArraySources* sources = nullptr)
+    const AppGLGenericArraySources* sources = nullptr,
+    const AppGLConventionalCurrentValues* conventional = nullptr)
 {
     // Client arrays exist in a compatibility context only. A buffer array
     // the vertex fetch has no format for is read, given the sources, in
@@ -638,12 +770,28 @@ static bool appglBuildGenericClientSnapshot(
             // In particular, binding VAO 0 need not refresh its cached values.
             // The downstream alias expander erases disabled aliased layouts,
             // so do not admit those until it can preserve prepared constants.
-            if (input.location != input.sourceLocation || currentValues == nullptr ||
-                input.sourceLocation >= currentValueCount ||
-                (sources != nullptr && appglInputIsConventionalRewrite(input))) {
+            // GL 4.6 compatibility sections 10.2, 10.2.1 and 10.4: an input
+            // the rewrite gives a conventional attribute whose array is
+            // disabled takes that attribute's own current value, not the
+            // current value of the generic attribute at its location.
+            const int conventionalSlot = conventional != nullptr
+                ? appglConventionalCurrentValueSlot(input)
+                : -1;
+            const bool conventionalCurrent = conventionalSlot >= 0 &&
+                !integerInput &&
+                !conventional->arrayEnabled[static_cast<std::size_t>(conventionalSlot)];
+            if (input.location != input.sourceLocation ||
+                (!conventionalCurrent &&
+                 (currentValues == nullptr ||
+                  input.sourceLocation >= currentValueCount ||
+                  (sources != nullptr && appglInputIsConventionalRewrite(input))))) {
                 return false;
             }
-            if (integerInput) {
+            if (conventionalCurrent) {
+                attribute.current =
+                    conventional->values[static_cast<std::size_t>(conventionalSlot)];
+                ++candidate.conventionalCurrentValues;
+            } else if (integerInput) {
                 if (!appglGenericIntegerCurrentValue(
                         *sources, input.sourceLocation, signedIntegerInput,
                         currentValues[input.sourceLocation],

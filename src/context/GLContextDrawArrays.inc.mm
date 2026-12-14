@@ -3129,13 +3129,16 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         })) {
                     const AppGLGenericArraySources arraySources =
                         appglGenericArraySourcesOf(*impl_);
+                    const AppGLConventionalCurrentValues conventionalValues =
+                        appglConventionalCurrentValuesOf(*impl_);
                     useGenericSnapshot = appglBuildGenericClientSnapshot(
                         *program, *vao,
                         impl_->immediateDoubleAttribs.data(),
                         impl_->immediateDoubleAttribs.size(),
                         first, count, nullptr, 0, genericSnapshot,
                         /*instanceCount=*/1, /*baseInstance=*/0,
-                        /*convertAndInstanceArrays=*/true, &arraySources) &&
+                        /*convertAndInstanceArrays=*/true, &arraySources,
+                        &conventionalValues) &&
                         !genericSnapshot.vertexBytes.empty();
                 }
                 if (traceGenericClientPosition) {
@@ -3357,7 +3360,12 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 // An input whose generic array is disabled has no element
                 // in the record: the current-value step of the encode
                 // gives it the attribute's current value (GL 4.6
-                // compatibility section 10.4).
+                // compatibility section 10.4); an input of a conventional
+                // attribute takes that attribute's own current value, given
+                // here first.
+                appglAppendConventionalCurrentValues(
+                    tdi, *program, *vao,
+                    appglConventionalCurrentValuesOf(*impl_));
                 const TranslatedDrawPreflightSnapshot preflight =
                     makeTranslatedDrawPreflightSnapshot(
                         vaoName, vao,
@@ -3635,6 +3643,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 !program->tessellationInterpreted &&
                 !program->needsCullDistancePrepass &&
                 !isTransformFeedbackActive();
+            const AppGLConventionalCurrentValues conventionalValues =
+                appglConventionalCurrentValuesOf(*impl_);
             bool useClientSnapshot =
                 clientSnapshotEligible && vbo == nullptr &&
                 appglBuildGenericClientSnapshot(
@@ -3643,7 +3653,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     impl_->immediateDoubleAttribs.size(),
                     first, count, nullptr, 0, clientSnapshot,
                     /*instanceCount=*/1, /*baseInstance=*/0,
-                    /*convertAndInstanceArrays=*/true);
+                    /*convertAndInstanceArrays=*/true, /*sources=*/nullptr,
+                    &conventionalValues);
             if (clientSnapshotEligible && !useClientSnapshot &&
                 appglProgramReadsArraysThroughSnapshot(*program, *vao)) {
                 const AppGLGenericArraySources arraySources =
@@ -3654,7 +3665,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     impl_->immediateDoubleAttribs.size(),
                     first, count, nullptr, 0, clientSnapshot,
                     /*instanceCount=*/1, /*baseInstance=*/0,
-                    /*convertAndInstanceArrays=*/true, &arraySources);
+                    /*convertAndInstanceArrays=*/true, &arraySources,
+                    &conventionalValues);
             }
             if (vbo == nullptr && !useClientSnapshot) {
                 reportTranslatedFallbackOnce(program, programName,
@@ -4641,6 +4653,8 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             !program->tessellationInterpreted &&
             !program->needsCullDistancePrepass &&
             !isTransformFeedbackActive();
+        const AppGLConventionalCurrentValues conventionalValues =
+            appglConventionalCurrentValuesOf(*impl_);
         bool useClientSnapshot =
             clientSnapshotEligible &&
             appglBuildGenericClientSnapshot(
@@ -4649,7 +4663,8 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 impl_->immediateDoubleAttribs.size(),
                 first, count, nullptr, 0, clientSnapshot,
                 instancecount, baseinstance,
-                /*convertAndInstanceArrays=*/true);
+                /*convertAndInstanceArrays=*/true, /*sources=*/nullptr,
+                &conventionalValues);
         if (clientSnapshotEligible && !useClientSnapshot &&
             appglProgramReadsArraysThroughSnapshot(*program, *clientVao)) {
             const AppGLGenericArraySources arraySources =
@@ -4660,7 +4675,8 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 impl_->immediateDoubleAttribs.size(),
                 first, count, nullptr, 0, clientSnapshot,
                 instancecount, baseinstance,
-                /*convertAndInstanceArrays=*/true, &arraySources);
+                /*convertAndInstanceArrays=*/true, &arraySources,
+                &conventionalValues);
         }
         if (useClientSnapshot) {
             vao = clientVao;
