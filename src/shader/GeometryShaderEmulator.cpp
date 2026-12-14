@@ -1731,6 +1731,15 @@ private:
     StorageImageForm storageImageForm(std::uint32_t varId) const;
     mutable std::unordered_map<std::uint32_t, StorageImageForm>
         storageImageForms_;
+    // imageSamples(<image>) reaches the module as a call of the
+    // one-parameter function _appgl_imageSamples_<image>, whose argument
+    // keeps the image referenced: a load of a texel, or for an image declared
+    // writeonly the query itself (rewriteImageSamplesForSpirv); the Metal
+    // source replaces the call with the image's sample count. True, with that
+    // count in `samples`, when `functionId` is such a function and the stage
+    // has a storage image of that name.
+    bool imageSamplesMarkerCount(std::uint32_t functionId,
+                                 std::uint32_t& samples) const;
     const std::vector<PendingImageWrite>* priorImageWrites_ = nullptr;
     struct StorageBufferVarMeta {
         std::uint32_t binding = 0;
@@ -3699,6 +3708,39 @@ Interpreter::StorageImageForm Interpreter::storageImageForm(
     }
     storageImageForms_[varId] = form;
     return form;
+}
+
+bool Interpreter::imageSamplesMarkerCount(std::uint32_t functionId,
+                                          std::uint32_t& samples) const
+{
+    static constexpr char kPrefix[] = "_appgl_imageSamples_";
+    constexpr std::size_t kPrefixLen = sizeof(kPrefix) - 1u;
+    if (storageImages_ == nullptr) return false;
+    auto fnName = module_.names.find(functionId);
+    if (fnName == module_.names.end() ||
+        fnName->second.compare(0, kPrefixLen, kPrefix) != 0) {
+        return false;
+    }
+    // The front end names a function with its parameter types after a
+    // '(': "_appgl_imageSamples_img(u1;".
+    const std::string& name = fnName->second;
+    const std::size_t open = name.find('(', kPrefixLen);
+    const std::string imageName = name.substr(
+        kPrefixLen, open == std::string::npos ? std::string::npos
+                                              : open - kPrefixLen);
+    if (imageName.empty()) return false;
+    for (const auto& [varId, slots] : *storageImages_) {
+        auto varName = module_.names.find(varId);
+        if (varName == module_.names.end() || varName->second != imageName) {
+            continue;
+        }
+        // The count OpImageQuerySamples gives imageSamples() of an image
+        // declared writeonly: the slot's, at least 1.
+        samples = slots.empty() ? 0u : slots[0].samples;
+        if (samples == 0u) samples = 1u;
+        return true;
+    }
+    return false;
 }
 
 bool Interpreter::resolveImageTexelPointer(std::uint32_t imageId,
@@ -13223,6 +13265,30 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 auto fnIt = module_.functions.find(functionId);
                 if (fnIt == module_.functions.end()) {
                     bail("OpFunctionCall: unknown function");
+                    break;
+                }
+                // GLSL 4.60 section 8.12: imageSamples() returns the number
+                // of samples of the image. The runtime's form of the call is
+                // answered with that count, as the Metal source answers it;
+                // its argument (for an image the stage may read, a load of a
+                // texel) only keeps the image referenced.
+                std::uint32_t markerSamples = 0;
+                if (expectsReturnValue &&
+                    imageSamplesMarkerCount(functionId, markerSamples)) {
+                    Value out{};
+                    out.kind = typeIt->second.kind == TypeInfo::Kind::UInt
+                        ? Value::Kind::UInt : Value::Kind::Int;
+                    out.i[0] = static_cast<std::int32_t>(markerSamples);
+                    if (std::getenv("APPGL_TRACE_GS_EMUL_TEX")) {
+                        std::fprintf(stderr,
+                            "[GS-img] querysamples: marker %s -> %u\n",
+                            module_.names.at(functionId).c_str(),
+                            markerSamples);
+                    }
+                    valueStore_[resultId] = out;
+                    matrixColumns_.erase(resultId);
+                    aggregateValues_.erase(resultId);
+                    pc += wc;
                     break;
                 }
                 const auto& fn = fnIt->second;
