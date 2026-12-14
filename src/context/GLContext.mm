@@ -44155,9 +44155,10 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
     // recordHoldsGenericArrayZero: the record's position is generic array
     // 0's element (the vertex while that array is enabled), so an input that
     // reads generic attribute 0 takes it from the record.
-    // feedConventionalArrays: the enabled conventional arrays the record
-    // does not hold (appendLegacyConventionalArrayBuffer) are copied beside
-    // it, indexed by the same vertex numbers.
+    // feedConventionalArrays: the conventional inputs the record does not
+    // hold (appendLegacyConventionalArrayBuffer) are fed beside it, indexed
+    // by the same vertex numbers: from their enabled arrays, or with their
+    // current values while those arrays are disabled.
     bool appendLegacyConventionalArrayBuffer(TranslatedDrawInfo& tdi,
                                              const GLProgramObject& program,
                                              const GLVertexArrayObject* vao,
@@ -68474,11 +68475,13 @@ static bool appendEnabledGenericArrayBuffers(
 // coordinate sets of units 1 to 7, the normal and the fog coordinate are
 // copied from their enabled arrays into a vertex buffer of their own beside
 // the record, one 16-byte slot an input, indexed by the same vertex numbers.
-// An input whose generic array is enabled reads that array instead, and an
-// input whose conventional array is disabled is left to the current-value
-// pass. An array that cannot be read, an element outside its storage or a
-// copy above the size limit refuses the draw (false), and the caller keeps
-// its other routes.
+// An input whose conventional array is disabled takes that attribute's
+// current value (sections 10.2 and 10.4: the conventional current values,
+// as the Begin and End route latches them, not those of the generic
+// attributes), the same at every vertex. An input whose generic array is
+// enabled reads that array instead. An array that cannot be read, an
+// element outside its storage or a copy above the size limit refuses the
+// draw (false), and the caller keeps its other routes.
 bool GLContext::Impl::appendLegacyConventionalArrayBuffer(
     TranslatedDrawInfo& tdi,
     const GLProgramObject& program,
@@ -68496,24 +68499,40 @@ bool GLContext::Impl::appendLegacyConventionalArrayBuffer(
         const std::uint8_t* base = nullptr;
         std::size_t availableBytes = 0;
         std::size_t stride = 0;
+        // The array is disabled: the attribute's current value.
+        bool current = false;
+        std::array<float, 4> value = {0.0f, 0.0f, 0.0f, 1.0f};
     };
     std::vector<Source> sources;
+    bool haveCurrentValues = false;
+    ImmediateModeCapture::GenericAttribSnapshot currentValues{};
     for (const auto& input : program.vertexReflection.vertexInputs) {
         const LegacyClientArray* array =
             legacyConventionalArrayBeyondRecord(input);
-        if (array == nullptr || input.containsFp64 || !array->enabled ||
+        if (array == nullptr || input.containsFp64 ||
             (vao != nullptr && input.sourceLocation < vao->attributes.size() &&
              vao->attributes[input.sourceLocation].enabled) ||
             translatedDrawHasVertexLayoutAt(tdi, input.location)) {
             continue;
         }
-        if (!appglLegacyConventionalArrayReadable(*array)) {
-            return false;
-        }
         Source source;
         source.location = input.location;
         source.components = std::max<GLint>(
             1, std::min<GLint>(4, shaderVertexInputComponentCount(input.type)));
+        if (!array->enabled) {
+            if (!haveCurrentValues) {
+                currentValues = currentImmediateGenericAttribSnapshot();
+                haveCurrentValues = true;
+            }
+            source.current = true;
+            source.value = currentValues.conventional[
+                static_cast<std::size_t>(immediateConventionalInputRow(input))];
+            sources.push_back(source);
+            continue;
+        }
+        if (!appglLegacyConventionalArrayReadable(*array)) {
+            return false;
+        }
         source.array = array;
         source.normalize = array == &legacyNormalArray;
         if (array->bufferName != 0) {
@@ -68564,6 +68583,11 @@ bool GLContext::Impl::appendLegacyConventionalArrayBuffer(
             static_cast<std::size_t>(index) * recordBytes;
         for (std::size_t k = 0; k < sources.size(); ++k) {
             const Source& source = sources[k];
+            if (source.current) {
+                std::memcpy(record + k * kSlotBytes, source.value.data(),
+                            kSlotBytes);
+                continue;
+            }
             float value[4] = {};
             // The reader checks the element against the storage.
             if (!appglLegacyClientArrayReadFloatVector(

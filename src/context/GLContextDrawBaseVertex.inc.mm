@@ -684,8 +684,9 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
                 appglLegacyRouteInputTakesCurrentValue(
                     "glDrawElementsBaseVertex", *currentProgramForLegacyDraw,
                     input, currentVao, impl_->kMaxImmediateDoubleAttribs) ||
-                appglLegacyRouteFeedsConventionalArray(
-                    "glDrawElementsBaseVertex", *impl_, input);
+                appglLegacyRouteFeedsConventionalInput(
+                    "glDrawElementsBaseVertex", *impl_,
+                    *currentProgramForLegacyDraw, input, currentVao);
             if (input.containsFp64 || !supportedLocation) {
                 return false;
             }
@@ -1582,8 +1583,9 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                     "glDrawElementsInstancedBaseVertex",
                     *currentProgramForLegacyDraw, input, currentVao,
                     impl_->kMaxImmediateDoubleAttribs) ||
-                appglLegacyRouteFeedsConventionalArray(
-                    "glDrawElementsInstancedBaseVertex", *impl_, input);
+                appglLegacyRouteFeedsConventionalInput(
+                    "glDrawElementsInstancedBaseVertex", *impl_,
+                    *currentProgramForLegacyDraw, input, currentVao);
             if (input.containsFp64 || !supportedLocation) {
                 return false;
             }

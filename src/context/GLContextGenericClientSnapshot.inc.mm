@@ -350,32 +350,43 @@ static bool appglLegacyRouteInputTakesCurrentValue(
     return takes;
 }
 
-// GL 4.6 compatibility sections 10.3.3 and 10.4: a drawing command transfers
-// every enabled conventional array the vertex shader reads. The translated
-// client-array route copies the arrays of the coordinate sets of units 1 to
-// 7, the normal and the fog coordinate beside its record when they are
-// enabled and readable, for the inputs the compatibility rewrite gives those
-// attributes (appendLegacyConventionalArrayBuffer). With
-// APPGL_TRACE_CLIENT_ARRAYS set, an input the route takes from its array is
-// printed.
+// GL 4.6 compatibility sections 10.2, 10.3.3 and 10.4: a drawing command
+// transfers every enabled conventional array the vertex shader reads, and an
+// attribute whose array is disabled takes its current value; the
+// conventional attributes are state apart from the generic ones (section
+// 10.2.1). The translated client-array route feeds the inputs the
+// compatibility rewrite gives the coordinate sets of units 1 to 7, the normal
+// and the fog coordinate beside its record (appendLegacyConventionalArrayBuffer):
+// from their arrays when those are enabled and readable, and from their
+// current values when those arrays are disabled and the program reads an
+// enabled generic array, as for a generic input whose array is disabled. With
+// APPGL_TRACE_CLIENT_ARRAYS set, such an input is printed with its source.
 template <typename ImplT>
-static bool appglLegacyRouteFeedsConventionalArray(
+static bool appglLegacyRouteFeedsConventionalInput(
     const char* command,
     const ImplT& impl,
-    const ShaderReflection::VertexInput& input)
+    const GLProgramObject& program,
+    const ShaderReflection::VertexInput& input,
+    const GLVertexArrayObject* vao)
 {
     const auto* array = impl.legacyConventionalArrayBeyondRecord(input);
-    const bool feeds = array != nullptr && !input.containsFp64 &&
-        appglLegacyConventionalArrayReadable(*array);
-    if (feeds && std::getenv("APPGL_TRACE_CLIENT_ARRAYS") != nullptr) {
+    if (array == nullptr || input.containsFp64) {
+        return false;
+    }
+    const bool fromArray = appglLegacyConventionalArrayReadable(*array);
+    const bool fromCurrentValue = !array->enabled &&
+        appglProgramReadsEnabledGenericArray(program, vao);
+    if ((fromArray || fromCurrentValue) &&
+        std::getenv("APPGL_TRACE_CLIENT_ARRAYS") != nullptr) {
         std::fprintf(stderr,
                      "[APPGL_CLIENT_ARRAYS] command=%s route=fixed-function-arrays "
-                     "conventional-array input=%s location=%u\n",
-                     command, input.name.c_str(),
-                     static_cast<unsigned>(input.location));
+                     "%s input=%s location=%u\n",
+                     command,
+                     fromArray ? "conventional-array" : "conventional-current-value",
+                     input.name.c_str(), static_cast<unsigned>(input.location));
         std::fflush(stderr);
     }
-    return feeds;
+    return fromArray || fromCurrentValue;
 }
 
 // With APPGL_TRACE_CLIENT_ARRAYS set, a draw whose generic arrays are read

@@ -176,9 +176,10 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         // the fixed-function encoder draws the arrays without the program.
         // Every input must read an enabled generic array or a location the
         // record feeds, be a generic input whose array is disabled, which
-        // takes its current value, as on the instanced route, or read an
-        // enabled conventional array the route copies beside the record (the
-        // coordinate sets of units 1 to 7, the normal, the fog coordinate).
+        // takes its current value, as on the instanced route, or be an input
+        // the route feeds beside the record from a conventional array (the
+        // coordinate sets of units 1 to 7, the normal, the fog coordinate)
+        // or, while that array is disabled, from its current value.
         // A transform feedback that is active, a program pipeline, a
         // geometry or tessellation stage, a polygon mode other than FILL
         // (polygonModesFill) and a gl_DrawID read past the first draw of a
@@ -210,8 +211,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                      !appglLegacyRouteInputTakesCurrentValue(
                          "glDrawArrays", *program, input, currentVao,
                          impl_->kMaxImmediateDoubleAttribs) &&
-                     !appglLegacyRouteFeedsConventionalArray(
-                         "glDrawArrays", *impl_, input))) {
+                     !appglLegacyRouteFeedsConventionalInput(
+                         "glDrawArrays", *impl_, *program, input,
+                         currentVao))) {
                     inputsFed = false;
                     break;
                 }
@@ -4315,8 +4317,9 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                     appglLegacyRouteInputTakesCurrentValue(
                         "glDrawArraysInstanced", *legacyProgram, input,
                         currentVao, impl_->kMaxImmediateDoubleAttribs) ||
-                    appglLegacyRouteFeedsConventionalArray(
-                        "glDrawArraysInstanced", *impl_, input);
+                    appglLegacyRouteFeedsConventionalInput(
+                        "glDrawArraysInstanced", *impl_, *legacyProgram,
+                        input, currentVao);
                 if (input.containsFp64 || !supportedLocation) {
                     return false;
                 }
