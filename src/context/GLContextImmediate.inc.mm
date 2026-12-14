@@ -12130,6 +12130,18 @@ void GLContext::endImmediate() {
         impl_->programReadsImmediateSnapshotInput(immediateProgramName)) {
         currentValueSnapshots.assign(
             drawCount, impl_->currentImmediateGenericAttribSnapshot());
+        // Vertices the rebuild lit (a program whose vertex stage the link
+        // wrote for fixed-function processing) carry the secondary colour
+        // lighting produces, (0, 0, 0, 1) with the colour control
+        // SINGLE_COLOR (section 12.2.1.1), not the current one.
+        if (fixedFunctionVertexOperations &&
+            impl_->state->isEnabled(GL_LIGHTING)) {
+            for (auto& snapshot : currentValueSnapshots) {
+                snapshot.conventional[
+                    Impl::ImmediateModeCapture::kConventionalSecondaryColorRow] =
+                    {0.0f, 0.0f, 0.0f, 1.0f};
+            }
+        }
         drawGenericAttribs = currentValueSnapshots.data();
     }
     // Points and lines expanded into triangles above are not polygons:

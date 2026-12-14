@@ -47566,8 +47566,18 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
             return false;
         }
         const GLProgramObject* program = objects->programs().get(programName);
-        if (program == nullptr || !program->hasExecutable() ||
-            (program->linkedStageBits & GL_VERTEX_SHADER_BIT) == 0) {
+        if (program == nullptr || !program->hasExecutable()) {
+            return false;
+        }
+        // The vertex stage is the application's vertex shader or, for a
+        // program with a fragment shader and no vertex shader, the one the
+        // link writes for fixed-function processing, whose inputs the
+        // reflection holds although linkedStageBits leaves that stage out.
+        const bool vertexStage =
+            (program->linkedStageBits & GL_VERTEX_SHADER_BIT) != 0 ||
+            ((program->linkedStageBits & GL_FRAGMENT_SHADER_BIT) != 0 &&
+             !program->vertexMSL.empty());
+        if (!vertexStage) {
             return false;
         }
         for (const auto& input : program->vertexReflection.vertexInputs) {

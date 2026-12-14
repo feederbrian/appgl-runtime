@@ -13346,6 +13346,29 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                         "    appgl_FrontColor = appgl_FixedFunctionColor;\n"
                         "    appgl_BackColor = appgl_FixedFunctionColor;\n";
                 }
+                // The secondary colour the same way (sections 12.2 and
+                // 13.1): the current secondary colour, or the secondary
+                // colour array's element, clamped while vertex colour
+                // clamping is enabled, through the input the rewrite gives a
+                // vertex shader's gl_SecondaryColor (location 4), to the
+                // front and back secondary colours gl_SecondaryColor selects
+                // from.
+                const bool fixedFunctionSecondaryColorToFragment =
+                    fragmentUsesSecondaryColor;
+                if (fixedFunctionSecondaryColorToFragment) {
+                    compatFragmentOnlyVertexSource +=
+                        std::string(
+                            "    vec4 appgl_FixedFunctionSecondaryColor =\n"
+                            "        appgl_SecondaryColor;\n"
+                            "    if (") +
+                        SynthesizedUniformNames::kClampVertexColor +
+                        " == 1) {\n"
+                        "        appgl_FixedFunctionSecondaryColor =\n"
+                        "            clamp(appgl_FixedFunctionSecondaryColor, 0.0, 1.0);\n"
+                        "    }\n"
+                        "    appgl_FrontSecondaryColor = appgl_FixedFunctionSecondaryColor;\n"
+                        "    appgl_BackSecondaryColor = appgl_FixedFunctionSecondaryColor;\n";
+                }
                 // GL 4.6 compatibility chapter 11 and section 13.7: with no
                 // vertex shader in the program, vertex processing is
                 // fixed-function and the enabled client-defined clip planes
@@ -13368,15 +13391,23 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                         "[" + std::to_string(plane) + "]);\n";
                 }
                 compatFragmentOnlyVertexSource += "}\n";
-                if (fixedFunctionColorToFragment) {
+                if (fixedFunctionColorToFragment ||
+                    fixedFunctionSecondaryColorToFragment) {
                     const std::size_t versionLineEnd =
                         compatFragmentOnlyVertexSource.find('\n');
                     if (versionLineEnd != std::string::npos) {
+                        std::string colorInputs;
+                        if (fixedFunctionColorToFragment) {
+                            colorInputs +=
+                                "layout(location = 3) in vec4 appgl_Color;\n";
+                        }
+                        if (fixedFunctionSecondaryColorToFragment) {
+                            colorInputs +=
+                                "layout(location = 4) in vec4 appgl_SecondaryColor;\n";
+                        }
                         compatFragmentOnlyVertexSource.insert(
                             versionLineEnd + 1,
-                            std::string(
-                                "layout(location = 3) in vec4 appgl_Color;\n"
-                                "uniform int ") +
+                            colorInputs + "uniform int " +
                                 SynthesizedUniformNames::kClampVertexColor +
                                 ";\n");
                     }
