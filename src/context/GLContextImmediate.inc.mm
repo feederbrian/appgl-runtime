@@ -4782,6 +4782,12 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         colorDrawPixels &&
         impl_->state->boundDrawFramebuffer() == 0 &&
         (depthTestEnabled || stencilTestEnabled);
+    // DrawPixels of depth into the default framebuffer writes its box and
+    // keeps the rest of the depth render target: the drawable keeps its
+    // size until it returns.
+    const GLContext::Impl::KeepDefaultDrawableForPixelBox keepDrawable(
+        *impl_, format == GL_DEPTH_COMPONENT &&
+                    impl_->state->boundDrawFramebuffer() == 0);
     // The pixels below are tested against, and written into, the CPU depth
     // and stencil copies, which are then kept valid: bring the copies they
     // use up to date from the render target first.
@@ -6162,6 +6168,10 @@ bool GLContext::copyPixelsCompat(GLint x,
             type == GL_DEPTH || type == GL_DEPTH_STENCIL;
         const bool copyStencil =
             type == GL_STENCIL || type == GL_DEPTH_STENCIL;
+        // The copy writes a box of the depth and stencil render target and
+        // keeps the rest: the drawable keeps its size until it returns.
+        const GLContext::Impl::KeepDefaultDrawableForPixelBox keepDrawable(
+            *impl_, true);
         impl_->ensureDefaultFramebufferDepthStencilShadow();
         // The copy reads the CPU copies and writes part of them: bring
         // stale copies up to date from the render target first.
@@ -6409,6 +6419,10 @@ bool GLContext::copyPixelsCompat(GLint x,
             return true;
         }
 
+        // The copy writes a box of the stencil render target and keeps the
+        // rest: the drawable keeps its size until it returns.
+        const GLContext::Impl::KeepDefaultDrawableForPixelBox keepDrawable(
+            *impl_, true);
         impl_->ensureDefaultFramebufferDepthStencilShadow();
         // The copy writes part of the CPU stencil copy and keeps it
         // valid: bring a stale copy up to date first.

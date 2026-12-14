@@ -40120,6 +40120,8 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 if (writeWindow.empty) {
                     wroteDefaultDepthStencil = true;
                 } else {
+                    const KeepDefaultDrawableForPixelBox keepDrawable(
+                        *this, true);
                     bool copyDepth =
                         (mask & GL_DEPTH_BUFFER_BIT) != 0;
                     bool copyStencil =
@@ -45859,12 +45861,46 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         }
         const GLsizei width = defaultDrawableRequestWidth();
         const GLsizei height = defaultDrawableRequestHeight();
-        if (defaultDrawableGrowOnlyActiveForViewport()) {
+        if (defaultDrawableGrowOnlyActiveForViewport() ||
+            defaultDrawableKeptForPixelBox > 0) {
             frameGraph->ensureDrawableSizeAtLeast(width, height);
         } else {
             frameGraph->resizeDrawable(width, height);
         }
     }
+
+    // A blit into the default framebuffer, and DrawPixels and CopyPixels of
+    // depth or stencil into it, write a box of the depth and stencil render
+    // target and keep the rest of it. The viewport does not affect them
+    // (GL 4.6 core section 18.3.1, compatibility sections 18.1 and 18.3),
+    // yet the drawable of a context without a layer follows the viewport,
+    // and a viewport left smaller by a pass into a framebuffer object would
+    // remake the render target at that size and lose its values. While one
+    // of these writers runs, the sizing above only grows the drawable, on
+    // every path the writer reaches it from: the read-back of a stale CPU
+    // copy, the held clear the box is written after, and the box itself.
+    int defaultDrawableKeptForPixelBox = 0;
+    class KeepDefaultDrawableForPixelBox {
+    public:
+        KeepDefaultDrawableForPixelBox(Impl& impl, bool active)
+            : impl_(active ? &impl : nullptr) {
+            if (impl_ != nullptr) {
+                ++impl_->defaultDrawableKeptForPixelBox;
+            }
+        }
+        ~KeepDefaultDrawableForPixelBox() {
+            if (impl_ != nullptr) {
+                --impl_->defaultDrawableKeptForPixelBox;
+            }
+        }
+        KeepDefaultDrawableForPixelBox(
+            const KeepDefaultDrawableForPixelBox&) = delete;
+        KeepDefaultDrawableForPixelBox& operator=(
+            const KeepDefaultDrawableForPixelBox&) = delete;
+
+    private:
+        Impl* impl_;
+    };
 
     void applyDefaultFramebufferColorClear() {
         const bool shadowWasValid = defaultFramebufferShadowValid;
