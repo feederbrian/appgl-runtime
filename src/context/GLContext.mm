@@ -11159,24 +11159,80 @@ static TextureSampleMipRange effectiveTextureSampleMipRange(
     return range;
 }
 
+// The writer that records the order stores texels in the level. A writer
+// of one face of a colour cube map (`face`, 0 to 5) records it in that
+// face's level and in the level's object-wide record, which holds the face
+// written last: the other faces keep the order their own writers stored. A
+// writer of no single face (face -1: a layered write, or a texture of
+// another target) records every face of the level, as do the writers of a
+// depth or stencil cube map, whose readers of the whole cube take the
+// first face's record for every face.
 static void setTextureLevelFramebufferYFlipped(
     GLTextureObject& texture,
     GLint level,
-    bool yFlipped)
+    bool yFlipped,
+    GLint face = -1)
 {
-    // The writer that records the order stores texels in the level.
-    if (auto image = texture.levels.find(level);
-        image != texture.levels.end() && image->second.defined) {
+    auto image = texture.levels.find(level);
+    const bool definedLevel =
+        image != texture.levels.end() && image->second.defined;
+    if (definedLevel) {
         image->second.framebufferYFlipped = yFlipped;
         image->second.rowsOrderFree = false;
     }
-    for (auto& faceLevels : texture.cubeFaceLevels) {
-        if (auto image = faceLevels.find(level);
-            image != faceLevels.end() && image->second.defined) {
-            image->second.framebufferYFlipped = yFlipped;
-            image->second.rowsOrderFree = false;
+    const bool oneColourFace =
+        texture.target == GL_TEXTURE_CUBE_MAP && face >= 0 && face < 6 &&
+        definedLevel && isColorFormat(image->second.desc.internalFormat);
+    for (std::size_t f = 0; f < texture.cubeFaceLevels.size(); ++f) {
+        if (oneColourFace && static_cast<GLint>(f) != face) {
+            continue;
+        }
+        auto& faceLevels = texture.cubeFaceLevels[f];
+        if (auto faceImage = faceLevels.find(level);
+            faceImage != faceLevels.end() && faceImage->second.defined) {
+            faceImage->second.framebufferYFlipped = yFlipped;
+            faceImage->second.rowsOrderFree = false;
         }
     }
+}
+
+// A writer that stores texels in a level without recording a row order
+// there (a clear of part of it, a copy into it, an image store) leaves it
+// holding texels whose order matters (GLTextureImageLevel::rowsOrderFree):
+// the lookups of a level range count it again. `face` as above.
+static void markTextureLevelTexelsStored(GLTextureObject& texture,
+                                         GLint level,
+                                         GLint face = -1)
+{
+    if (auto image = texture.levels.find(level);
+        image != texture.levels.end() && image->second.defined) {
+        image->second.rowsOrderFree = false;
+    }
+    for (std::size_t f = 0; f < texture.cubeFaceLevels.size(); ++f) {
+        if (face >= 0 && face < 6 && static_cast<GLint>(f) != face) {
+            continue;
+        }
+        auto& faceLevels = texture.cubeFaceLevels[f];
+        if (auto faceImage = faceLevels.find(level);
+            faceImage != faceLevels.end() && faceImage->second.defined) {
+            faceImage->second.rowsOrderFree = false;
+        }
+    }
+}
+
+// The one face of a cube map a framebuffer write through `attachment`
+// stores texels in: the face a cube map face attachment names (its storage
+// layer), or -1 for a layered attachment, which can reach every face, and
+// for a texture of another target.
+static GLint framebufferWriteCubeFace(const GLTextureObject& storage,
+                                      const GLFramebufferAttachment& attachment,
+                                      GLint storageLayer)
+{
+    if (storage.target != GL_TEXTURE_CUBE_MAP || attachment.layered ||
+        storageLayer < 0 || storageLayer >= 6) {
+        return -1;
+    }
+    return storageLayer;
 }
 
 // The row order the last writer stored one layer of a level in, the level's
@@ -11218,6 +11274,13 @@ static bool stencilFaceWritesStencil(GLuint writeMask,
            (fail != GL_KEEP || depthFail != GL_KEEP || depthPass != GL_KEEP);
 }
 
+// One reflection of a lookup's coordinate serves every colour level the
+// lookup can read, sampledFirst to sampledLast: it takes the render order
+// when every level of the range that holds texels whose order matters
+// records it. A level that holds none (rowsOrderFree: allocated without
+// data, or cleared whole to one value, such as the levels below the one a
+// framebuffer writer drew) reads the same in either order and is not
+// counted, as depthStencilSampleRangeRowsFlipped does not count it.
 static bool textureSampleMipRangeFramebufferYFlipped(
     const GLTextureObject& sampled,
     const GLTextureObject& storage,
@@ -11230,18 +11293,24 @@ static bool textureSampleMipRangeFramebufferYFlipped(
     const GLint storageLevelOffset = sampled.viewSourceTexture != 0
         ? std::max<GLint>(sampled.viewMinLevel, 0)
         : 0;
+    bool renderOrder = false;
     for (GLint sampledLevel = sampledFirst;
          sampledLevel <= sampledLast;
          ++sampledLevel) {
         const GLint storageLevel = storageLevelOffset + sampledLevel;
         const auto image = storage.levels.find(storageLevel);
-        if (image == storage.levels.end() ||
-            !image->second.defined ||
-            !image->second.framebufferYFlipped) {
+        if (image == storage.levels.end() || !image->second.defined) {
             return false;
         }
+        if (image->second.rowsOrderFree) {
+            continue;
+        }
+        if (!image->second.framebufferYFlipped) {
+            return false;
+        }
+        renderOrder = true;
     }
-    return true;
+    return renderOrder;
 }
 
 // The row order one reflection of a lookup's coordinate takes for every
@@ -12900,6 +12969,30 @@ struct GLContext::Impl {
             *storage, texture.viewMinLevel + level, texture.viewMinLayer + layer);
     }
 
+    // An image unit or handle bound to write names `level` of `texture`
+    // (a view's level i is level viewMinLevel + i of the texture that
+    // holds its storage): the stores leave texels whose row order matters
+    // in that storage level (markTextureLevelTexelsStored).
+    void markImageLevelTexelsStored(GLTextureObject& texture, GLint level) {
+        GLTextureObject* storage = &texture;
+        GLint storageLevel = level;
+        if (texture.viewSourceTexture != 0) {
+            std::unordered_set<GLuint> visited;
+            while (storage->viewSourceTexture != 0) {
+                if (objects == nullptr ||
+                    !visited.insert(storage->viewSourceTexture).second) {
+                    return;
+                }
+                storage = objects->textures().get(storage->viewSourceTexture);
+                if (storage == nullptr) {
+                    return;
+                }
+            }
+            storageLevel = texture.viewMinLevel + level;
+        }
+        markTextureLevelTexelsStored(*storage, storageLevel);
+    }
+
     // The image units whose bound level can hold rows in the render order
     // and whose reads and writes the translator reflects for it.
     static bool imageUnitRowsFollowRecord(const GLTextureObject& texture) {
@@ -13257,7 +13350,9 @@ struct GLContext::Impl {
                     wasMarked ? "already marked" : "marked");
                 std::fflush(stderr);
             }
-            setTextureLevelFramebufferYFlipped(*texture, resolved.level, true);
+            setTextureLevelFramebufferYFlipped(
+                *texture, resolved.level, true,
+                framebufferWriteCubeFace(*texture, *attachment, resolved.layer));
             texture->wasFramebufferRenderedTo = true;
         }
     }
@@ -33008,7 +33103,8 @@ struct GLContext::Impl {
             setTextureLevelFramebufferYFlipped(
                 *texture,
                 resolved.level,
-                true);
+                true,
+                framebufferWriteCubeFace(*texture, attachment, resolved.layer));
             texture->wasFramebufferRenderedTo = true;
             // Defer readback-orientation marking until scissor state is
             // known below. Full-surface clears need only the framebuffer
@@ -35666,14 +35762,19 @@ struct GLContext::Impl {
             } else if (texture->metalTexture != nullptr) {
                 metalTex = (__bridge id<MTLTexture>)texture->metalTexture;
             }
+            // The rows of the attached image run in the order its own writer
+            // recorded (the storage level's record, or the cube map face's),
+            // within the texture's two flags.
             sourceNeedsFboYFlip =
-                readThroughView
-                    ? (resolved.attachedTexture->wasFramebufferRenderedTo ||
-                       resolved.attachedTexture->wasViewportRenderedTo ||
-                       texture->wasFramebufferRenderedTo ||
-                       texture->wasViewportRenderedTo)
-                    : (texture->wasFramebufferRenderedTo ||
-                       texture->wasViewportRenderedTo);
+                (readThroughView
+                     ? (resolved.attachedTexture->wasFramebufferRenderedTo ||
+                        resolved.attachedTexture->wasViewportRenderedTo ||
+                        texture->wasFramebufferRenderedTo ||
+                        texture->wasViewportRenderedTo)
+                     : (texture->wasFramebufferRenderedTo ||
+                        texture->wasViewportRenderedTo)) &&
+                textureLevelRowsFramebufferYFlipped(
+                    *texture, resolved.level, resolved.layer);
             // If no Metal texture, try CPU shadow
             const bool hasLazyCanonicalClearShadow =
                 texture->colorShadowAuthoritative &&
@@ -37860,11 +37961,14 @@ struct GLContext::Impl {
                     destLayer = 0;
                 }
             }
-            // Stored top-first under both clip origins (the rows below).
+            // Stored top-first under both clip origins (the rows below), in
+            // the face the attachment names when it is a cube map face (its
+            // storage layer: destLayer counts the face's own record above).
             setTextureLevelFramebufferYFlipped(
                 *writableTexture,
                 writableLevel,
-                true);
+                true,
+                writableCubeFaceImage != nullptr ? resolved.layer : -1);
             writableTexture->wasFramebufferRenderedTo = true;
         } else if (attachment.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
             GLRenderbufferObject* renderbuffer = objects->renderbuffers().get(attachment.object);
@@ -40001,18 +40105,26 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 }
                 // A depth or stencil level a blit reads holds its rows in
                 // the order its record names, whichever clip origin is
-                // current now.
+                // current now; so does a colour image a blit reads, within
+                // the texture's two flags (its record is its own level's, or
+                // its cube map face's, not that of another image a
+                // framebuffer writer drew).
                 const GLenum levelFormat =
                     levelIt->second.desc.internalFormat;
+                const bool renderedFlags =
+                    view.textureObject->wasFramebufferRenderedTo ||
+                    view.textureObject->wasViewportRenderedTo ||
+                    texture->wasFramebufferRenderedTo ||
+                    texture->wasViewportRenderedTo;
+                const bool recordedRows = textureLevelRowsFramebufferYFlipped(
+                    *texture, resolved.level, resolved.layer);
                 view.yFlip =
-                    (!destination &&
-                     (isDepthFormat(levelFormat) || isStencilFormat(levelFormat)))
-                        ? textureLevelRowsFramebufferYFlipped(
-                              *texture, resolved.level, resolved.layer)
-                        : (view.textureObject->wasFramebufferRenderedTo ||
-                           view.textureObject->wasViewportRenderedTo ||
-                           texture->wasFramebufferRenderedTo ||
-                           texture->wasViewportRenderedTo);
+                    destination
+                        ? renderedFlags
+                        : ((isDepthFormat(levelFormat) ||
+                            isStencilFormat(levelFormat))
+                               ? recordedRows
+                               : (renderedFlags && recordedRows));
                 return view;
             }
             if (attachment.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
@@ -40873,7 +40985,10 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 setTextureLevelFramebufferYFlipped(
                     *dstView.textureObject,
                     static_cast<GLint>(dstView.level),
-                    true);
+                    true,
+                    framebufferWriteCubeFace(
+                        *dstView.textureObject, attachment,
+                        static_cast<GLint>(dstView.slice)));
                 dstView.textureObject->swizzleDirty = true;
             }
             if (dstView.renderbufferObject != nullptr) {
@@ -43190,14 +43305,18 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
                 sourceStorageInternalFormat =
                     releasedNativeImage->desc.internalFormat;
             }
+            // The rows of the attached image run in the order its own writer
+            // recorded, within the texture's two flags.
             sourceNeedsFboYFlip =
-                readThroughView
-                    ? (attachedTex->wasFramebufferRenderedTo ||
-                       attachedTex->wasViewportRenderedTo ||
-                       tex->wasFramebufferRenderedTo ||
-                       tex->wasViewportRenderedTo)
-                    : (tex->wasFramebufferRenderedTo ||
-                       tex->wasViewportRenderedTo);
+                (readThroughView
+                     ? (attachedTex->wasFramebufferRenderedTo ||
+                        attachedTex->wasViewportRenderedTo ||
+                        tex->wasFramebufferRenderedTo ||
+                        tex->wasViewportRenderedTo)
+                     : (tex->wasFramebufferRenderedTo ||
+                        tex->wasViewportRenderedTo)) &&
+                textureLevelRowsFramebufferYFlipped(
+                    *tex, resolved.level, resolved.layer);
         } else {
             return false;
         }
@@ -67511,7 +67630,8 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                     setTextureLevelFramebufferYFlipped(
                         *tex,
                         resolved.level,
-                        tessRowsTopFirst);
+                        tessRowsTopFirst,
+                        framebufferWriteCubeFace(*tex, kv.second, resolved.layer));
                     tex->wasFramebufferRenderedTo = true;
                     if (markViewportReadback) {
                         tex->wasViewportRenderedTo = true;
@@ -69999,7 +70119,9 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                     if (GLTextureObject* mut = resolved.storageTexture;
                         resolved.valid && mut != nullptr) {
                         setTextureLevelFramebufferYFlipped(
-                            *mut, resolved.level, true);
+                            *mut, resolved.level, true,
+                            framebufferWriteCubeFace(
+                                *mut, kv.second, resolved.layer));
                         mut->wasViewportRenderedTo = true;
                     }
                 }
@@ -72667,7 +72789,8 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         *tex,
                         resolved.level,
                         tdi.clipOrigin == GL_LOWER_LEFT ||
-                            translatedDrawMapsUpperLeftInClipSpace(tdi));
+                            translatedDrawMapsUpperLeftInClipSpace(tdi),
+                        framebufferWriteCubeFace(*tex, kv.second, resolved.layer));
                     if (tex->metalTexture == nullptr) continue;
                     id<MTLTexture> metalTex =
                         metalTextureFromRaw(tex->metalTexture);

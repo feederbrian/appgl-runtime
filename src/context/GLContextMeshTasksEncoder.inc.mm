@@ -869,8 +869,9 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         }
         impl_->finishLazyFboCanonicalClearTextureGpuWrite(
             kv.second.object, "mesh-tasks-draw-fbo-color-write");
-        setTextureLevelFramebufferYFlipped(*tex, resolved.level,
-                                           tdi.clipOrigin == GL_LOWER_LEFT);
+        setTextureLevelFramebufferYFlipped(
+            *tex, resolved.level, tdi.clipOrigin == GL_LOWER_LEFT,
+            framebufferWriteCubeFace(*tex, kv.second, resolved.layer));
         if (tex->metalTexture == nullptr) {
             continue;
         }
@@ -943,7 +944,9 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                     impl_->resolveTextureAttachmentStorage(kv.second);
                 if (resolved.valid && resolved.storageTexture != nullptr) {
                     setTextureLevelFramebufferYFlipped(
-                        *resolved.storageTexture, resolved.level, rowsTopFirst);
+                        *resolved.storageTexture, resolved.level, rowsTopFirst,
+                        framebufferWriteCubeFace(*resolved.storageTexture,
+                                                 kv.second, resolved.layer));
                 }
             }
             if (viewportArrayReadbackFlip) {

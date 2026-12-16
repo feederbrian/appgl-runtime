@@ -99,6 +99,10 @@ bool GLContext::bindImageTexture(GLuint unit, GLuint texture, GLint level, GLboo
             ExtensionContext extensionContext(*this);
             (void)extensions::sparse_texture::ensureSparseStorageImageSidecar(
                 extensionContext, *object);
+            // Image stores through the unit store texels in the level it
+            // names (section 8.26), the storage level of a view: their row
+            // order matters there.
+            impl_->markImageLevelTexelsStored(*object, level);
         }
     }
     return true;

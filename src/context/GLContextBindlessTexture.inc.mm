@@ -225,6 +225,13 @@ bool GLContext::makeImageHandleResident(GLuint64 handle, GLenum access) {
     }
     h->resident = true;
     h->access = access;
+    // Image stores through the handle store texels in the level it names:
+    // their row order matters there (as for an image unit bound to write).
+    if (access != GL_READ_ONLY) {
+        if (GLTextureObject* object = impl_->objects->textures().get(h->texture)) {
+            impl_->markImageLevelTexelsStored(*object, h->level);
+        }
+    }
     return true;
 }
 

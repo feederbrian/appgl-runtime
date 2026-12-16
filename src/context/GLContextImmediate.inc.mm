@@ -3779,7 +3779,9 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
                         continue;
                     }
                     setTextureLevelFramebufferYFlipped(
-                        *texture, resolved.level, lowerLeft);
+                        *texture, resolved.level, lowerLeft,
+                        framebufferWriteCubeFace(*texture, *attachment,
+                                                 resolved.layer));
                     if (lowerLeft) {
                         texture->wasFramebufferRenderedTo = true;
                         if (resolved.attachedTexture != nullptr) {
@@ -12193,7 +12195,9 @@ void GLContext::endImmediate() {
                 impl_->clearTextureLazyFboCanonicalClear(image);
                 texture->colorShadowAuthoritative = true;
                 setTextureLevelFramebufferYFlipped(
-                    *texture, resolved.level, lowerLeft);
+                    *texture, resolved.level, lowerLeft,
+                    framebufferWriteCubeFace(*texture, *attachment,
+                                             resolved.layer));
                 if (lowerLeft) {
                     texture->wasFramebufferRenderedTo = true;
                 }
@@ -17347,7 +17351,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 impl_->clearTextureLazyFboCanonicalClear(image);
                 texture->colorShadowAuthoritative = true;
                 setTextureLevelFramebufferYFlipped(
-                    *texture, resolved.level, lowerLeft);
+                    *texture, resolved.level, lowerLeft,
+                    framebufferWriteCubeFace(*texture, *attachment,
+                                             resolved.layer));
                 if (lowerLeft) {
                     texture->wasFramebufferRenderedTo = true;
                 }

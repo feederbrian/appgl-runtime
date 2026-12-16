@@ -441,14 +441,12 @@ bool GLContext::clearTexSubImage(GLuint texture, GLint level,
     }
     // Zero-dimension sub-image is a validated no-op per GL spec.
     if (width == 0 || height == 0 || depth == 0) return true;
-    // A clear of part of a depth or stencil level leaves texels of more
-    // than one value in it, whose row order then matters
-    // (GLTextureImageLevel::rowsOrderFree).
-    if (!isColorFormat(internalFormat) &&
-        (xoffset != 0 || yoffset != 0 || zoffset != 0 ||
-         width != it->second.desc.width ||
-         height != it->second.desc.height ||
-         depth != it->second.desc.depth)) {
+    // A clear of part of a level leaves texels of more than one value in
+    // it, whose row order then matters (GLTextureImageLevel::rowsOrderFree).
+    if (xoffset != 0 || yoffset != 0 || zoffset != 0 ||
+        width != it->second.desc.width ||
+        height != it->second.desc.height ||
+        depth != it->second.desc.depth) {
         it->second.rowsOrderFree = false;
     }
     if (impl_->frameGraph != nullptr) {
@@ -1996,6 +1994,11 @@ bool GLContext::blitReadFBOToTextureSubImage(
                  dstZ)];
     [blit endEncoding];
     lease.commitAndWait(AppGLCommandReason::CopyTextureSubImage);
+    // The copied texels are stored in the level (in the face zoffset names
+    // of a cube map): their row order matters there now.
+    markTextureLevelTexelsStored(
+        *dstObj, level,
+        dstObj->target == GL_TEXTURE_CUBE_MAP ? zoffset : -1);
     impl_->finishLazyFboCanonicalClearTextureGpuWrite(
         dstTextureName, "copy-texture-sub-image");
     impl_->markGpuResourceWrites({
@@ -3155,6 +3158,20 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
 
     const int requestedCubeFaceIndex =
         Impl::cubeFaceIndexForTarget(requestTarget);
+    // GetTexImage returns texel row 0 first (GL 4.6 core section 8.11.4).
+    // The rows of the image a request reads run in the order the writer of
+    // THAT image recorded (GLTextureImageLevel::framebufferYFlipped: the
+    // level's own record, a cube map face's own record, the storage level a
+    // view names), not in an order a framebuffer writer of another level or
+    // face of the texture stored. The texture's two flags still bound the
+    // reversal: a draw that samples its own attachment under the lower-left
+    // origin keeps the rows it found and clears them.
+    const auto imageRowsFlipped = [&](GLint layer) -> bool {
+        return (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo) &&
+            impl_->textureLevelRowsFlipped(*obj, level, layer);
+    };
+    const GLint requestedImageLayer =
+        requestedCubeFaceIndex >= 0 ? requestedCubeFaceIndex : 0;
     const auto levelImageForReadback = [&]() -> const GLTextureImageLevel* {
         if (obj->target == GL_TEXTURE_CUBE_MAP &&
             !obj->sparseTexture &&
@@ -4056,7 +4073,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                 bufSize,
                 impl_->state->pixelStore(),
                 pixels,
-                (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo))) {
+                imageRowsFlipped(requestedImageLayer))) {
             impl_->drainPendingGpuProducers({
                 {Impl::GpuResourceAccess::Kind::Texture,
                  texture,
@@ -4160,7 +4177,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                                              bufSize,
                                              impl_->state->pixelStore(),
                                              pixels,
-                                             (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo))) {
+                                             imageRowsFlipped(requestedImageLayer))) {
                 impl_->drainPendingGpuProducers({
                     {Impl::GpuResourceAccess::Kind::Texture,
                      texture,
@@ -4189,7 +4206,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                                          bufSize,
                                          impl_->state->pixelStore(),
                                          pixels,
-                                         (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo))) {
+                                         imageRowsFlipped(requestedImageLayer))) {
             impl_->drainPendingGpuProducers({
                 {Impl::GpuResourceAccess::Kind::Texture,
                  texture,
@@ -4224,7 +4241,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                                          bufSize,
                                          impl_->state->pixelStore(),
                                          pixels,
-                                         true)) {
+                                         imageRowsFlipped(0))) {
             impl_->drainPendingGpuProducers({
                 {Impl::GpuResourceAccess::Kind::Texture,
                  texture,
@@ -4320,7 +4337,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
                                              bufSize,
                                              impl_->state->pixelStore(),
                                              pixels,
-                                             (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo))) {
+                                             imageRowsFlipped(requestedImageLayer))) {
                 impl_->drainPendingGpuProducers({
                     {Impl::GpuResourceAccess::Kind::Texture,
                      texture,
@@ -5316,13 +5333,17 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
             // surface un-flipped here and vertically mirrored relative to
             // glReadPixels of the very same attachment. Measured with
             // docs/CTS-RECONCILE-20260825/lane1-repro-readback-orientation.cpp.
-            const bool yFlipReadbackPT =
-                (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo);
+            // Each image the request reads (a face of a whole cube map
+            // among them) in the order its own record names.
+            const auto yFlipReadbackPT = [&](NSUInteger slice) -> bool {
+                return imageRowsFlipped(
+                    static_cast<GLint>(sourceSliceStart + slice));
+            };
             for (NSUInteger slice = 0; slice < numSlices; ++slice) {
                 const std::uint8_t* sliceRaw = raw.data() + slice * srcSliceBytesPT;
                 std::uint8_t* destSlice = destBasePT + slice * dstSliceBytesAlignedPT;
                 for (NSUInteger row = 0; row < texHeight; ++row) {
-                    const NSUInteger srcRow = yFlipReadbackPT
+                    const NSUInteger srcRow = yFlipReadbackPT(slice)
                         ? (texHeight - 1 - row) : row;
                     std::uint8_t* dstRow = destSlice + row * dstRowBytesAlignedPT;
                     const std::uint8_t* srcRowData = sliceRaw + srcRow * srcRowBytesPT;
@@ -5499,8 +5520,11 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
     // flipping (CKPT236 bisect).
     // ORIENTATION PARITY (lane 1): same predicate as glReadPixels and
     // glGetTextureSubImage -- see the plain-transfer path above.
-    const bool yFlipReadback =
-        (obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo);
+    // Each image the request reads (a face of a whole cube map among them)
+    // in the order its own record names.
+    const auto yFlipReadback = [&](NSUInteger slice) -> bool {
+        return imageRowsFlipped(static_cast<GLint>(sourceSliceStart + slice));
+    };
     const GLenum readbackInternalFormat = [&]() -> GLenum {
         const auto levelIt = obj->levels.find(level);
         if (levelIt != obj->levels.end() && levelIt->second.defined) {
@@ -5670,7 +5694,7 @@ bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
       const std::uint8_t* sliceRaw = raw.data() + slice * bytesPerImage;
       std::uint8_t* dest = destBase + slice * dstSliceBytesAligned;
       for (NSUInteger row = 0; row < texHeight; ++row) {
-        const NSUInteger srcRow = yFlipReadback ? (texHeight - 1 - row) : row;
+        const NSUInteger srcRow = yFlipReadback(slice) ? (texHeight - 1 - row) : row;
         for (NSUInteger col = 0; col < texWidth; ++col) {
             const std::size_t srcPixelOffset = (srcRow * texWidth + col) * srcBpp;
             const std::uint8_t* srcPixel = sliceRaw + srcPixelOffset;
