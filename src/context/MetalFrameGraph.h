@@ -931,10 +931,11 @@ struct TranslatedDrawInfo {
     // program was linked under; a draw under the other mode is drawn
     // through a variant of that text.
     GLenum clipDepthMode = 0;
-    // The injected Y-sign parameter is deliberately inert unless the
-    // draw target is on the renderbuffer-backed clip-control path. Texture
-    // FBOs and the default framebuffer keep the legacy viewport/readback
-    // orientation contract.
+    // The draw stores its rows in window order under the draw-time Y sign
+    // its vertex text carries (translatedDrawKeepsWindowOrderRows below):
+    // set by the caller for a draw into a framebuffer object
+    // (encodeTranslatedDrawAndMarkFbo); the default framebuffer keeps its
+    // rows top-first.
     bool clipControlYSignFixupEnabled = false;
     // True only when the caller knows this draw used a GL Y-up producer path
     // under LOWER_LEFT clip origin, so texture readback must undo that
@@ -1389,15 +1390,18 @@ struct TranslatedDrawInfo {
 
 // The clip origin of a translated draw (GL 4.6 core section 13.8:
 // yd = f yc / wc, f = 1 under LOWER_LEFT and -1 under UPPER_LEFT) meets the
-// row order its target keeps. A render target keeps its rows top-first,
-// the order Metal renders in and the order the readers turn over, except a
-// renderbuffer-only framebuffer object drawn by a vertex text that carries
-// the draw-time Y sign: that one keeps its rows in window order whatever
-// the origin (the vertex mirror; the stencil test and advanced blending
-// leave it off, clipControlYSignFixupEnabled says when it applies).
+// row order its target keeps. The default framebuffer keeps its rows
+// top-first, the order Metal renders in and the order its readers turn
+// over. A draw into a framebuffer object whose vertex text carries the
+// draw-time Y sign stores window row y in row y of its images, whatever
+// the origin: the sign is -f there, the viewport, the scissor box and the
+// fragment coordinate are taken in window rows, and the winding follows
+// the sign. clipControlYSignFixupEnabled says when it applies (the caller
+// leaves it off where an image the draw writes holds rows stored top-first,
+// and for the targets and draws that keep that order).
 inline bool translatedDrawKeepsWindowOrderRows(const TranslatedDrawInfo& info)
 {
-    return info.clipControlYSignFixupEnabled && !info.stencilTestEnabled;
+    return info.clipControlYSignFixupEnabled;
 }
 
 // A draw under UPPER_LEFT into a target that keeps its rows top-first takes
@@ -1405,8 +1409,8 @@ inline bool translatedDrawKeepsWindowOrderRows(const TranslatedDrawInfo& info)
 // vertex-processing stage: the viewport, the scissor, the fragment
 // coordinate, the rows it stores and the marks it leaves are those of
 // LOWER_LEFT, and the front-facing winding follows the negation (section
-// 14.6.1, equation 14.8). Under the vertex mirror the draw-time Y sign
-// already carries the origin, and the target's window order stays.
+// 14.6.1, equation 14.8). A draw in window order takes the origin in its
+// draw-time Y sign.
 inline bool translatedDrawMapsUpperLeftInClipSpace(const TranslatedDrawInfo& info)
 {
     return info.clipOrigin == GL_UPPER_LEFT &&
@@ -1414,8 +1418,8 @@ inline bool translatedDrawMapsUpperLeftInClipSpace(const TranslatedDrawInfo& inf
 }
 
 // Whether a translated draw stores its rows top-first: under either origin
-// (UPPER_LEFT mapped in clip space), unless the target keeps window order
-// under the vertex mirror.
+// (UPPER_LEFT mapped in clip space), unless it stores them in window order
+// under the draw-time Y sign.
 inline bool translatedDrawStoresRowsTopFirst(const TranslatedDrawInfo& info)
 {
     return !translatedDrawKeepsWindowOrderRows(info);

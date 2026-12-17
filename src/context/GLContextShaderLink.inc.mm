@@ -11621,6 +11621,22 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 (linkedStages & (GL_TESS_CONTROL_SHADER_BIT |
                                  GL_TESS_EVALUATION_SHADER_BIT |
                                  GL_GEOMETRY_SHADER_BIT)) == 0;
+            // The vertex function of a program whose vertex stage is its
+            // last vertex-processing stage takes the sign of y each draw
+            // binds (GL 4.6 core section 13.8: y_d = f y_c / w_c): a draw
+            // into a framebuffer object stores window row y in row y of
+            // the image, a draw into the default framebuffer stores its
+            // rows top-first, whatever the framebuffer bound at the link.
+            // The sign changes the position's y alone, after the stage
+            // wrote its clip distances. A program that captures its
+            // vertices by transform feedback is left as it is.
+            if ((linkedStages & (GL_TESS_CONTROL_SHADER_BIT |
+                                 GL_TESS_EVALUATION_SHADER_BIT |
+                                 GL_GEOMETRY_SHADER_BIT)) == 0 &&
+                programObject->transformFeedbackVaryingNames.empty()) {
+                options.enableClipControlYSignFixup = true;
+                options.clipControlYSignFixupWithClipDistances = true;
+            }
         }
         if (std::strcmp(stageName, "fragment") == 0) {
             options.fragmentCoordOriginUpperLeft =

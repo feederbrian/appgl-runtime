@@ -10057,6 +10057,34 @@ static std::uint32_t appglImmediateLogicOpBits(MTLPixelFormat format) {
     }
 }
 
+// interpolateAtOffset (the OpenGL Shading Language's interpolation
+// functions): the offset is in window pixels, y growing with the window
+// y. The translator turns the offset's y over in the text
+// (appgl_gl_to_metal_interpolate_offset) for rows stored top-first, where
+// Metal's row index grows against the window y. A draw that stores window
+// row y in target row y (under the draw-time Y sign) takes this variant of
+// its fragment text, whose offset keeps its y. An empty string when the
+// text holds no such conversion.
+static std::string translatedFragmentMslWithWindowRowInterpolateOffset(
+    const std::string& fragmentMSL)
+{
+    static constexpr const char kTurnedOver[] =
+        "    return float2(p.x, 1.0f - p.y);\n";
+    static constexpr const char kHelperHead[] =
+        "static inline float2 appgl_gl_to_metal_interpolate_offset(float2 p)\n"
+        "{\n";
+    const std::size_t head = fragmentMSL.find(kHelperHead);
+    if (head == std::string::npos ||
+        fragmentMSL.compare(head + sizeof(kHelperHead) - 1,
+                            sizeof(kTurnedOver) - 1, kTurnedOver) != 0) {
+        return std::string();
+    }
+    std::string text = fragmentMSL;
+    text.replace(head + sizeof(kHelperHead) - 1, sizeof(kTurnedOver) - 1,
+                 "    return p;\n");
+    return text;
+}
+
 static std::string translatedFragmentMslWithLowerLeftPointCoord(
     const std::string& fragmentMSL)
 {
@@ -18509,20 +18537,33 @@ struct MetalFrameGraph::Impl {
         // in window coordinates t grows from the top of the point to its
         // bottom under the UPPER_LEFT coordinate origin and from the bottom
         // to the top under LOWER_LEFT. Metal's [[point_coord]] y grows with
-        // the row index of the target. A draw under the vertex function's
-        // Y mirror (the clipControlShaderYFixup condition below, taken for
-        // a framebuffer object whose colour targets are all renderbuffers)
-        // stores window row y in target row y: Metal's y is the LOWER_LEFT
-        // t there, and the UPPER_LEFT origin is the one that turns it over.
-        // Other draws keep taking Metal's y as the UPPER_LEFT t. Both the
-        // gl_PointCoord rewrite and the COORD_REPLACE rewrite follow this.
+        // the row index of the target. A draw under the draw-time Y sign
+        // (the clipControlShaderYFixup condition below: a draw into a
+        // framebuffer object in window order) stores window row y in target
+        // row y: Metal's y is the LOWER_LEFT t there, and the UPPER_LEFT
+        // origin is the one that turns it over. Other draws keep taking
+        // Metal's y as the UPPER_LEFT t. Both the gl_PointCoord rewrite and
+        // the COORD_REPLACE rewrite follow this.
         const bool pointCoordRowsFollowWindow =
             clipControlYSignBufferSlot(info.vertexMSL) >= 0 &&
-            info.clipControlYSignFixupEnabled &&
-            !info.stencilTestEnabled;
+            info.clipControlYSignFixupEnabled;
         const bool pointCoordTurnedOver =
             (info.pointSpriteCoordOrigin == GL_LOWER_LEFT) !=
             pointCoordRowsFollowWindow;
+        bool interpolateOffsetFragmentRewritten = false;
+        if (pointCoordRowsFollowWindow && hasFragmentStage) {
+            std::string windowRowFragmentMSL =
+                translatedFragmentMslWithWindowRowInterpolateOffset(
+                    *info.fragmentMSL);
+            if (!windowRowFragmentMSL.empty()) {
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(windowRowFragmentMSL));
+                info.programMslVolatile = true;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+                interpolateOffsetFragmentRewritten = true;
+            }
+        }
         std::string pointCoordFragmentMSL;
         if (info.mode == GL_POINTS &&
             pointCoordTurnedOver &&
@@ -18926,7 +18967,8 @@ struct MetalFrameGraph::Impl {
         // GL_EXT_window_rectangles: a draw into a framebuffer object whose
         // window rectangles can fail a fragment tests each one first in its
         // fragment function, the rectangles converted to the target's rows as
-        // the scissor box is below (makeMetalScissor: top-first).
+        // the scissor box is below (makeMetalScissor: top-first, or window
+        // order under the draw-time Y sign).
         std::string windowRectanglesFragmentMSL;
         bool windowRectanglesFragmentRewritten = false;
         if (hasFragmentStage && isFBODraw && !info.rasterizerDiscard &&
@@ -18938,8 +18980,11 @@ struct MetalFrameGraph::Impl {
                 ? static_cast<std::int64_t>(info.fboHeight)
                 : static_cast<std::int64_t>(colorTexture != nil ? colorTexture.height : 0);
             std::int32_t boxes[WindowRectangles::kMaxRectangles][4] = {};
-            const GLint boxCount =
-                info.windowRectangles.targetBoxes(rtW, rtH, false, boxes);
+            const bool rowsInWindowOrder =
+                clipControlYSignBufferSlot(info.vertexMSL) >= 0 &&
+                info.clipControlYSignFixupEnabled;
+            const GLint boxCount = info.windowRectangles.targetBoxes(
+                rtW, rtH, rowsInWindowOrder, boxes);
             windowRectanglesFragmentMSL = rewriteFragmentMSLForWindowRectangles(
                 *info.fragmentMSL,
                 info.windowRectangles.mode == GL_INCLUSIVE_EXT, boxes, boxCount,
@@ -19357,9 +19402,8 @@ struct MetalFrameGraph::Impl {
         // on a pixel edge is drawn into the pixel the compatibility
         // profile's truncation names (translatedVertexMslWithPointPixelCentre).
         // The variant takes the width and height of the viewport set below
-        // (limited to the target under the vertex function's Y mirror, as
-        // there) and whether the target's rows run with GL's window rows:
-        // they do under that mirror and under the UPPER_LEFT origin outside
+        // and whether the target's rows run with GL's window rows: they do
+        // under the draw-time Y sign and under the UPPER_LEFT origin outside
         // it, and run against them otherwise. It lives in this frame, as the
         // clip-space epilogue's does, keys its own pipeline and keeps no plan.
         std::string pointPixelCentreVertexMSL;
@@ -19369,24 +19413,9 @@ struct MetalFrameGraph::Impl {
             attachmentSampleCount <= 1) {
             const bool rowsFollowWindow =
                 clipControlYSignBufferSlot(info.vertexMSL) >= 0 &&
-                info.clipControlYSignFixupEnabled &&
-                !info.stencilTestEnabled;
-            GLsizei pointViewportWidth = info.viewportWidth;
-            GLsizei pointViewportHeight = info.viewportHeight;
-            if (rowsFollowWindow && !appglCompatProfileEnabled()) {
-                const GLint targetWidth = (isFBODraw && info.fboWidth > 0)
-                    ? static_cast<GLint>(info.fboWidth)
-                    : (colorTexture != nil ? static_cast<GLint>(colorTexture.width) : 0);
-                const GLint targetHeight = (isFBODraw && info.fboHeight > 0)
-                    ? static_cast<GLint>(info.fboHeight)
-                    : (colorTexture != nil ? static_cast<GLint>(colorTexture.height) : 0);
-                pointViewportWidth = std::min<GLsizei>(
-                    pointViewportWidth,
-                    std::max<GLint>(0, targetWidth - std::max<GLint>(0, info.viewportX)));
-                pointViewportHeight = std::min<GLsizei>(
-                    pointViewportHeight,
-                    std::max<GLint>(0, targetHeight - std::max<GLint>(0, info.viewportY)));
-            }
+                info.clipControlYSignFixupEnabled;
+            const GLsizei pointViewportWidth = info.viewportWidth;
+            const GLsizei pointViewportHeight = info.viewportHeight;
             const bool rowsAgainstWindow =
                 !rowsFollowWindow &&
                 (info.clipOrigin != GL_UPPER_LEFT || upperLeftInClipSpace);
@@ -19663,6 +19692,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("alpha_test");
             } else if (coordReplaceFragmentRewritten) {
                 rejectTranslatedPlan("coord_replace");
+            } else if (interpolateOffsetFragmentRewritten) {
+                rejectTranslatedPlan("interpolate_offset");
             } else if (fragmentOutputAbiRewritten) {
                 rejectTranslatedPlan("fragment_output_abi");
             } else if (polygonStippleFragmentRewritten) {
@@ -19795,8 +19826,7 @@ struct MetalFrameGraph::Impl {
                 shaderSlots.fragmentDepthCompareControlSlot;
             clipControlShaderYFixup =
                 vertexClipControlYSignSlot >= 0 &&
-                info.clipControlYSignFixupEnabled &&
-                !info.stencilTestEnabled;
+                info.clipControlYSignFixupEnabled;
             clipControlInvertsWinding =
                 (clipControlShaderYFixup &&
                  info.clipOrigin != GL_UPPER_LEFT) ||
@@ -19817,6 +19847,7 @@ struct MetalFrameGraph::Impl {
         const char* const unkeyedFragmentVariant =
             alphaTestFragmentRewritten ? "alpha_test"
             : coordReplaceFragmentRewritten ? "coord_replace"
+            : interpolateOffsetFragmentRewritten ? "interpolate_offset"
             : polygonStippleFragmentRewritten ? "polygon_stipple"
             : depthStencilReadRewritten ? "depth_stencil_read"
             : postDepthStencilRewritten ? "post_depth_stencil"
@@ -22250,10 +22281,9 @@ struct MetalFrameGraph::Impl {
             // GL 4.6 core section 13.8.1: the GL viewport as it is, also
             // where it extends past the render target (Metal produces no
             // fragment outside the target), its rows counted from the
-            // target's top when the rows are stored top first. A draw under
-            // the vertex function's Y mirror keeps the viewport limited to
-            // the target as before: its fragment coordinate base below is
-            // computed from that limit.
+            // target's top when the rows are stored top first, and from its
+            // row 0 when they are stored in window order (under the
+            // draw-time Y sign).
             const NSUInteger rtWidthPx =
                 (isFBODraw && info.fboWidth > 0)
                     ? static_cast<NSUInteger>(info.fboWidth)
@@ -22265,7 +22295,7 @@ struct MetalFrameGraph::Impl {
             const double rtHeight = static_cast<double>(rtHeightPx);
             const GLint rtW = static_cast<GLint>(rtWidthPx);
             const GLint rtH = static_cast<GLint>(rtHeightPx);
-            const bool limitToTarget = clipControlShaderYFixup;
+            const bool limitToTarget = false;
             const GLint glX = limitToTarget
                 ? std::max<GLint>(0, info.viewportX) : info.viewportX;
             const GLint glY = limitToTarget
@@ -22379,13 +22409,15 @@ struct MetalFrameGraph::Impl {
                     : colorTexture.height;
             // Helper that converts a single GL scissor rect (bottom-up,
             // RT-relative) plus an enabled flag into a Metal scissor
-            // rect (top-down, clamped). When disabled, returns the
-            // full RT — matching GL semantics where scissor only
-            // discards when the test is on.
+            // rect (clamped), its rows counted from the target's top for
+            // rows stored top-first and from row 0 for rows stored in
+            // window order (under the draw-time Y sign). When disabled,
+            // returns the full RT — matching GL semantics where scissor
+            // only discards when the test is on.
             auto makeMetalScissor = [&](bool enabled, GLint glX, GLint glY,
                                         GLsizei glW, GLsizei glH) -> MTLScissorRect {
                 return metalScissorRectForBox(enabled, glX, glY, glW, glH,
-                                              rtW, rtH, true);
+                                              rtW, rtH, !clipControlShaderYFixup);
             };
 
             if (info.viewportArrayCount > 1) {
@@ -23129,11 +23161,9 @@ struct MetalFrameGraph::Impl {
             const NSInteger fragmentImplicitLodBiasCorrectionSlot =
                 shaderSlots.fragmentImplicitLodBiasCorrectionSlot;
             if (fragmentImplicitLodBiasCorrectionSlot >= 0) {
-                // Only a viewport limited to the target (the Y mirror's,
-                // above) scales the window coordinates to correct.
-                const float correction = clipControlShaderYFixup
-                    ? implicitLodViewportBiasCorrection(info, isFBODraw, colorTexture)
-                    : 0.0f;
+                // Only a viewport limited to the target scales the window
+                // coordinates to correct; the viewport above is the GL one.
+                const float correction = 0.0f;
                 if (logLodBias) {
                     std::fprintf(stderr,
                         "[LB-LOD-CORRECTION] stage=frag bufferSlot=%ld correction=%f viewport=%dx%d fbo=%dx%d\n",
@@ -23170,29 +23200,6 @@ struct MetalFrameGraph::Impl {
                 const float renderTargetHeight = colorTexture != nil
                     ? static_cast<float>(passTargetHeight)
                     : static_cast<float>(std::max<GLsizei>(info.viewportHeight, 1));
-                auto fragmentSamplesRenderTarget = [&](id<MTLTexture> target) {
-                    if (target == nil) return false;
-                    for (const auto& binding : info.fragmentTextures) {
-                        if (binding.metalTexture == nullptr) continue;
-                        id<MTLTexture> sampled =
-                            (__bridge id<MTLTexture>)binding.metalTexture;
-                        if (sampled == target) return true;
-                    }
-                    return false;
-                };
-                bool fragmentSamplesColorAttachment =
-                    fragmentSamplesRenderTarget(colorTexture);
-                if (!fragmentSamplesColorAttachment) {
-                    for (void* rawExtraTex : info.fboAdditionalColorTextures) {
-                        if (rawExtraTex == nullptr) continue;
-                        id<MTLTexture> extraTex =
-                            (__bridge id<MTLTexture>)rawExtraTex;
-                        if (fragmentSamplesRenderTarget(extraTex)) {
-                            fragmentSamplesColorAttachment = true;
-                            break;
-                        }
-                    }
-                }
                 bool fragmentUsesStorageImage = false;
                 for (const auto& binding : info.fragmentTextures) {
                     if (binding.metalTexture != nullptr &&
@@ -23202,42 +23209,21 @@ struct MetalFrameGraph::Impl {
                         break;
                     }
                 }
-                // A draw under the vertex function's Y mirror
-                // (clipControlShaderYFixup: the vertex function negates
-                // gl_Position.y and the viewport stays in GL coordinates)
-                // writes its colour rows in GL window order. When it binds
-                // a storage image, or its caller marked it to be read back
-                // flipped (the replay of tessellation or geometry output
-                // the CPU expanded, the draw of the primitives the CPU kept
-                // after the cull distances), encodeTranslatedDrawAndMarkFbo
-                // marks its colour attachments to be read back without a
-                // flip. Metal's [[position]].y is then the window y that
+                // A draw under the draw-time Y sign (clipControlShaderYFixup:
+                // the vertex function negates gl_Position.y, the viewport
+                // stays in GL coordinates) stores window row y in target row
+                // y: Metal's [[position]].y is the window y that
                 // gl_FragCoord.y holds (GL 4.6 section 15.2.2), so it is
-                // taken as it is: a flipped coordinate addressed the image
-                // texels of each fragment, and gave each replayed fragment
-                // the coordinate of the mirrored row of the framebuffer.
-                const bool rowsFollowWindowUnderMirror =
-                    clipControlShaderYFixup &&
-                    info.clipOrigin != GL_UPPER_LEFT &&
-                    (info.markColorAttachmentReadbackFlip ||
-                     !info.readImageTextureNames.empty() ||
-                     !info.writtenImageTextureNames.empty());
-                // A draw that samples one of its own colour attachments keeps
-                // the render target's row order in gl_FragCoord.y under the
-                // LOWER_LEFT origin (the read-modify-write form a texture
-                // barrier allows: a fetch at gl_FragCoord reads the texel the
-                // fragment writes). A draw that maps the UPPER_LEFT origin in
-                // clip space stores its rows as under LOWER_LEFT and its
-                // fetches follow the level's recorded row order, so its
-                // coordinate is flipped as any other draw's: each fragment
-                // still addresses the texel it writes.
+                // taken as it is. Every other draw stores its rows top-first
+                // under either origin (UPPER_LEFT mapped in clip space) and
+                // turns the coordinate over. A draw that samples one of its
+                // own colour attachments is no exception: its fetches follow
+                // the rows it stores, and a fetch at gl_FragCoord reads the
+                // texel the fragment writes.
                 const bool flipToLowerLeft =
+                    !clipControlShaderYFixup &&
                     (info.clipOrigin != GL_UPPER_LEFT ||
-                     upperLeftInClipSpace) &&
-                    (!fragmentSamplesColorAttachment ||
-                     (info.clipOrigin == GL_UPPER_LEFT &&
-                      upperLeftInClipSpace)) &&
-                    !rowsFollowWindowUnderMirror;
+                     upperLeftInClipSpace);
                 const auto viewportLowerLeftBase = [&]() -> float {
                     if (colorTexture == nil) {
                         return static_cast<float>(
@@ -23251,24 +23237,15 @@ struct MetalFrameGraph::Impl {
                         info.viewportHeight, availH);
                     return static_cast<float>(glY + glH);
                 }();
-                // When the vertex shader handles LOWER_LEFT Y fixup, the
-                // Metal viewport stays in GL coordinates, so fragment
-                // gl_FragCoord must use the clamped viewport as its base.
                 const float lowerLeftBase =
-                    (fragmentUsesStorageImage || clipControlShaderYFixup)
+                    fragmentUsesStorageImage
                         ? viewportLowerLeftBase
                         : renderTargetHeight;
                 // [3] is the fragment DERIVATIVE Y sign, consumed by the
                 // translator's rewriteFragmentDerivativeYForGL as
-                // `_appgl_FragCoordParams.w`. It is deliberately NOT [1]:
-                // [1] additionally suppresses the flip when the fragment
-                // shader samples the color attachment (a texture_barrier
-                // aliasing concern that has nothing to do with which way
-                // the rasterizer's rows run), and it ignores the vertex
-                // stage's clipControlShaderYFixup, which mirrors
-                // gl_Position.y and therefore makes Metal's row index run
-                // the SAME way as GL's window y. dFdy needs the raw
-                // raster-orientation sign and nothing else.
+                // `_appgl_FragCoordParams.w`: -1 where Metal's row index
+                // runs against GL's window y (rows stored top-first), +1
+                // where it runs with it (window order).
                 const float derivativeYSign =
                     ((info.clipOrigin != GL_UPPER_LEFT ||
                       upperLeftInClipSpace) &&
@@ -23279,7 +23256,7 @@ struct MetalFrameGraph::Impl {
                 const float fragCoordParams[4] = {
                     flipToLowerLeft ? lowerLeftBase : 0.0f,
                     flipToLowerLeft ? -1.0f : 1.0f,
-                    (flipToLowerLeft || rowsFollowWindowUnderMirror)
+                    (flipToLowerLeft || clipControlShaderYFixup)
                         ? 1.0f : 0.0f,
                     derivativeYSign,
                 };
@@ -23287,11 +23264,7 @@ struct MetalFrameGraph::Impl {
                 // shader-side gl_FragCoord Y synthesis. This payload is
                 // intentionally independent of the 5930a4d/c196254 FBO
                 // readback flip markers, which stay responsible only for
-                // CPU-visible readback orientation. If the fragment shader
-                // samples the active color attachment, keep Metal's
-                // render-target texture coordinate space; texture_barrier
-                // self-feedback relies on that aliasing path and is not the
-                // D-3 sampled-input case.
+                // CPU-visible readback orientation.
                 bindFragmentBytesIfNeeded(
                     encodeSubtimeSamplePtr,
                     fragCoordParams,
@@ -25249,8 +25222,7 @@ struct MetalFrameGraph::Impl {
         capture.parallelHasFragmentStage = hasFragmentStage;
         capture.parallelClipControlShaderYFixup =
             slots.vertexClipControlYSignSlot >= 0 &&
-            source.clipControlYSignFixupEnabled &&
-            !source.stencilTestEnabled;
+            source.clipControlYSignFixupEnabled;
         capture.parallelClipControlInvertsWinding =
             capture.parallelClipControlShaderYFixup &&
             source.clipOrigin != GL_UPPER_LEFT;
@@ -52288,8 +52260,7 @@ private:
             slots.vertexNeedsFragmentShadingRateState;
         out.clipControlShaderYFixup =
             slots.vertexClipControlYSignSlot >= 0 &&
-            source.clipControlYSignFixupEnabled &&
-            !source.stencilTestEnabled;
+            source.clipControlYSignFixupEnabled;
         out.clipControlInvertsWinding =
             out.clipControlShaderYFixup && source.clipOrigin != GL_UPPER_LEFT;
         out.vertexUsesMultiviewViewMask = slots.vertexUsesMultiviewViewMask;

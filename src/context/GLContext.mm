@@ -7783,23 +7783,6 @@ bool isColorAttachment(GLenum attachment) {
     return attachment >= GL_COLOR_ATTACHMENT0 && attachment < GL_COLOR_ATTACHMENT0 + 8;
 }
 
-static bool framebufferUsesRenderbufferOnlyColorTargets(
-    const GLFramebufferObject& fbo)
-{
-    bool sawRenderbufferTarget = false;
-    for (const GLenum buffer : fbo.drawBuffers) {
-        if (buffer == GL_NONE) continue;
-        const auto it = fbo.attachments.find(buffer);
-        if (it == fbo.attachments.end()) continue;
-        if (!isColorAttachment(it->first)) continue;
-        if (it->second.kind != GLFramebufferAttachment::Kind::Renderbuffer) {
-            return false;
-        }
-        sawRenderbufferTarget = true;
-    }
-    return sawRenderbufferTarget;
-}
-
 // Any GL_COLOR_ATTACHMENT0..GL_COLOR_ATTACHMENT31 — i.e. the enum
 // range spec'd in GL 4.6 §9.2.8. Used to distinguish
 // "color-attachment-shaped enum that exceeds MAX_COLOR_ATTACHMENTS"
@@ -11288,6 +11271,45 @@ static bool textureLevelRowsFramebufferYFlipped(
     return false;
 }
 
+// Whether the image a framebuffer write through an attachment reaches holds
+// rows stored in the order topRowFirst, in an order that matters: its
+// record names that order and the level holds texels (not rowsOrderFree,
+// no whole clear pending in its copy). For a cube map the face's own record
+// decides (`face`, 0 to 5), or every face's for a write that can reach them
+// all (face -1); a cube map level without face records, and every other
+// texture, take the level's record.
+static bool textureImageHoldsRows(const GLTextureObject& texture,
+                                  GLint level,
+                                  GLint face,
+                                  bool topRowFirst)
+{
+    auto holds = [topRowFirst](const GLTextureImageLevel& image) {
+        return image.defined && image.framebufferYFlipped == topRowFirst &&
+               !image.rowsOrderFree && !image.lazyFboCanonicalClearPending;
+    };
+    if (texture.target == GL_TEXTURE_CUBE_MAP) {
+        bool sawFace = false;
+        for (std::size_t f = 0; f < texture.cubeFaceLevels.size(); ++f) {
+            if (face >= 0 && face < 6 && static_cast<GLint>(f) != face) {
+                continue;
+            }
+            const auto& faceLevels = texture.cubeFaceLevels[f];
+            if (const auto image = faceLevels.find(level);
+                image != faceLevels.end() && image->second.defined) {
+                sawFace = true;
+                if (holds(image->second)) {
+                    return true;
+                }
+            }
+        }
+        if (sawFace) {
+            return false;
+        }
+    }
+    const auto image = texture.levels.find(level);
+    return image != texture.levels.end() && holds(image->second);
+}
+
 // A face of the stencil state writes the stencil value of a fragment the
 // stencil test reaches when its write mask has a bit set and one of its
 // three operations is not KEEP (GL 4.6 core section 17.3.5; with the stencil
@@ -12896,6 +12918,94 @@ struct GLContext::Impl {
                          writer);
         }
         return replaceMetalTexture(texture, textureName);
+    }
+
+    // A translated draw into a framebuffer object can store its rows in
+    // window order, window row y in row y of every colour image it writes
+    // (the order an upload stores texels in, GL 4.6 core section 9.5), when
+    // its vertex text carries the draw-time Y sign and it tests no depth or
+    // stencil plane; it then stores the order its images hold. It stores
+    // window order when they hold texels in that order, or hold none whose
+    // order matters and the framebuffer has no depth or stencil image, and
+    // top-first when one holds rows another writer stored top-first, or none
+    // holds rows and the framebuffer has a depth or stencil image (the
+    // tested draws that follow store top-first). An image of the other order
+    // is turned over before the draw (keepColorImageRowOrder). A draw keeps
+    // storing top-first wherever it cannot store window order: under a test
+    // of the depth or stencil planes (their writers and readers keep the
+    // render order they record), into a renderbuffer (whose record names the
+    // render order from its allocation) or a multisample image (its sample
+    // positions are those GetMultisamplefv reports for top-first rows), into
+    // a framebuffer without colour images, under an advanced blend equation
+    // (the destination copy it reads is addressed by the target's row), and
+    // as a replay of tessellation or geometry output the CPU expanded (its
+    // caller marks it), which keeps the order of the stages it replays.
+    bool translatedDrawStoresWindowOrderRows(
+        const TranslatedDrawInfo& tdi,
+        GLuint drawFboName,
+        bool hasClipControlYSignParameter) const {
+        if (drawFboName == 0 || !hasClipControlYSignParameter ||
+            objects == nullptr || tdi.markColorAttachmentReadbackFlip ||
+            (tdi.blend.enabled && tdi.blend.advancedEquation) ||
+            tdi.depthTestEnabled || tdi.stencilTestEnabled ||
+            tdi.depthBoundsTestEnabled) {
+            return false;
+        }
+        const GLFramebufferObject* fbo =
+            objects->framebuffers().get(drawFboName);
+        if (fbo == nullptr) {
+            return false;
+        }
+        bool sawImage = false;
+        bool sawTexelOrderRows = false;
+        for (const auto& kv : fbo->attachments) {
+            const GLFramebufferAttachment& attachment = kv.second;
+            if (!isColorAttachment(kv.first) ||
+                attachment.kind == GLFramebufferAttachment::Kind::None ||
+                attachment.object == 0) {
+                continue;
+            }
+            if (attachment.kind != GLFramebufferAttachment::Kind::Texture) {
+                return false;
+            }
+            const ResolvedTextureAttachment resolved =
+                resolveTextureAttachmentStorage(attachment);
+            if (!resolved.valid || resolved.storageTexture == nullptr) {
+                return false;
+            }
+            const GLTextureObject& storage = *resolved.storageTexture;
+            if (storage.desc.samples > 1 ||
+                storage.target == GL_TEXTURE_2D_MULTISAMPLE ||
+                storage.target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+                return false;
+            }
+            const GLint face =
+                framebufferWriteCubeFace(storage, attachment, resolved.layer);
+            if (textureImageHoldsRows(storage, resolved.level, face, true)) {
+                return false;
+            }
+            sawTexelOrderRows = sawTexelOrderRows ||
+                textureImageHoldsRows(storage, resolved.level, face, false);
+            sawImage = true;
+        }
+        if (!sawImage) {
+            return false;
+        }
+        if (sawTexelOrderRows) {
+            return true;
+        }
+        // No image holds rows: the first writer decides, and a framebuffer
+        // with a depth or stencil image is drawn top-first.
+        for (const GLenum plane : {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT,
+                                   GL_DEPTH_STENCIL_ATTACHMENT}) {
+            const auto it = fbo->attachments.find(plane);
+            if (it != fbo->attachments.end() &&
+                it->second.kind != GLFramebufferAttachment::Kind::None &&
+                it->second.object != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // Before a draw stores the depth or stencil planes it writes in the
@@ -72242,21 +72352,6 @@ static bool translatedDrawMslWritesViewportArrayIndex(
         mslWritesViewportArrayIndex(tdi.vertexMSL));
 }
 
-static bool translatedDrawUsesFragCoordParams(
-    const TranslatedDrawInfo& tdi,
-    bool cacheEnabled,
-    bool validateEnabled) {
-    const bool liveValue =
-        tdi.fragmentMSL != nullptr &&
-        tdi.fragmentMSL->find("_appgl_FragCoordParams") != std::string::npos;
-    return selectTranslatedDrawMslPredicate(
-        cacheEnabled,
-        validateEnabled,
-        tdi.mslPredicateCacheValid,
-        tdi.fragmentMslUsesFragCoordParams,
-        liveValue);
-}
-
 static GLenum sampleYFlipEffectiveTarget(const GLTextureObject& texture) {
     return texture.desc.target != 0 ? texture.desc.target : texture.target;
 }
@@ -72316,7 +72411,8 @@ static bool translatedDrawFragmentSamplesOwnColorTarget(
 static void markDefaultFramebufferFboColorSampleYFlip(
     TranslatedDrawInfo& tdi,
     GLObjectStore* objects,
-    GLuint drawFboName)
+    GLuint drawFboName,
+    bool selfSamplingKeepsRasterRows = true)
 {
     if (objects == nullptr) {
         return;
@@ -72327,10 +72423,15 @@ static void markDefaultFramebufferFboColorSampleYFlip(
     // its fetches reflected, by that level's own record, unless the frame
     // graph keeps gl_FragCoord.y in Metal's row order for this draw: a
     // framebuffer draw under the lower-left clip origin that samples one of
-    // its own colour targets. Its fetches keep that row order. A sample
-    // filters over the whole sampled range with one coordinate, so its
-    // reflection stays a property of the range: every level of it marked.
+    // its own colour targets on a route that keeps that order
+    // (selfSamplingKeepsRasterRows). Its fetches keep that row order. A
+    // translated draw keeps no such order: its gl_FragCoord.y is the window
+    // y of every other draw, and a fetch there reads the texel the fragment
+    // writes in either row order. A sample filters over the whole sampled
+    // range with one coordinate, so its reflection stays a property of the
+    // range: every level of it marked.
     const bool fetchesFollowStoredRows =
+        !selfSamplingKeepsRasterRows ||
         drawFboName == 0 ||
         tdi.clipOrigin == GL_UPPER_LEFT ||
         !translatedDrawFragmentSamplesOwnColorTarget(tdi);
@@ -72688,31 +72789,6 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
         GLDrawDetailScope detail(
             drawDetailProfile,
             GLDrawDetailBucket::TranslatedFixedFunctionTransientHazards);
-        const bool hasClipControlYSignParameter =
-            translatedDrawHasClipControlYSignParameter(
-                tdi,
-                hotpathInvariantMslPredicatesEnabled,
-                hotpathInvariantMslPredicatesValidateEnabled);
-        if (hasClipControlYSignParameter && drawFboName != 0) {
-            if (const GLFramebufferObject* fbo =
-                    objects->framebuffers().get(drawFboName)) {
-                phase2PlanSetFixedStateBool(
-                    tdi,
-                    tdi.clipControlYSignFixupEnabled,
-                    framebufferUsesRenderbufferOnlyColorTargets(*fbo));
-            }
-        } else {
-            phase2PlanSetFixedStateBool(
-                tdi, tdi.clipControlYSignFixupEnabled, false);
-        }
-        if (tdi.blend.enabled && tdi.blend.advancedEquation) {
-            // Advanced-blend sidecar shaders read the destination snapshot
-            // by Metal [[position]], so keep the legacy FBO viewport/scissor
-            // Y-flip contract instead of the renderbuffer-only shader
-            // Y-sign path.
-            phase2PlanSetFixedStateBool(
-                tdi, tdi.clipControlYSignFixupEnabled, false);
-        }
         if (drawFboName != 0) {
             if (const GLFramebufferObject* drawFbo =
                     objects->framebuffers().get(drawFboName)) {
@@ -72740,6 +72816,18 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                 }
             }
         }
+        // The row order the draw stores (translatedDrawStoresWindowOrderRows),
+        // after the tests the framebuffer's images leave enabled.
+        const bool hasClipControlYSignParameter =
+            translatedDrawHasClipControlYSignParameter(
+                tdi,
+                hotpathInvariantMslPredicatesEnabled,
+                hotpathInvariantMslPredicatesValidateEnabled);
+        phase2PlanSetFixedStateBool(
+            tdi,
+            tdi.clipControlYSignFixupEnabled,
+            translatedDrawStoresWindowOrderRows(
+                tdi, drawFboName, hasClipControlYSignParameter));
         if (translatedDrawMslWritesRenderTargetArrayIndex(
                 tdi,
                 hotpathInvariantMslPredicatesEnabled,
@@ -72810,51 +72898,15 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
         // Before the draw stores its rows, and before the reflection of its
         // lookups is read from the records below, each colour image of the
         // framebuffer keeps one row order (keepDrawFramebufferColorRowOrder),
-        // the order the draw stores and records after it: top-first under
-        // either origin. A draw under the lower-left origin that samples one
-        // of its own colour images keeps Metal's row order for its fragment
-        // coordinate and its fetches and leaves marks of its own: it is left
-        // as it is.
+        // the order the draw stores and records after it: window order under
+        // the draw-time Y sign (translatedDrawStoresWindowOrderRows above),
+        // else top-first under either origin.
         if (drawFboName != 0) {
-            bool samplesOwnColorImage =
-                translatedDrawFragmentSamplesOwnColorTarget(tdi);
-            if (!samplesOwnColorImage && !tdi.fragmentTextures.empty()) {
-                if (const GLFramebufferObject* fbo =
-                        objects->framebuffers().get(drawFboName)) {
-                    for (const auto& kv : fbo->attachments) {
-                        if (samplesOwnColorImage) {
-                            break;
-                        }
-                        if (!isColorAttachment(kv.first) ||
-                            kv.second.kind !=
-                                GLFramebufferAttachment::Kind::Texture) {
-                            continue;
-                        }
-                        const ResolvedTextureAttachment self =
-                            resolveTextureAttachmentStorage(kv.second);
-                        if (!self.valid || self.storageTexture == nullptr ||
-                            self.storageTexture->metalTexture == nullptr) {
-                            continue;
-                        }
-                        for (const auto& binding : tdi.fragmentTextures) {
-                            if (binding.metalTexture ==
-                                self.storageTexture->metalTexture) {
-                                samplesOwnColorImage = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            if (!(samplesOwnColorImage && tdi.clipOrigin == GL_LOWER_LEFT)) {
-                keepDrawFramebufferColorRowOrder(
-                    tdi.clipOrigin == GL_LOWER_LEFT ||
-                        translatedDrawMapsUpperLeftInClipSpace(tdi),
-                    "draw");
-            }
+            keepDrawFramebufferColorRowOrder(
+                translatedDrawStoresRowsTopFirst(tdi), "draw");
         }
         markDefaultFramebufferFboColorSampleYFlip(
-            tdi, objects.get(), drawFboName);
+            tdi, objects.get(), drawFboName, false);
     }
 
     if (drawPathProfile.enabled) {
@@ -73247,6 +73299,15 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
         } else {
             if (GLFramebufferObject* fbo =
                     objects->framebuffers().get(drawFboName)) {
+                // The order the draw stored its rows in
+                // (translatedDrawStoresWindowOrderRows): window order under
+                // the draw-time Y sign, else top-first under either origin
+                // (a draw under UPPER_LEFT maps it in clip space).
+                const bool clipControlShaderYFixup =
+                    translatedDrawUsesClipControlYSign(
+                        tdi,
+                        hotpathInvariantMslPredicatesEnabled,
+                        hotpathInvariantMslPredicatesValidateEnabled);
                 for (const auto& kv : fbo->attachments) {
                     if (!isColorAttachment(kv.first)) continue;
                     if (kv.second.kind !=
@@ -73269,8 +73330,9 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                     setTextureLevelFramebufferYFlipped(
                         *tex,
                         resolved.level,
-                        tdi.clipOrigin == GL_LOWER_LEFT ||
-                            translatedDrawMapsUpperLeftInClipSpace(tdi),
+                        !clipControlShaderYFixup &&
+                            (tdi.clipOrigin == GL_LOWER_LEFT ||
+                             translatedDrawMapsUpperLeftInClipSpace(tdi)),
                         framebufferWriteCubeFace(*tex, kv.second, resolved.layer));
                     if (tex->metalTexture == nullptr) continue;
                     id<MTLTexture> metalTex =
@@ -73279,155 +73341,23 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         tex->msaaFramebufferWriteNeedsSamplerFlush = true;
                     }
                 }
-                // Split the two color-texture readback contracts:
-                // ordinary LOWER_LEFT FBO draws mark framebuffer readback
-                // only, while viewport-routed GS/cull paths also mark the
-                // narrower glGetTexImage Y-unflip flag.
-                const bool clipControlShaderYFixup =
-                    translatedDrawUsesClipControlYSign(
-                        tdi,
-                        hotpathInvariantMslPredicatesEnabled,
-                        hotpathInvariantMslPredicatesValidateEnabled) &&
-                    !tdi.stencilTestEnabled;
-                // ORIENTATION PARITY (lane 1, part 2): a draw whose fragment
-                // stage samples one of its own colour attachments has its
-                // gl_FragCoord.y flip SUPPRESSED for the whole draw --
-                // MetalFrameGraph.mm's `flipToLowerLeft` is
-                // `(clipOrigin != GL_UPPER_LEFT) && !fragmentSamplesColorAttachment`,
-                // the render-to-self aliasing path texture_barrier relies on.
-                // Such a draw therefore runs entirely in Metal row space and
-                // writes rows that are NOT Y-flipped, so the surface must not be
-                // marked as needing a readback un-flip. The suppression predicate
-                // has to be the same one on both sides or glReadPixels returns the
-                // surface upside down (measured on a0b525b with
-                // docs/CTS-RECONCILE-20260825/lane1-repro-orientation-matrix.cpp:
-                // SELFORCL readPixels reported rows 7..0 for a shader that wrote
-                // uint(gl_FragCoord.y)). Restricted to the LOWER_LEFT term: under
-                // `clipControlShaderYFixup` the mirror is done in the VERTEX stage
-                // by negating gl_Position.y, which this suppression does not touch.
-                bool fragmentSamplesColorAttachment = false;
-                if (!tdi.fragmentTextures.empty()) {
-                    for (const auto& kv : fbo->attachments) {
-                        if (!isColorAttachment(kv.first)) continue;
-                        if (kv.second.kind !=
-                                GLFramebufferAttachment::Kind::Texture) continue;
-                        const ResolvedTextureAttachment resolvedSelf =
-                            resolveTextureAttachmentStorage(kv.second);
-                        if (!resolvedSelf.valid ||
-                            resolvedSelf.storageTexture == nullptr) continue;
-                        void* const attachedRaw =
-                            resolvedSelf.storageTexture->metalTexture;
-                        if (attachedRaw == nullptr) continue;
-                        for (const auto& binding : tdi.fragmentTextures) {
-                            if (binding.metalTexture == attachedRaw) {
-                                fragmentSamplesColorAttachment = true;
-                                break;
-                            }
-                        }
-                        if (fragmentSamplesColorAttachment) break;
-                    }
-                }
-                // A draw that maps UPPER_LEFT in clip space stores its rows as
-                // under LOWER_LEFT and is marked so.
+                // The colour images' texture-wide flags: a draw that stored
+                // its rows top-first under either origin sets the one its
+                // readers turn rows over by, a draw its caller marked to be
+                // read back flipped (the replay of tessellation or geometry
+                // output the CPU expanded, the draw of the primitives the CPU
+                // kept after the cull distances) the narrower one too. A draw
+                // that samples one of its own colour attachments is drawn and
+                // marked as any other: its gl_FragCoord.y and its fetches
+                // follow the rows it stores. A draw in window order sets
+                // neither: each image's record says what it holds.
                 const bool topFirstRowsUnderEitherOrigin =
                     tdi.clipOrigin == GL_LOWER_LEFT ||
                     translatedDrawMapsUpperLeftInClipSpace(tdi);
-                // Only under LOWER_LEFT does a draw that samples its own
-                // colour attachment keep the render target's row order. Under
-                // UPPER_LEFT, mapped in clip space, its fragment coordinate
-                // is flipped as any other draw's (MetalFrameGraph's
-                // flipToLowerLeft), so it stores its rows top-first and is
-                // marked as any other draw.
-                const bool selfRowsInRasterOrder =
-                    fragmentSamplesColorAttachment &&
-                    tdi.clipOrigin == GL_LOWER_LEFT;
                 const bool lowerLeftFramebufferReadbackFlip =
                     topFirstRowsUnderEitherOrigin &&
-                    !clipControlShaderYFixup &&
-                    !selfRowsInRasterOrder;
-                const bool namesMSSampledSidecars =
-                    tdi.fragmentMSL != nullptr &&
-                    tdi.fragmentMSL->find("appgl_ms_sampled_sidecar_") !=
-                        std::string::npos;
-                const bool namesMSImageSampleCounts =
-                    tdi.fragmentMSL != nullptr &&
-                    tdi.fragmentMSL->find("appgl_ms_storage_image_samples") !=
-                        std::string::npos;
-                // A fragment text that names the companion and the counts
-                // only in its textureSamples and textureSize queries carries
-                // the translator's mark appgl_ms_sampled_queries_only: its
-                // rows are read back as they were before its queries named
-                // them.
-                const bool msSampledQueriesOnly =
-                    (namesMSSampledSidecars || namesMSImageSampleCounts) &&
-                    tdi.fragmentMSL->find("appgl_ms_sampled_queries_only") !=
-                        std::string::npos;
-                const bool usesMSSampledSidecars =
-                    namesMSSampledSidecars && !msSampledQueriesOnly;
-                const bool usesMSStorageSidecars =
-                    tdi.fragmentMSL != nullptr &&
-                    ((namesMSImageSampleCounts && !msSampledQueriesOnly) ||
-                     tdi.fragmentMSL->find("appgl_ms_storage_read_sidecar_") !=
-                         std::string::npos ||
-                     tdi.fragmentMSL->find("appgl_ms_storage_sparse_") !=
-                         std::string::npos);
-                // A storage-image draw, and a draw its caller marked to be
-                // read back flipped (the replay of tessellation or
-                // geometry output the CPU expanded, the draw of the
-                // primitives the CPU kept after the cull distances),
-                // under the vertex mirror keeps its rows in GL window
-                // order and its fragment coordinate unflipped
-                // (MetalFrameGraph's fragment coordinate payload), so its
-                // colour rows are read back without a flip: the two sides
-                // take the same predicate.
-                const bool usesShaderImageBindings =
-                    !tdi.readImageTextureNames.empty() ||
-                    !tdi.writtenImageTextureNames.empty();
-                const bool shaderYFixupReadbackFlip =
-                    tdi.clipOrigin == GL_LOWER_LEFT &&
-                    clipControlShaderYFixup &&
-                    !usesMSSampledSidecars &&
-                    !usesMSStorageSidecars &&
-                    !usesShaderImageBindings &&
-                    !tdi.markColorAttachmentReadbackFlip &&
-                    translatedDrawUsesFragCoordParams(
-                        tdi,
-                        hotpathInvariantMslPredicatesEnabled,
-                        hotpathInvariantMslPredicatesValidateEnabled);
-                // ORIENTATION PARITY (lane 1, part 3): the marker describes the
-                // orientation of the CONTENT, so the LAST writer decides it. A draw
-                // whose gl_FragCoord.y flip was suppressed because it samples its own
-                // colour attachment (see part 2 above) has just rewritten the surface
-                // in Metal row order, and any earlier claim that its rows run
-                // backwards is now stale. For KHR-GL46.texture_barrier.* that stale
-                // claim comes from the deqp framework's clear of the eight R32UI
-                // attachments -- measured with temporary instrumentation on
-                // same-texel-rw: 8 sets from the clear path, 7 render-to-self draws
-                // that correctly do NOT set, and glGetTexImage then un-flipping a
-                // surface written Metal-native.
-                // This runs OUTSIDE the marking guard below on purpose: that guard is
-                // false for exactly these draws, so a reset written inside it is never
-                // reached (measured -- it left all 8 CTS texture_barrier rows red).
-                // Resetting here rather than suppressing the clear-path set is also
-                // deliberate: the broader change stripped the marker from legacy
-                // fixed-function FBO draws that never set it themselves and turned
-                // `spec@!opengl 1.4@triangle-rasterization-fbo` pass -> skip.
-                if (selfRowsInRasterOrder &&
-                    topFirstRowsUnderEitherOrigin &&
-                    !clipControlShaderYFixup) {
-                    for (const auto& kv : fbo->attachments) {
-                        if (!isColorAttachment(kv.first)) continue;
-                        if (kv.second.kind !=
-                                GLFramebufferAttachment::Kind::Texture) continue;
-                        if (GLTextureObject* tex =
-                                objects->textures().get(kv.second.object)) {
-                            tex->wasFramebufferRenderedTo = false;
-                        }
-                    }
-                }
+                    !clipControlShaderYFixup;
                 if (lowerLeftFramebufferReadbackFlip ||
-                    shaderYFixupReadbackFlip ||
-                    clipControlShaderYFixup ||
                     tdi.markColorAttachmentReadbackFlip) {
                     for (const auto& kv : fbo->attachments) {
                         if (!isColorAttachment(kv.first)) continue;
@@ -73435,11 +73365,8 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                                 GLFramebufferAttachment::Kind::Renderbuffer) {
                             if (GLRenderbufferObject* rb =
                                     objects->renderbuffers().get(kv.second.object)) {
-                                // A marked draw under the vertex mirror
-                                // wrote its rows in window order.
                                 rb->framebufferReadbackYFlip =
                                     lowerLeftFramebufferReadbackFlip ||
-                                    shaderYFixupReadbackFlip ||
                                     (tdi.markColorAttachmentReadbackFlip &&
                                      !clipControlShaderYFixup);
                             }
@@ -73449,9 +73376,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                                 GLFramebufferAttachment::Kind::Texture) continue;
                         if (GLTextureObject* tex =
                                 objects->textures().get(kv.second.object)) {
-                            if (lowerLeftFramebufferReadbackFlip ||
-                                (clipControlShaderYFixup &&
-                                 !usesMSSampledSidecars)) {
+                            if (lowerLeftFramebufferReadbackFlip) {
                                 tex->wasFramebufferRenderedTo = true;
                             }
                             if (tdi.markColorAttachmentReadbackFlip) {
@@ -73475,8 +73400,13 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                     if (GLRenderbufferObject* rb =
                             objects->renderbuffers().get(it->second.object)) {
                         rb->wasMetalDepthRendered = true;
-                        rb->framebufferReadbackYFlip =
-                            lowerLeftFramebufferReadbackFlip;
+                        // A draw in window order wrote no renderbuffer
+                        // plane (a plane it tests keeps it top-first):
+                        // the renderbuffer keeps its record.
+                        if (!clipControlShaderYFixup) {
+                            rb->framebufferReadbackYFlip =
+                                lowerLeftFramebufferReadbackFlip;
+                        }
                     }
                 };
                 markDepthAttachment(GL_DEPTH_ATTACHMENT);
@@ -73521,12 +73451,10 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         // contents a cached sampling copy was made from.
                         markDepthStencilSamplingCopyStale(
                             *tex, it->second.object, "draw");
-                        // Under the vertex mirror (clipControlShaderYFixup)
-                        // the rows are stored in window order (the depth
-                        // renderbuffer's flag above is cleared for it), so
-                        // only a draw without the mirror marks them render
-                        // order (under UPPER_LEFT it maps the origin in clip
-                        // space).
+                        // Under the draw-time Y sign (clipControlShaderYFixup)
+                        // the rows are stored in window order, so only a
+                        // draw without it marks them render order (under
+                        // UPPER_LEFT it maps the origin in clip space).
                         const bool renderOrderRows =
                             topFirstRowsUnderEitherOrigin &&
                             !clipControlShaderYFixup;
@@ -73535,9 +73463,9 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                             tex->wasViewportRenderedTo = true;
                         }
                         // The level the draw wrote records the order it
-                        // stored: the render order without the mirror, window
-                        // order under the mirror, for every depth or stencil
-                        // format.
+                        // stored: the render order without the draw-time Y
+                        // sign, window order under it, for every depth or
+                        // stencil format.
                         if ((attEnum != GL_STENCIL_ATTACHMENT &&
                              writesDepthPlane) ||
                             (attEnum != GL_DEPTH_ATTACHMENT &&
