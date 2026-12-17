@@ -395,6 +395,10 @@ bool appglPolygonFrontFacing(const Matrix4& clipMatrix,
     return frontFace == GL_CW ? area < 0.0 : area > 0.0;
 }
 
+// The formats of base internal format DEPTH_COMPONENT or DEPTH_STENCIL:
+// a fixed-function lookup of such a texture follows DEPTH_TEXTURE_MODE,
+// TEXTURE_COMPARE_MODE and TEXTURE_COMPARE_FUNC (GL 4.6 compatibility
+// section 8.23.1).
 bool appglImmediateTextureFormatIsDepth(GLenum internalFormat) {
     switch (internalFormat) {
         case GL_DEPTH_COMPONENT:
@@ -402,20 +406,52 @@ bool appglImmediateTextureFormatIsDepth(GLenum internalFormat) {
         case GL_DEPTH_COMPONENT24:
         case GL_DEPTH_COMPONENT32:
         case GL_DEPTH_COMPONENT32F:
+        case GL_DEPTH_STENCIL:
+        case GL_DEPTH24_STENCIL8:
+        case GL_DEPTH32F_STENCIL8:
             return true;
         default:
             return false;
     }
 }
 
+// The formats of base internal format DEPTH_STENCIL.
+bool appglImmediateTextureFormatIsDepthStencil(GLenum internalFormat) {
+    return internalFormat == GL_DEPTH_STENCIL ||
+           internalFormat == GL_DEPTH24_STENCIL8 ||
+           internalFormat == GL_DEPTH32F_STENCIL8;
+}
+
+// A DEPTH_STENCIL texture whose DEPTH_STENCIL_TEXTURE_MODE is
+// STENCIL_INDEX returns its stencil indices (section 8.23.1: r = St), and
+// no comparison is made. The indices are integers, which the texture
+// functions here do not apply: such a lookup takes no texture function
+// and compares nothing.
+bool appglImmediateTextureReadsStencilIndex(GLenum internalFormat,
+                                            const GLTextureParameters& params) {
+    return appglImmediateTextureFormatIsDepthStencil(internalFormat) &&
+           params.depthStencilTextureMode == GL_STENCIL_INDEX;
+}
+
+// Section 8.23.1: "If the texture's internal format indicates a
+// fixed-point depth texture, then Dt and Dref are clamped to the range
+// [0, 1]; otherwise no clamping is performed."
+bool appglImmediateTextureDepthIsFixedPoint(GLenum internalFormat) {
+    return internalFormat != GL_DEPTH_COMPONENT32F &&
+           internalFormat != GL_DEPTH32F_STENCIL8;
+}
+
 // The comparison function of a fixed-function lookup (GL 4.6
 // compatibility section 8.23.1): TEXTURE_COMPARE_FUNC while the texture's
-// base internal format is DEPTH_COMPONENT and TEXTURE_COMPARE_MODE is
-// COMPARE_R_TO_TEXTURE, else 0. `params` is the lookup's state: the bound
-// sampler object's where one is bound (section 8.2).
+// base internal format is DEPTH_COMPONENT, or DEPTH_STENCIL with its
+// depth read (DEPTH_STENCIL_TEXTURE_MODE DEPTH_COMPONENT), and
+// TEXTURE_COMPARE_MODE is COMPARE_REF_TO_TEXTURE, else 0. `params` is the
+// lookup's state: the bound sampler object's where one is bound (section
+// 8.2).
 GLenum appglImmediateTextureCompareFunc(GLenum internalFormat,
                                         const GLTextureParameters& params) {
     if (!appglImmediateTextureFormatIsDepth(internalFormat) ||
+        appglImmediateTextureReadsStencilIndex(internalFormat, params) ||
         params.compareMode != GL_COMPARE_REF_TO_TEXTURE) {
         return 0;
     }
@@ -441,6 +477,10 @@ std::uint32_t appglImmediateTextureBaseClass(
     const GLTextureParameters* params = nullptr
 ) {
     if (appglImmediateTextureFormatIsDepth(internalFormat)) {
+        if (params != nullptr &&
+            appglImmediateTextureReadsStencilIndex(internalFormat, *params)) {
+            return 0u;
+        }
         return appglImmediateDepthTextureBaseClass(
             params != nullptr ? params->depthTextureMode : GL_LUMINANCE);
     }
@@ -3451,7 +3491,7 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
         const GLenum compareFunc = appglImmediateTextureCompareFunc(
             unitTexture.internalFormat, unitTexture.params);
         const bool compareClamp =
-            unitTexture.internalFormat != GL_DEPTH_COMPONENT32F;
+            appglImmediateTextureDepthIsFixedPoint(unitTexture.internalFormat);
         if (!second) {
             state.metalTexture = unitTexture.metalTexture;
             state.metalSamplerState = unitTexture.samplerState;
@@ -11233,6 +11273,15 @@ void GLContext::endImmediate() {
                 return false;
             }
             const auto& textureParams = texture->params;
+            // The level's CPU texels this mirror reads hold no depth values
+            // of a DEPTH_STENCIL texture: while its depth is read, the GPU
+            // draw holds the lookup.
+            if (appglImmediateTextureFormatIsDepthStencil(
+                    texture->desc.internalFormat) &&
+                !appglImmediateTextureReadsStencilIndex(
+                    texture->desc.internalFormat, textureParams)) {
+                return false;
+            }
             const auto& samplerParams = effectiveSamplerParams(0, *texture);
             // A depth texture in compare mode returns the result of the
             // comparison (GL 4.6 compatibility section 8.23.1), which this
@@ -11557,6 +11606,14 @@ void GLContext::endImmediate() {
                 // GPU draw's (as for the two-dimensional texture above).
                 if (appglImmediateTextureCompareFunc(
                         texture->desc.internalFormat, samplerParams) != 0) {
+                    return false;
+                }
+                // So is the lookup of a DEPTH_STENCIL texture's depth: the
+                // CPU texels hold none (as above).
+                if (appglImmediateTextureFormatIsDepthStencil(
+                        texture->desc.internalFormat) &&
+                    !appglImmediateTextureReadsStencilIndex(
+                        texture->desc.internalFormat, texture->params)) {
                     return false;
                 }
                 const GLint level = std::max<GLint>(texture->params.baseLevel, 0);
@@ -12405,8 +12462,8 @@ void GLContext::endImmediate() {
             if (fixedFunctionTextureParamsValid) {
                 info.textureCompareFunc = appglImmediateTextureCompareFunc(
                     fixedFunctionTextureInternalFormat, fixedFunctionTextureParams);
-                info.textureCompareClamp =
-                    fixedFunctionTextureInternalFormat != GL_DEPTH_COMPONENT32F;
+                info.textureCompareClamp = appglImmediateTextureDepthIsFixedPoint(
+                    fixedFunctionTextureInternalFormat);
                 info.textureCompareBorderDepth =
                     fixedFunctionTextureParams.borderColor[0];
             }
@@ -12436,8 +12493,8 @@ void GLContext::endImmediate() {
                     fixedFunctionTextureInternalFormat1);
             info.textureCompareFunc1 = appglImmediateTextureCompareFunc(
                 fixedFunctionTextureInternalFormat1, fixedFunctionTextureParams1);
-            info.textureCompareClamp1 =
-                fixedFunctionTextureInternalFormat1 != GL_DEPTH_COMPONENT32F;
+            info.textureCompareClamp1 = appglImmediateTextureDepthIsFixedPoint(
+                fixedFunctionTextureInternalFormat1);
             info.textureCompareBorderDepth1 =
                 fixedFunctionTextureParams1.borderColor[0];
             if (info.textureBaseClass1 != 0u) {
@@ -16260,8 +16317,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     info.textureCompareFunc = appglImmediateTextureCompareFunc(
                         fixedFunctionTextureInternalFormat,
                         fixedFunctionTextureParams);
-                    info.textureCompareClamp =
-                        fixedFunctionTextureInternalFormat != GL_DEPTH_COMPONENT32F;
+                    info.textureCompareClamp = appglImmediateTextureDepthIsFixedPoint(
+                        fixedFunctionTextureInternalFormat);
                     info.textureCompareBorderDepth =
                         fixedFunctionTextureParams.borderColor[0];
                 }
@@ -16292,8 +16349,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 info.textureCompareFunc1 = appglImmediateTextureCompareFunc(
                     fixedFunctionTextureInternalFormat1,
                     fixedFunctionTextureParams1);
-                info.textureCompareClamp1 =
-                    fixedFunctionTextureInternalFormat1 != GL_DEPTH_COMPONENT32F;
+                info.textureCompareClamp1 = appglImmediateTextureDepthIsFixedPoint(
+                    fixedFunctionTextureInternalFormat1);
                 info.textureCompareBorderDepth1 =
                     fixedFunctionTextureParams1.borderColor[0];
                 if (info.textureBaseClass1 != 0u) {
