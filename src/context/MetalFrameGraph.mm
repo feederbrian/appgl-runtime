@@ -46118,6 +46118,30 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                                    info.fragmentUniformData,
                                    info.fragmentUniformSize, 16);
         }
+        // GL 4.6 core section 15.2.2: gl_FragCoord holds the fragment's
+        // window coordinates, and the fragment text turns Metal's
+        // [[position]].y into the window y with the payload bound here, as
+        // every other route binds it: the base and the sign of the turn
+        // ([0], [1]), the scale of the pixel-centre bias of
+        // pixel_center_integer ([2]: the window y less one half whichever
+        // way the rows run, equation 15.1) and the sign of dFdy ([3]: -1
+        // where the row index runs against the window y). The rows run
+        // against it wherever the viewport above is turned over (flipY),
+        // which turns it with the target's height; else they run with it.
+        // Left unbound, the fragment function read zeros: gl_FragCoord.y and
+        // dFdy were 0 at every fragment.
+        if (tessFragmentSource->find("_appgl_FragCoordParams") !=
+            std::string::npos) {
+            const float fragCoordParams[4] = {
+                flipY ? static_cast<float>(fbHeight) : 0.0f,
+                flipY ? -1.0f : 1.0f,
+                1.0f,
+                flipY ? -1.0f : 1.0f,
+            };
+            [enc setFragmentBytes:fragCoordParams
+                            length:sizeof(fragCoordParams)
+                           atIndex:kAppGLFragCoordParamsBufferSlot];
+        }
 
         // Depth/stencil state. Sprint 7 Phase 1 #11 (CKPT57) widened
         // this from depth-only to full per-face stencil plumbing —
