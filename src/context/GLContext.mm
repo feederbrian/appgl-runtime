@@ -47787,6 +47787,22 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
     bool readLegacyArrayElement(const LegacyClientArray& array, GLuint element,
                                 GLint componentCount, bool normalize,
                                 float out[4]);
+    // GL 4.6 compatibility section 13.7: with no vertex shader the enabled
+    // client-defined clip planes restrict the clip volume in eye
+    // coordinates. The planes enabled now, in the object coordinates of the
+    // current model-view matrix, in index order; returns their count.
+    std::size_t fixedFunctionUserClipPlanes(
+        std::array<std::array<double, 4>, 8>& planes) const;
+    // Clips the primitives of a fixed-function draw against `planeCount`
+    // planes of fixedFunctionUserClipPlanes: `triangles` three vertices a
+    // triangle, `segments` two a line segment, `points` one a point, each
+    // list replaced by its clipped primitives.
+    void clipFixedFunctionPrimitives(
+        const std::array<std::array<double, 4>, 8>& planes,
+        std::size_t planeCount,
+        std::vector<ImmediateModeVertex>& triangles,
+        std::vector<ImmediateModeVertex>& segments,
+        std::vector<ImmediateModeVertex>& points) const;
     // `baseVertex` is added to each element index read (section 10.4),
     // after the index is compared with the primitive restart index (section
     // 10.3.6).

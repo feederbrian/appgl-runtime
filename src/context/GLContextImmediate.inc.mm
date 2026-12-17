@@ -14495,6 +14495,162 @@ bool GLContext::rejectDisplayListCompileIndirectDraw(const char* debugLabel) {
     return true;
 }
 
+// GL 4.6 compatibility section 13.7: ClipPlane stored each plane transformed
+// by the inverse of the model-view matrix current then; the model-view
+// matrix current now takes it back to object coordinates, where a vertex's
+// distance equals the distance of its eye position.
+std::size_t GLContext::Impl::fixedFunctionUserClipPlanes(
+    std::array<std::array<double, 4>, 8>& planes) const {
+    std::size_t count = 0;
+    const Matrix4 modelView = matrixState.modelView();
+    for (std::size_t plane = 0;
+         plane < clipPlanes.size() && plane < planes.size();
+         ++plane) {
+        if (!state->isEnabled(
+                GL_CLIP_PLANE0 + static_cast<GLenum>(plane))) {
+            continue;
+        }
+        const auto& eyePlane = clipPlanes[plane];
+        auto& objectPlane = planes[count++];
+        for (std::size_t col = 0; col < 4; ++col) {
+            double sum = 0.0;
+            for (std::size_t row = 0; row < 4; ++row) {
+                sum += eyePlane[row] * static_cast<double>(
+                    modelView.m[col * 4 + row]);
+            }
+            objectPlane[col] = sum;
+        }
+    }
+    return count;
+}
+
+// A primitive keeps the part where every plane's distance is at least
+// zero: a point outside a plane is discarded, a line segment or a triangle
+// is cut, and a vertex the cut introduces takes its position, colours and
+// texture coordinates interpolated with the same t (section 13.7.1).
+void GLContext::Impl::clipFixedFunctionPrimitives(
+    const std::array<std::array<double, 4>, 8>& planes,
+    std::size_t planeCount,
+    std::vector<ImmediateModeVertex>& triangles,
+    std::vector<ImmediateModeVertex>& segments,
+    std::vector<ImmediateModeVertex>& points) const {
+    auto planeDistance = [](const std::array<double, 4>& plane,
+                            const ImmediateModeVertex& v) {
+        return plane[0] * static_cast<double>(v.position[0]) +
+               plane[1] * static_cast<double>(v.position[1]) +
+               plane[2] * static_cast<double>(v.position[2]) +
+               plane[3] * static_cast<double>(v.position[3]);
+    };
+    // The point where the edge between a and b crosses a plane. Two
+    // triangles that share an edge compute the crossing from the same
+    // endpoint, so the cut leaves no seam between them.
+    auto planeCrossing = [](const ImmediateModeVertex& a, double da,
+                            const ImmediateModeVertex& b, double db) {
+        const bool fromB = std::lexicographical_compare(
+            b.position, b.position + 4, a.position, a.position + 4);
+        const ImmediateModeVertex& p = fromB ? b : a;
+        const ImmediateModeVertex& q = fromB ? a : b;
+        const double dp = fromB ? db : da;
+        const double dq = fromB ? da : db;
+        const float t = static_cast<float>(dp / (dp - dq));
+        ImmediateModeVertex out = p;
+        for (int c = 0; c < 4; ++c) {
+            out.position[c] = p.position[c] + t * (q.position[c] - p.position[c]);
+            out.color[c] = p.color[c] + t * (q.color[c] - p.color[c]);
+            out.texcoord[c] = p.texcoord[c] + t * (q.texcoord[c] - p.texcoord[c]);
+            out.texcoord1[c] =
+                p.texcoord1[c] + t * (q.texcoord1[c] - p.texcoord1[c]);
+        }
+        return out;
+    };
+    std::vector<ImmediateModeVertex> clipped;
+    std::vector<ImmediateModeVertex> polygon;
+    std::vector<ImmediateModeVertex> polygonNext;
+    clipped.reserve(triangles.size());
+    // GL_NV_fill_rectangle: in the FILL_RECTANGLE_NV mode a triangle a
+    // plane would clip is culled rather than clipped (the extension's
+    // changes to section 14.6.4); its rectangle is formed below.
+    const bool cullWholeTriangles =
+        state->fillRectangleRasterization();
+    for (std::size_t i = 0; cullWholeTriangles && i + 2 < triangles.size();
+         i += 3) {
+        bool inside = true;
+        for (std::size_t p = 0; p < planeCount && inside; ++p) {
+            for (std::size_t k = 0; k < 3 && inside; ++k) {
+                inside = planeDistance(planes[p], triangles[i + k]) >= 0.0;
+            }
+        }
+        if (inside) {
+            clipped.insert(clipped.end(),
+                           triangles.begin() + static_cast<std::ptrdiff_t>(i),
+                           triangles.begin() + static_cast<std::ptrdiff_t>(i + 3));
+        }
+    }
+    for (std::size_t i = 0; !cullWholeTriangles && i + 2 < triangles.size();
+         i += 3) {
+        polygon.assign(triangles.begin() + static_cast<std::ptrdiff_t>(i),
+                       triangles.begin() + static_cast<std::ptrdiff_t>(i + 3));
+        for (std::size_t p = 0; p < planeCount && !polygon.empty(); ++p) {
+            polygonNext.clear();
+            const std::size_t n = polygon.size();
+            for (std::size_t k = 0; k < n; ++k) {
+                const auto& a = polygon[k];
+                const auto& b = polygon[(k + 1) % n];
+                const double da = planeDistance(planes[p], a);
+                const double db = planeDistance(planes[p], b);
+                if (da >= 0.0) {
+                    polygonNext.push_back(a);
+                }
+                if ((da >= 0.0) != (db >= 0.0)) {
+                    polygonNext.push_back(planeCrossing(a, da, b, db));
+                }
+            }
+            polygon.swap(polygonNext);
+        }
+        // A triangle clipped by planes is convex: a fan in the triangle's
+        // own vertex order keeps its winding.
+        for (std::size_t k = 1; k + 1 < polygon.size(); ++k) {
+            clipped.push_back(polygon[0]);
+            clipped.push_back(polygon[k]);
+            clipped.push_back(polygon[k + 1]);
+        }
+    }
+    triangles.swap(clipped);
+    clipped.clear();
+    for (std::size_t i = 0; i + 1 < segments.size(); i += 2) {
+        ImmediateModeVertex a = segments[i];
+        ImmediateModeVertex b = segments[i + 1];
+        bool inside = true;
+        for (std::size_t p = 0; p < planeCount && inside; ++p) {
+            const double da = planeDistance(planes[p], a);
+            const double db = planeDistance(planes[p], b);
+            if (da < 0.0 && db < 0.0) {
+                inside = false;
+            } else if (da < 0.0) {
+                a = planeCrossing(a, da, b, db);
+            } else if (db < 0.0) {
+                b = planeCrossing(a, da, b, db);
+            }
+        }
+        if (inside) {
+            clipped.push_back(a);
+            clipped.push_back(b);
+        }
+    }
+    segments.swap(clipped);
+    clipped.clear();
+    for (const auto& v : points) {
+        bool inside = true;
+        for (std::size_t p = 0; p < planeCount && inside; ++p) {
+            inside = planeDistance(planes[p], v) >= 0.0;
+        }
+        if (inside) {
+            clipped.push_back(v);
+        }
+    }
+    points.swap(clipped);
+}
+
 bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                                             GLint first,
                                             GLsizei count,
@@ -15717,20 +15873,14 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         }
     }
     // GL 4.6 compatibility section 13.7: with no vertex shader the enabled
-    // client-defined clip planes restrict the clip volume in eye coordinates.
-    // glClipPlane stored each plane transformed by the inverse of the
-    // modelview matrix current then; the modelview matrix of this draw takes
-    // it back to object coordinates, where a vertex's distance equals the
-    // distance of its eye position. A primitive keeps the part where every
-    // enabled plane's distance is at least zero: a point outside a plane is
-    // discarded, a line segment or a triangle is cut, and a vertex the cut
-    // introduces takes its position, colours and texture coordinates
-    // interpolated with the same t (section 13.7.1). The fixed-function
-    // vertex function writes no clip distance, so the cut is made here,
-    // after the vertex colours are final. Segments and points a polygon mode
-    // made from a polygon are cut as segments and points. With a vertex
-    // shader active the planes test gl_ClipVertex or gl_Position instead
-    // (the program's clip distances), and this route leaves the primitives.
+    // client-defined clip planes restrict the clip volume in eye coordinates
+    // (Impl::fixedFunctionUserClipPlanes and clipFixedFunctionPrimitives).
+    // The fixed-function vertex function writes no clip distance, so the cut
+    // is made here, after the vertex colours are final. Segments and points a
+    // polygon mode made from a polygon are cut as segments and points. With a
+    // vertex shader active the planes test gl_ClipVertex or gl_Position
+    // instead (the program's clip distances), and this route leaves the
+    // primitives.
     bool userClipVertexFixedFunction = true;
     if (const GLuint userClipProgramName = impl_->state->currentProgram()) {
         const GLProgramObject* userClipProgram =
@@ -15748,142 +15898,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     std::array<std::array<double, 4>, 8> userClipPlanes{};
     std::size_t userClipPlaneCount = 0;
     if (userClipVertexFixedFunction) {
-        const Matrix4 userClipModelView = impl_->matrixState.modelView();
-        for (std::size_t plane = 0;
-             plane < impl_->clipPlanes.size() && plane < userClipPlanes.size();
-             ++plane) {
-            if (!impl_->state->isEnabled(
-                    GL_CLIP_PLANE0 + static_cast<GLenum>(plane))) {
-                continue;
-            }
-            const auto& eyePlane = impl_->clipPlanes[plane];
-            auto& objectPlane = userClipPlanes[userClipPlaneCount++];
-            for (std::size_t col = 0; col < 4; ++col) {
-                double sum = 0.0;
-                for (std::size_t row = 0; row < 4; ++row) {
-                    sum += eyePlane[row] * static_cast<double>(
-                        userClipModelView.m[col * 4 + row]);
-                }
-                objectPlane[col] = sum;
-            }
-        }
+        userClipPlaneCount = impl_->fixedFunctionUserClipPlanes(userClipPlanes);
     }
     if (userClipPlaneCount != 0) {
-        auto planeDistance = [](const std::array<double, 4>& plane,
-                                const Impl::ImmediateModeVertex& v) {
-            return plane[0] * static_cast<double>(v.position[0]) +
-                   plane[1] * static_cast<double>(v.position[1]) +
-                   plane[2] * static_cast<double>(v.position[2]) +
-                   plane[3] * static_cast<double>(v.position[3]);
-        };
-        // The point where the edge between a and b crosses a plane. Two
-        // triangles that share an edge compute the crossing from the same
-        // endpoint, so the cut leaves no seam between them.
-        auto planeCrossing = [](const Impl::ImmediateModeVertex& a, double da,
-                                const Impl::ImmediateModeVertex& b, double db) {
-            const bool fromB = std::lexicographical_compare(
-                b.position, b.position + 4, a.position, a.position + 4);
-            const Impl::ImmediateModeVertex& p = fromB ? b : a;
-            const Impl::ImmediateModeVertex& q = fromB ? a : b;
-            const double dp = fromB ? db : da;
-            const double dq = fromB ? da : db;
-            const float t = static_cast<float>(dp / (dp - dq));
-            Impl::ImmediateModeVertex out = p;
-            for (int c = 0; c < 4; ++c) {
-                out.position[c] = p.position[c] + t * (q.position[c] - p.position[c]);
-                out.color[c] = p.color[c] + t * (q.color[c] - p.color[c]);
-                out.texcoord[c] = p.texcoord[c] + t * (q.texcoord[c] - p.texcoord[c]);
-                out.texcoord1[c] =
-                    p.texcoord1[c] + t * (q.texcoord1[c] - p.texcoord1[c]);
-            }
-            return out;
-        };
-        std::vector<Impl::ImmediateModeVertex> clipped;
-        std::vector<Impl::ImmediateModeVertex> polygon;
-        std::vector<Impl::ImmediateModeVertex> polygonNext;
-        clipped.reserve(fillVertices.size());
-        // GL_NV_fill_rectangle: in the FILL_RECTANGLE_NV mode a triangle a
-        // plane would clip is culled rather than clipped (the extension's
-        // changes to section 14.6.4); its rectangle is formed below.
-        const bool cullWholeTriangles =
-            impl_->state->fillRectangleRasterization();
-        for (std::size_t i = 0; cullWholeTriangles && i + 2 < fillVertices.size();
-             i += 3) {
-            bool inside = true;
-            for (std::size_t p = 0; p < userClipPlaneCount && inside; ++p) {
-                for (std::size_t k = 0; k < 3 && inside; ++k) {
-                    inside = planeDistance(userClipPlanes[p], fillVertices[i + k]) >= 0.0;
-                }
-            }
-            if (inside) {
-                clipped.insert(clipped.end(),
-                               fillVertices.begin() + static_cast<std::ptrdiff_t>(i),
-                               fillVertices.begin() + static_cast<std::ptrdiff_t>(i + 3));
-            }
-        }
-        for (std::size_t i = 0; !cullWholeTriangles && i + 2 < fillVertices.size();
-             i += 3) {
-            polygon.assign(fillVertices.begin() + static_cast<std::ptrdiff_t>(i),
-                           fillVertices.begin() + static_cast<std::ptrdiff_t>(i + 3));
-            for (std::size_t p = 0; p < userClipPlaneCount && !polygon.empty(); ++p) {
-                polygonNext.clear();
-                const std::size_t n = polygon.size();
-                for (std::size_t k = 0; k < n; ++k) {
-                    const auto& a = polygon[k];
-                    const auto& b = polygon[(k + 1) % n];
-                    const double da = planeDistance(userClipPlanes[p], a);
-                    const double db = planeDistance(userClipPlanes[p], b);
-                    if (da >= 0.0) {
-                        polygonNext.push_back(a);
-                    }
-                    if ((da >= 0.0) != (db >= 0.0)) {
-                        polygonNext.push_back(planeCrossing(a, da, b, db));
-                    }
-                }
-                polygon.swap(polygonNext);
-            }
-            // A triangle clipped by planes is convex: a fan in the triangle's
-            // own vertex order keeps its winding.
-            for (std::size_t k = 1; k + 1 < polygon.size(); ++k) {
-                clipped.push_back(polygon[0]);
-                clipped.push_back(polygon[k]);
-                clipped.push_back(polygon[k + 1]);
-            }
-        }
-        fillVertices.swap(clipped);
-        clipped.clear();
-        for (std::size_t i = 0; i + 1 < lineVertices.size(); i += 2) {
-            Impl::ImmediateModeVertex a = lineVertices[i];
-            Impl::ImmediateModeVertex b = lineVertices[i + 1];
-            bool inside = true;
-            for (std::size_t p = 0; p < userClipPlaneCount && inside; ++p) {
-                const double da = planeDistance(userClipPlanes[p], a);
-                const double db = planeDistance(userClipPlanes[p], b);
-                if (da < 0.0 && db < 0.0) {
-                    inside = false;
-                } else if (da < 0.0) {
-                    a = planeCrossing(a, da, b, db);
-                } else if (db < 0.0) {
-                    b = planeCrossing(a, da, b, db);
-                }
-            }
-            if (inside) {
-                clipped.push_back(a);
-                clipped.push_back(b);
-            }
-        }
-        lineVertices.swap(clipped);
-        clipped.clear();
-        for (const auto& v : pointVertices) {
-            bool inside = true;
-            for (std::size_t p = 0; p < userClipPlaneCount && inside; ++p) {
-                inside = planeDistance(userClipPlanes[p], v) >= 0.0;
-            }
-            if (inside) {
-                clipped.push_back(v);
-            }
-        }
-        pointVertices.swap(clipped);
+        impl_->clipFixedFunctionPrimitives(userClipPlanes, userClipPlaneCount,
+                                           fillVertices, lineVertices,
+                                           pointVertices);
     }
     // GL_NV_fill_rectangle (the extension's changes to section 14.6.4): in
     // the FILL_RECTANGLE_NV polygon mode each triangle is filled as its
