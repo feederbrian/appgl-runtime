@@ -13724,19 +13724,105 @@ struct GLContext::Impl {
         }
     }
 
+    // A fixed-function draw (the immediate encoder) or a colour pixel
+    // rectangle into a framebuffer object stores its rows in window order,
+    // window row y in row y of every colour image it writes (the order an
+    // upload stores texels in, GL 4.6 core section 9.5), when it tests no
+    // depth or stencil plane and no depth bounds, blends with no advanced
+    // equation, and every colour image of the framebuffer is a single-sample
+    // texture image holding no rows another writer stored top-first. It
+    // then stores the order its images hold: window order when one holds
+    // texel-order rows, or when none holds rows whose order matters and the
+    // framebuffer has no depth or stencil image. It stores its rows
+    // top-first, as before, under a test of the depth or stencil planes
+    // (their writers and readers keep the render order they record), into
+    // a renderbuffer (whose record names the render order from its
+    // allocation) or a multisample image, over rows stored top-first, and as
+    // the first writer of a framebuffer with a depth or stencil image (the
+    // tested draws that follow store top-first). The program route takes
+    // the same rule (translatedDrawStoresWindowOrderRows); an image of the
+    // other order is turned over before the draw (keepColorImageRowOrder).
+    bool fixedFunctionDrawStoresWindowOrderRows(bool depthTested,
+                                                bool stencilTested,
+                                                bool depthBoundsTested,
+                                                bool advancedBlend) const {
+        if (state == nullptr || objects == nullptr || depthTested ||
+            stencilTested || depthBoundsTested || advancedBlend) {
+            return false;
+        }
+        const GLuint drawFboName = state->boundDrawFramebuffer();
+        if (drawFboName == 0) {
+            return false;
+        }
+        const GLFramebufferObject* fbo =
+            objects->framebuffers().get(drawFboName);
+        if (fbo == nullptr) {
+            return false;
+        }
+        bool sawImage = false;
+        bool sawTexelOrderRows = false;
+        for (const auto& kv : fbo->attachments) {
+            const GLFramebufferAttachment& attachment = kv.second;
+            if (!isColorAttachment(kv.first) ||
+                attachment.kind == GLFramebufferAttachment::Kind::None ||
+                attachment.object == 0) {
+                continue;
+            }
+            if (attachment.kind != GLFramebufferAttachment::Kind::Texture) {
+                return false;
+            }
+            const ResolvedTextureAttachment resolved =
+                resolveTextureAttachmentStorage(attachment);
+            if (!resolved.valid || resolved.storageTexture == nullptr) {
+                return false;
+            }
+            const GLTextureObject& storage = *resolved.storageTexture;
+            if (storage.desc.samples > 1 ||
+                storage.target == GL_TEXTURE_2D_MULTISAMPLE ||
+                storage.target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+                return false;
+            }
+            const GLint face =
+                framebufferWriteCubeFace(storage, attachment, resolved.layer);
+            if (textureImageHoldsRows(storage, resolved.level, face, true)) {
+                return false;
+            }
+            sawTexelOrderRows = sawTexelOrderRows ||
+                textureImageHoldsRows(storage, resolved.level, face, false);
+            sawImage = true;
+        }
+        if (!sawImage) {
+            return false;
+        }
+        if (sawTexelOrderRows) {
+            return true;
+        }
+        for (const GLenum plane : {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT,
+                                   GL_DEPTH_STENCIL_ATTACHMENT}) {
+            const auto it = fbo->attachments.find(plane);
+            if (it != fbo->attachments.end() &&
+                it->second.kind != GLFramebufferAttachment::Kind::None &&
+                it->second.object != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // A fixed-function draw (the immediate encoder) renders the colour
-    // attachments of a framebuffer object in the render target's row order,
-    // as glClear and a program's draw do, and those mark the levels they
-    // write. That order runs from the top under both clip origins (the
-    // encoder takes UPPER_LEFT as yd's sign in clip space), so the level of
-    // each texture attachment the draw writes is marked as
-    // framebuffer-written (its texel row y kept in row height - 1 - y), the
-    // mark ReadPixels, GetTexImage, the copies and the samplers read, as
-    // clearColorAttachment sets it. slotCount is the number of leading draw
-    // buffers the encoder writes: draw buffer 0, and 1 when its target is
-    // set (the encoder's second colour target); an integer target is not
-    // written.
-    void markImmediateDrawColorRows(std::size_t slotCount) const {
+    // attachments of a framebuffer object in the row order it stores
+    // (fixedFunctionDrawStoresWindowOrderRows): top-first under both clip
+    // origins (the encoder takes UPPER_LEFT as yd's sign in clip space), as
+    // glClear does, or in window order. The level (or the cube map face) of
+    // each texture attachment the draw writes records that order
+    // (topRowFirst: its texel row y kept in row height - 1 - y), the record
+    // ReadPixels, GetTexImage, the copies and the samplers read, as
+    // clearColorAttachment sets it; a draw in window order sets no
+    // texture-wide flag. slotCount is the number of leading draw buffers the
+    // encoder writes: draw buffer 0, and 1 when its target is set (the
+    // encoder's second colour target); an integer target is not written.
+    void markImmediateDrawColorRows(std::size_t slotCount,
+                                    bool topRowFirst = true) const {
         if (state == nullptr || objects == nullptr) return;
         const GLuint drawFboName = state->boundDrawFramebuffer();
         if (drawFboName == 0) return;
@@ -13777,13 +13863,16 @@ struct GLContext::Impl {
                     "[APPGL_IMMEDIATE_ROWS] draw buffer %zu texture %u level %d %s\n",
                     slot, static_cast<unsigned>(attachment->object),
                     static_cast<int>(resolved.level),
-                    wasMarked ? "already marked" : "marked");
+                    topRowFirst ? (wasMarked ? "already marked" : "marked")
+                                : "texel order");
                 std::fflush(stderr);
             }
             setTextureLevelFramebufferYFlipped(
-                *texture, resolved.level, true,
+                *texture, resolved.level, topRowFirst,
                 framebufferWriteCubeFace(*texture, *attachment, resolved.layer));
-            texture->wasFramebufferRenderedTo = true;
+            if (topRowFirst) {
+                texture->wasFramebufferRenderedTo = true;
+            }
         }
     }
 

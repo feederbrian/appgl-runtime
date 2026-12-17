@@ -1581,6 +1581,13 @@ struct ImmediateDrawInfo {
     GLdouble depthRangeFar = 1.0;
     GLenum clipOrigin = GL_LOWER_LEFT;
     GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
+    // The draw (or the pixel rectangle) stores window row y in row y of the
+    // colour images of a framebuffer object, the order an upload stores
+    // texels in (GL 4.6 core section 9.5), when set; it stores its rows
+    // top-first under both clip origins otherwise. Set by the caller for a
+    // framebuffer object's single-sample texture images alone, under no
+    // depth, stencil or depth bounds test.
+    bool rowsInWindowOrder = false;
     // GL's FRONT_FACE (glFrontFace): with culling done on the CPU, Metal's
     // facing selects the front or back stencil state of a polygon.
     GLenum frontFace = GL_CCW;

@@ -3689,8 +3689,18 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
         // takes them below, keep one row order in each level.
         const bool stencilQuad =
             info.kind == Kind::Stencil || info.kind == Kind::DepthStencil;
-        // The quad stores its rows top-first under both clip origins
-        // (encodePixelRectangleDraw: its corners are window coordinates).
+        // A colour or bitmap quad stores a framebuffer object's colour rows
+        // in the order its images hold, as a fixed-function draw does
+        // (fixedFunctionDrawStoresWindowOrderRows); every other quad, and
+        // every quad's depth and stencil rows, top-first under both clip
+        // origins (encodePixelRectangleDraw: its corners are window
+        // coordinates).
+        state.rowsInWindowOrder =
+            (info.kind == Kind::Color || info.kind == Kind::BitmapMask) &&
+            impl_->fixedFunctionDrawStoresWindowOrderRows(
+                state.depthTestEnabled, state.stencilTestEnabled,
+                impl_->depthBoundsTestApplies(),
+                state.blend.enabled && state.blend.advancedEquation);
         impl_->keepDrawFramebufferDepthStencilRowOrder(
             true,
             stencilQuad
@@ -3701,7 +3711,8 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
         // The colour images the quad's records name below (every colour
         // quad's) keep one row order too.
         if (!stencilQuad) {
-            impl_->keepDrawFramebufferColorRowOrder(true, "pixel-rectangle");
+            impl_->keepDrawFramebufferColorRowOrder(!state.rowsInWindowOrder,
+                                                    "pixel-rectangle");
         }
     }
     if (!impl_->frameGraph->encodePixelRectangleDraw(info)) {
@@ -3736,19 +3747,21 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
         impl_->markBoundDrawFramebufferWrites(
             0, depthWritten, stencilWritten, true);
         if (!stencilKind) {
-            // A framebuffer write leaves an image's rows in render order:
-            // window row 0 is the last row of the Metal texture, under both
-            // clip origins (the quad's corners are window coordinates). Each
-            // colour image the quad drew records that order (the level and
-            // its texture, or the renderbuffer), as the other framebuffer
-            // writes do, so that sampling, GetTexImage and ReadPixels take
-            // its rows the right way up. A texture level written on the GPU
+            // The quad leaves an image's rows in the order it stored: render
+            // order, window row 0 the last row of the Metal texture under
+            // both clip origins (the quad's corners are window coordinates),
+            // or window order (state.rowsInWindowOrder: window row 0 the
+            // first row, for texture images alone). Each colour image the
+            // quad drew records that order (the level and its texture, or the
+            // renderbuffer), as the other framebuffer writes do, so that
+            // sampling, GetTexImage and ReadPixels take its rows the right
+            // way up. A texture level written on the GPU
             // holds its texels in the Metal texture alone,
             // while GenerateMipmap, partial uploads and the CPU drawing routes
             // read and write the level's CPU copies: those are read back from
             // the texture here, so that a later command finds what the quad
             // drew (GL 4.6 compatibility section 18.1; core section 2.1).
-            const bool lowerLeft = true;
+            const bool lowerLeft = !state.rowsInWindowOrder;
             static const bool tracePixelRectangle =
                 appglEnvEnabledDefaultOff("APPGL_TRACE_PIXEL_RECT");
             std::vector<std::pair<GLTextureObject*, GLuint>> drawnTextures;
@@ -3766,10 +3779,13 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
                     }
                     if (attachment->kind ==
                         GLFramebufferAttachment::Kind::Renderbuffer) {
+                        // A renderbuffer's rows are stored top-first (a
+                        // framebuffer with one is never drawn in window
+                        // order).
                         if (GLRenderbufferObject* rb =
                                 impl_->objects->renderbuffers().get(
                                     attachment->object)) {
-                            rb->framebufferReadbackYFlip = lowerLeft;
+                            rb->framebufferReadbackYFlip = true;
                         }
                         continue;
                     }
@@ -11145,6 +11161,10 @@ void GLContext::endImmediate() {
         return true;
     };
     const bool lineStippleShadowPainted = paintStippledLinesToShadow();
+    // The row order the GPU draw below stores in the texture images of a
+    // framebuffer object (fixedFunctionDrawStoresWindowOrderRows), which
+    // their CPU copies follow: set before the draw is encoded.
+    bool immediateRowsInWindowOrder = false;
     auto paintImmediateFilledRectToShadow = [&]() -> bool {
         if (!appglCompatProfileEnabled() || depthBoundsTested) {
             return false;
@@ -12089,10 +12109,12 @@ void GLContext::endImmediate() {
             return false;
         }
         // The copy keeps a framebuffer object's rows in the order the GPU
-        // draw stores them, top-first under both clip origins (the vertex
-        // function takes UPPER_LEFT as yd's sign; the window coordinates
-        // above carry it), and marks them so.
+        // draw stores them, and marks them so: a renderbuffer's top-first
+        // under both clip origins (the vertex function takes UPPER_LEFT as
+        // yd's sign; the window coordinates above carry it), a texture
+        // image's top-first or in window order (immediateRowsInWindowOrder).
         const bool lowerLeft = true;
+        const bool textureRowsTopFirst = !immediateRowsInWindowOrder;
         bool painted = false;
         for (GLenum drawBuffer : fbo->drawBuffers) {
             if (drawBuffer == GL_NONE) {
@@ -12185,7 +12207,7 @@ void GLContext::endImmediate() {
                 const bool paintedTexture = paintTriangles(
                     tw,
                     th,
-                    lowerLeft,
+                    textureRowsTopFirst,
                     [&](GLint x, GLint storageY, std::uint8_t rgba[4]) {
                         const std::size_t offset =
                             static_cast<std::size_t>(layer) * layerBytes +
@@ -12200,10 +12222,10 @@ void GLContext::endImmediate() {
                 impl_->clearTextureLazyFboCanonicalClear(image);
                 texture->colorShadowAuthoritative = true;
                 setTextureLevelFramebufferYFlipped(
-                    *texture, resolved.level, lowerLeft,
+                    *texture, resolved.level, textureRowsTopFirst,
                     framebufferWriteCubeFace(*texture, *attachment,
                                              resolved.layer));
-                if (lowerLeft) {
+                if (textureRowsTopFirst) {
                     texture->wasFramebufferRenderedTo = true;
                 }
                 impl_->finishLazyFboCanonicalClearTextureCpuShadowWrite(
@@ -12909,14 +12931,23 @@ void GLContext::endImmediate() {
     // recorded for it.
     bool encodedNothing = false;
     info.encodedNothingOut = &encodedNothing;
-    // The encoder stores the rows of every target top-first under both clip
-    // origins (encodeImmediateModeDrawPass), and the draw is marked so.
+    // The encoder stores a framebuffer object's colour rows in the order its
+    // images hold (fixedFunctionDrawStoresWindowOrderRows: window order, or
+    // top-first under both clip origins) and the rows of every other target
+    // top-first (encodeImmediateModeDrawPass); each image keeps one order
+    // before the draw, and the draw is marked so.
+    immediateRowsInWindowOrder = impl_->fixedFunctionDrawStoresWindowOrderRows(
+        info.depthTestEnabled, info.stencilTestEnabled,
+        info.depthBoundsTestEnabled,
+        info.blend.enabled && info.blend.advancedEquation);
+    info.rowsInWindowOrder = immediateRowsInWindowOrder;
     impl_->keepDrawFramebufferDepthStencilRowOrder(
         true,
         Impl::drawStateWritesDepth(info),
         Impl::drawStateWritesStencil(info),
         "fixed-function-draw");
-    impl_->keepDrawFramebufferColorRowOrder(true, "fixed-function-draw");
+    impl_->keepDrawFramebufferColorRowOrder(!immediateRowsInWindowOrder,
+                                            "fixed-function-draw");
     const bool ok = impl_->frameGraph->encodeImmediateModeDraw(info);
     const bool drawEncoded = ok && !encodedNothing;
     bool filledRectShadowPainted = false;
@@ -12929,8 +12960,9 @@ void GLContext::endImmediate() {
             true);
         // The encoder wrote draw buffer 0's target, draw buffer 1's when it
         // is set, and every other draw buffer's unless the colour logical
-        // operation is enabled: their rows run as glClear leaves them.
-        impl_->markImmediateDrawColorRows(info.logicOpEnabled ? 2 : 8);
+        // operation is enabled: their rows run in the order it stored.
+        impl_->markImmediateDrawColorRows(info.logicOpEnabled ? 2 : 8,
+                                          !immediateRowsInWindowOrder);
         filledRectShadowPainted = paintImmediateFilledRectToShadow();
         if (impl_->state->boundDrawFramebuffer() == 0 &&
             !filledRectShadowPainted) {
@@ -16063,6 +16095,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     // Set when the encoder refuses a batch by name: the state that refuses
     // one refuses every batch of the draw, which then writes nothing.
     bool batchEncodedNothing = false;
+    // The row order the batches store in the texture images of a
+    // framebuffer object (fixedFunctionDrawStoresWindowOrderRows: each batch
+    // takes the same, under the same state and images), which their CPU
+    // copies and records follow.
+    bool batchRowsInWindowOrder = false;
     auto encodeBatch = [&](GLenum batchMode,
                            const std::vector<Impl::ImmediateModeVertex>& vertices) {
         if (vertices.empty()) {
@@ -16544,13 +16581,21 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             return false;
         }
         info.encodedNothingOut = &batchEncodedNothing;
-        // Stored top-first under both clip origins, as the Begin/End draws.
+        // Stored as the Begin/End draws store them: a framebuffer object's
+        // colour rows in the order its images hold, every other target's
+        // top-first under both clip origins.
+        batchRowsInWindowOrder = impl_->fixedFunctionDrawStoresWindowOrderRows(
+            info.depthTestEnabled, info.stencilTestEnabled,
+            info.depthBoundsTestEnabled,
+            info.blend.enabled && info.blend.advancedEquation);
+        info.rowsInWindowOrder = batchRowsInWindowOrder;
         impl_->keepDrawFramebufferDepthStencilRowOrder(
             true,
             Impl::drawStateWritesDepth(info),
             Impl::drawStateWritesStencil(info),
             "fixed-function-draw");
-        impl_->keepDrawFramebufferColorRowOrder(true, "fixed-function-draw");
+        impl_->keepDrawFramebufferColorRowOrder(!batchRowsInWindowOrder,
+                                                "fixed-function-draw");
         return impl_->frameGraph->encodeImmediateModeDraw(info);
     };
 
@@ -17119,8 +17164,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	            // mirror above still operates on its pre-draw shadow.
 	            return false;
 	        }
-	        // Top-first under both clip origins, as the GPU draw stores them.
+	        // As the GPU draw stores them: a renderbuffer's rows top-first under
+	        // both clip origins, a texture image's top-first or in window order
+	        // (batchRowsInWindowOrder).
 	        const bool lowerLeft = true;
+	        const bool textureRowsTopFirst = !batchRowsInWindowOrder;
 	        bool painted = false;
         for (GLenum drawBuffer : fbo->drawBuffers) {
             if (drawBuffer == GL_NONE) {
@@ -17302,7 +17350,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     }
                 }
                 for (GLint gy = py0; gy < py1; ++gy) {
-                    const GLint sy = lowerLeft ? (th - 1 - gy) : gy;
+                    const GLint sy = textureRowsTopFirst ? (th - 1 - gy) : gy;
                     for (GLint gx = px0; gx < px1; ++gx) {
                         const std::size_t offset =
                             static_cast<std::size_t>(layer) * layerBytes +
@@ -17358,10 +17406,10 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 impl_->clearTextureLazyFboCanonicalClear(image);
                 texture->colorShadowAuthoritative = true;
                 setTextureLevelFramebufferYFlipped(
-                    *texture, resolved.level, lowerLeft,
+                    *texture, resolved.level, textureRowsTopFirst,
                     framebufferWriteCubeFace(*texture, *attachment,
                                              resolved.layer));
-                if (lowerLeft) {
+                if (textureRowsTopFirst) {
                     texture->wasFramebufferRenderedTo = true;
                 }
                 if (viewClassRawWrite) {
@@ -17373,8 +17421,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                         attachedTexture->colorShadowAuthoritative =
                             texture->colorShadowAuthoritative;
                         setTextureLevelFramebufferYFlipped(
-                            *attachedTexture, attachment->level, lowerLeft);
-                        if (lowerLeft) {
+                            *attachedTexture, attachment->level, textureRowsTopFirst);
+                        if (textureRowsTopFirst) {
                             attachedTexture->wasFramebufferRenderedTo = true;
                         }
                         if (!impl_->materializeTextureView(
@@ -17407,11 +17455,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         // The encoder wrote draw buffer 0's target, draw buffer 1's when it
         // is set, and every other draw buffer's unless the colour logical
         // operation is enabled, if any batch held a vertex: their rows run
-        // as glClear leaves them.
+        // in the order the batches stored.
         if (!fillVertices.empty() || !lineVertices.empty() ||
             !pointVertices.empty()) {
             impl_->markImmediateDrawColorRows(
-                impl_->state->isEnabled(GL_COLOR_LOGIC_OP) ? 2 : 8);
+                impl_->state->isEnabled(GL_COLOR_LOGIC_OP) ? 2 : 8,
+                !batchRowsInWindowOrder);
         }
         // The CPU copy paints the rectangle the four source vertices span;
         // with a client-defined clip plane enabled only the clipped part is

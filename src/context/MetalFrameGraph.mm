@@ -32148,12 +32148,13 @@ struct AppGLImmediateTextureState {
     uint clampColor;
     // Polygon stipple (GL 4.6 compatibility section 14.6.2): nonzero for
     // a polygon drawn in FILL mode while POLYGON_STIPPLE is enabled. A
-    // fragment in render target row y has window y stippleRowBase - y and
-    // is kept only where bit (x mod 32) of row (y mod 32) of the pattern
-    // is 1.
+    // fragment in render target row y has window y stippleRowBase - y
+    // (rows stored top-first), or stippleRowBase + y while stippleRowsUp is
+    // nonzero (rows stored in window order), and is kept only where bit
+    // (x mod 32) of row (window y mod 32) of the pattern is 1.
     uint stippleEnabled;
     int stippleRowBase;
-    uint stipplePad0;
+    uint stippleRowsUp;
     uint stipplePad1;
     uint stipple[32];
     // GL_EXT_window_rectangles: 0 while the window rectangles pass every
@@ -32203,8 +32204,10 @@ static void appgl_immediate_polygon_stipple(
         return;
     }
     const uint x = uint(int(floor(position.x))) & 31u;
-    const uint y = uint(textureState.stippleRowBase -
-                        int(floor(position.y))) & 31u;
+    const int row = int(floor(position.y));
+    const uint y = uint(textureState.stippleRowsUp != 0u
+                            ? textureState.stippleRowBase + row
+                            : textureState.stippleRowBase - row) & 31u;
     if (((textureState.stipple[y] >> x) & 1u) == 0u) {
         discard_fragment();
     }
@@ -39791,6 +39794,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         const bool isFBODraw = anyFboColor ||
             state.fboDepthStencilTexture != nullptr ||
             state.fboStencilTexture != nullptr;
+        // The quad stores window row y in row y of the colour images of a
+        // framebuffer object (texel order, GL 4.6 core section 9.5) when its
+        // caller set rowsInWindowOrder, and its rows top-first otherwise.
+        const bool rowsInWindowOrder = isFBODraw && state.rowsInWindowOrder;
         if (!isFBODraw) {
             ensureDrawableResources();
         }
@@ -40077,14 +40084,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         if (!isFBODraw) {
             hasPendingClear = false;
         }
-        // The pass's sample positions, rows top-first as for the
-        // fixed-function draws whose vertex function this route uses; a pass
-        // on one slice of emulated images takes that slice and its positions.
+        // The pass's sample positions, rows as the quad stores them (as for
+        // the fixed-function draws whose vertex function this route uses); a
+        // pass on one slice of emulated images takes that slice and its
+        // positions.
         if (slice != nullptr) {
             useEmulatedSlice(pass, *slice);
         } else {
             applyPassSampleLocations(
-                pass, PassSampleLocations{state.sampleLocations, false},
+                pass, PassSampleLocations{state.sampleLocations, rowsInWindowOrder},
                 state.multisampleRasterizationEnabled);
         }
         // An active occlusion query counts the samples of the fragments that
@@ -40178,8 +40186,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // The whole target is the viewport: the quad's corners are window
         // coordinates, and window y grows upward from the bottom of the
         // target. The corners are not clip coordinates, so no clip origin
-        // applies to them (GL 4.6 compatibility section 18.1.2), and every
-        // target keeps its rows top-first under both origins, as in
+        // applies to them (GL 4.6 compatibility section 18.1.2). The quad
+        // stores its rows top-first under both origins, or in window order
+        // (rowsInWindowOrder: the vertex function turns y over), as in
         // encodeImmediateModeDraw.
         {
             MTLViewport vp;
@@ -40200,7 +40209,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 state.scissorTestEnabled, state.scissorX, state.scissorY,
                 state.scissorWidth, state.scissorHeight,
                 static_cast<NSUInteger>(rtWidth),
-                static_cast<NSUInteger>(rtHeight), true);
+                static_cast<NSUInteger>(rtHeight), !rowsInWindowOrder);
             const bool scissorEmpty = sr.width == 0 || sr.height == 0;
             if (scissorEmpty) {
                 [encoder endEncoding];
@@ -40262,7 +40271,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         [encoder setVertexBytes:identity.m.data() length:sizeof(float) * 16 atIndex:1];
         const std::uint32_t clipDepthMode = static_cast<std::uint32_t>(GL_ZERO_TO_ONE);
         [encoder setVertexBytes:&clipDepthMode length:sizeof(clipDepthMode) atIndex:2];
-        const std::uint32_t clipOrigin = static_cast<std::uint32_t>(GL_LOWER_LEFT);
+        // The vertex function negates y when it reads UPPER_LEFT here: rows
+        // stored in window order turn the corners' y over.
+        const std::uint32_t clipOrigin = static_cast<std::uint32_t>(
+            rowsInWindowOrder ? GL_UPPER_LEFT : GL_LOWER_LEFT);
         [encoder setVertexBytes:&clipOrigin length:sizeof(clipOrigin) atIndex:3];
 
         // The fragment state block of the fixed-function functions
@@ -40461,7 +40473,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         params.zoom[1] = info.zoomY;
         params.size[0] = static_cast<std::uint32_t>(info.width);
         params.size[1] = static_cast<std::uint32_t>(info.height);
-        params.flipY = 1u;   // the target's rows run top-first (above)
+        // The fragment's window y: the target's rows run top-first (above),
+        // or in window order.
+        params.flipY = rowsInWindowOrder ? 0u : 1u;
         params.targetHeight = static_cast<float>(rtHeight);
         for (std::size_t c = 0; c < 4; ++c) {
             params.rasterColor[c] = info.rasterColor[c];
@@ -40477,7 +40491,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             params.windowRectCount = static_cast<std::uint32_t>(
                 state.windowRectangles.targetBoxes(
                     static_cast<std::int64_t>(rtWidth),
-                    static_cast<std::int64_t>(rtHeight), false,
+                    static_cast<std::int64_t>(rtHeight), rowsInWindowOrder,
                     params.windowRect));
             if (std::getenv("APPGL_TRACE_WINDOW_RECTANGLES") != nullptr) {
                 std::fprintf(stderr,
@@ -40613,11 +40627,19 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             info.fboColorTexture != nullptr || info.fboDepthStencilTexture != nullptr;
         // GL 4.6 core section 13.8: the UPPER_LEFT origin is yd's sign, which
         // the vertex function applies (appgl_immediate_vs), and nothing else.
-        // Every target keeps its rows top-first under both origins, so the
-        // draw converts its viewport and the rows of its polygon stipple as
-        // under LOWER_LEFT, and its winding follows the negation (section
-        // 14.6.1).
+        // A target that keeps its rows top-first under both origins takes
+        // its viewport and the rows of its polygon stipple as under
+        // LOWER_LEFT, and its winding follows the negation (section 14.6.1).
+        // A draw that stores window row y in row y of the images of a
+        // framebuffer object (rowsInWindowOrder: texel order, section 9.5)
+        // turns y over in the vertex function under LOWER_LEFT and keeps it
+        // under UPPER_LEFT (its y factor is -f), takes its viewport, scissor
+        // box, window rectangles and stipple rows from row 0, and its
+        // winding follows the turned rows.
         const bool upperLeftInClipSpace = info.clipOrigin == GL_UPPER_LEFT;
+        const bool rowsInWindowOrder = isFBODraw && info.rowsInWindowOrder;
+        const bool vertexTurnsY = upperLeftInClipSpace != rowsInWindowOrder;
+        const float vertexYFactor = vertexTurnsY ? -1.0f : 1.0f;
         if (!isFBODraw) {
             ensureDrawableResources();
         }
@@ -41012,22 +41034,22 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
 
         attachFragmentShadingRateMap(pass, info.fragmentShadingRate, colorTexture, 1);
-        // The pass's sample positions: a pixel's rows run as in a top-first
-        // store under both origins.
+        // The pass's sample positions: a pixel's rows run as the draw stores
+        // them (top-first, or in window order).
         // A pass on one slice of emulated images takes that slice and its
         // positions.
         if (slice != nullptr) {
             useEmulatedSlice(pass, *slice);
         } else {
             applyPassSampleLocations(
-                pass, PassSampleLocations{info.sampleLocations, false},
+                pass, PassSampleLocations{info.sampleLocations, rowsInWindowOrder},
                 info.multisampleRasterizationEnabled);
         }
         // The depth the depth bounds test reads, copied before the pass.
         id<MTLTexture> depthBoundsStored = nil;
         if (depthBoundsTested) {
             depthBoundsStored = depthBoundsStoredDepthCopy(
-                pass, PassSampleLocations{info.sampleLocations, false},
+                pass, PassSampleLocations{info.sampleLocations, rowsInWindowOrder},
                 info.multisampleRasterizationEnabled);
             if (depthBoundsStored == nil) {
                 // The pass is not begun: the default framebuffer's pending
@@ -41093,8 +41115,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // (GL 4.6 section 17.3.3); with glFrontFace(GL_CW) a clockwise
         // polygon is front-facing (section 14.6.1).
         [encoder setFrontFacingWinding:
-            frontFacingWindingForClipControl(info.frontFace,
-                                             upperLeftInClipSpace)];
+            frontFacingWindingForClipControl(info.frontFace, vertexTurnsY)];
         [encoder setTriangleFillMode:MTLTriangleFillModeFill];
         if (passDepthStencil != nil) {
             MetalDrawInfo depthInfo;
@@ -41192,8 +41213,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             if (!insideTarget && insideX1 > insideX0 && insideY1 > insideY0) {
                 const double insideW = insideX1 - insideX0;
                 const double insideH = insideY1 - insideY0;
-                // Render-target rows run down from the top: a rectangle's top
-                // row is the target's height less its upper GL edge.
+                // Render-target rows run down from the top when the rows are
+                // stored top-first: a rectangle's top row is the target's
+                // height less its upper GL edge. Stored in window order, a
+                // rectangle's first row is its lower GL edge.
                 const double fullTop = targetH - fullY - fullH;
                 const double insideTop = targetH - insideY1;
                 viewportScaleX = static_cast<float>(fullW / insideW);
@@ -41201,10 +41224,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                     (2.0 * (fullX - insideX0) + fullW - insideW) / insideW);
                 viewportScaleY = static_cast<float>(fullH / insideH);
                 viewportOffsetY = static_cast<float>(
-                    (insideH - fullH - 2.0 * (fullTop - insideTop)) / insideH);
+                    rowsInWindowOrder
+                        ? (insideH - fullH - 2.0 * (fullY - insideY0)) / insideH
+                        : (insideH - fullH - 2.0 * (fullTop - insideTop)) / insideH);
                 MTLViewport vp;
                 vp.originX = insideX0;
-                vp.originY = insideTop;
+                vp.originY = rowsInWindowOrder ? insideY0 : insideTop;
                 vp.width = insideW;
                 vp.height = insideH;
                 vp.znear = info.depthRangeNear;
@@ -41245,8 +41270,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             if (glW > 0 && glH > 0) {
                 MTLViewport vp;
                 vp.originX = static_cast<double>(glX);
-                vp.originY = static_cast<double>(rtHeight) -
-                    static_cast<double>(glY) - static_cast<double>(glH);
+                vp.originY = rowsInWindowOrder
+                    ? static_cast<double>(glY)
+                    : static_cast<double>(rtHeight) -
+                          static_cast<double>(glY) - static_cast<double>(glH);
                 vp.width = static_cast<double>(glW);
                 vp.height = static_cast<double>(glH);
                 vp.znear = info.depthRangeNear;
@@ -41256,12 +41283,14 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 passViewportHeight = vp.height;
             }
         }
+        // The scissor box's rows are counted from the target's top for rows
+        // stored top-first and from row 0 for rows stored in window order.
         auto makeImmediateScissor = [&](bool enabled, GLint glX, GLint glY,
                                         GLsizei glW, GLsizei glH) -> MTLScissorRect {
             return metalScissorRectForBox(
                 enabled, glX, glY, glW, glH,
                 static_cast<NSUInteger>(rtWidth),
-                static_cast<NSUInteger>(rtHeight), true);
+                static_cast<NSUInteger>(rtHeight), !rowsInWindowOrder);
         };
         [encoder setScissorRect:makeImmediateScissor(info.scissorTestEnabled,
                                                      info.scissorX,
@@ -41288,10 +41317,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // gain those multiples of its last row.
         Matrix4 mvp = info.mvp;
         if (viewportMapped) {
-            // The vertex function negates y after this matrix under the
-            // UPPER_LEFT origin, so the y offset is folded in negated there.
-            const float offsetY =
-                upperLeftInClipSpace ? -viewportOffsetY : viewportOffsetY;
+            // The vertex function negates y after this matrix where it turns
+            // y over (vertexTurnsY), so the y offset is folded in negated
+            // there.
+            const float offsetY = vertexYFactor * viewportOffsetY;
             for (std::size_t column = 0; column < 4; ++column) {
                 float* c = mvp.m.data() + column * 4;
                 c[0] = viewportScaleX * c[0] + viewportOffsetX * c[3];
@@ -41302,15 +41331,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // its negated offset, (-dx, -dy) pixels of the viewport set above:
         // clip-space x by -2 dx / width and y by +2 dy / height as multiples
         // of w (normalized device y points up, the pass's rows down). The
-        // vertex function negates y after this matrix under the UPPER_LEFT
-        // origin, so the y term is folded in negated there.
+        // vertex function negates y after this matrix where it turns y over
+        // (vertexTurnsY), so the y term is folded in negated there.
         if (slice != nullptr && slice->moveGeometry &&
             passViewportWidth > 0.0 && passViewportHeight > 0.0) {
             const float moveX =
                 static_cast<float>(-2.0 * slice->offsetX / passViewportWidth);
             const float moveY =
                 static_cast<float>(2.0 * slice->offsetY / passViewportHeight) *
-                (info.clipOrigin == GL_UPPER_LEFT ? -1.0f : 1.0f);
+                vertexYFactor;
             for (std::size_t column = 0; column < 4; ++column) {
                 float* c = mvp.m.data() + column * 4;
                 c[0] += moveX * c[3];
@@ -41323,8 +41352,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         [encoder setVertexBytes:&clipDepthMode
                          length:sizeof(clipDepthMode)
                         atIndex:2];
-        const std::uint32_t clipOrigin =
-            static_cast<std::uint32_t>(info.clipOrigin);
+        // The vertex function negates y when it reads UPPER_LEFT here: the
+        // origin under rows stored top-first, the other one under rows
+        // stored in window order.
+        const std::uint32_t clipOrigin = static_cast<std::uint32_t>(
+            vertexTurnsY ? GL_UPPER_LEFT : GL_LOWER_LEFT);
         [encoder setVertexBytes:&clipOrigin
                          length:sizeof(clipOrigin)
                         atIndex:3];
@@ -41374,7 +41406,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::uint32_t clampColor;
             std::uint32_t stippleEnabled;
             std::int32_t stippleRowBase;
-            std::uint32_t stipplePad[2];
+            std::uint32_t stippleRowsUp;
+            std::uint32_t stipplePad;
             std::uint32_t stipple[32];
             std::uint32_t windowRectMode;
             std::uint32_t windowRectCount;
@@ -41547,25 +41580,29 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         textureState.alphaTestRef = info.alphaTestRef;
         textureState.clampColor = info.clampFragmentColor ? 1u : 0u;
         // Polygon stipple: render target row y holds window y
-        // stippleRowBase - y under the viewport this draw sets (rows run
-        // down from the top under both origins).
+        // stippleRowBase - y under the viewport this draw sets where the
+        // rows run down from the top (stored top-first under both origins),
+        // and window y y where they are stored in window order.
         if (info.polygonStippleEnabled) {
-            const GLint rowBase = static_cast<GLint>(rtHeight) - 1;
+            const GLint rowBase =
+                rowsInWindowOrder ? 0 : static_cast<GLint>(rtHeight) - 1;
             textureState.stippleEnabled = 1u;
             textureState.stippleRowBase = rowBase;
+            textureState.stippleRowsUp = rowsInWindowOrder ? 1u : 0u;
             std::memcpy(textureState.stipple, info.polygonStipple.data(),
                         sizeof(textureState.stipple));
         }
         // GL_EXT_window_rectangles: a draw into a framebuffer object tests
         // each fragment against the window rectangles first, converted to
-        // the target's rows as the scissor box below is (top-first).
+        // the target's rows as the scissor box above is (top-first, or in
+        // window order).
         if (isFBODraw && info.windowRectangles.restricts()) {
             textureState.windowRectMode =
                 info.windowRectangles.mode == GL_INCLUSIVE_EXT ? 1u : 2u;
             textureState.windowRectCount = static_cast<std::uint32_t>(
                 info.windowRectangles.targetBoxes(
                     static_cast<std::int64_t>(rtWidth),
-                    static_cast<std::int64_t>(rtHeight), false,
+                    static_cast<std::int64_t>(rtHeight), rowsInWindowOrder,
                     textureState.windowRect));
             if (std::getenv("APPGL_TRACE_WINDOW_RECTANGLES") != nullptr) {
                 std::fprintf(stderr,
