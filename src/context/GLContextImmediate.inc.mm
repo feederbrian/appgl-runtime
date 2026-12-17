@@ -9854,14 +9854,15 @@ void GLContext::endImmediate() {
             ? expandedLightingSources.data()
             : nullptr;
     std::vector<Impl::ImmediateModeVertex> fixedFunctionVertices;
-    // User clip planes are tested below against eye coordinates, which only
-    // fixed-function vertex processing produces. With a vertex shader active
-    // they are not computed (GL 4.6 compatibility profile, section 13.7; GL
-    // 2.1, section 2.12): the planes test gl_ClipVertex, or gl_Position when
-    // the shader writes neither clip output (GLSL 1.30, section 7.1), and the
-    // program carries that test to the rasterizer as clip distances. A shader
-    // need not relate its position to modelview * vertex, so testing here
-    // would cull against planes in a space the primitive is not in.
+    // User clip planes clip the primitives below by their eye coordinates,
+    // which only fixed-function vertex processing produces. With a vertex
+    // shader active they are not computed (GL 4.6 compatibility profile,
+    // section 13.7; GL 2.1, section 2.12): the planes test gl_ClipVertex, or
+    // gl_Position when the shader writes neither clip output (GLSL 1.30,
+    // section 7.1), and the program carries that test to the rasterizer as
+    // clip distances. A shader need not relate its position to modelview *
+    // vertex, so clipping here would cut against planes in a space the
+    // primitive is not in.
     const bool vertexShaderActive =
         immediateProgram != nullptr &&
         immediateProgram->hasExecutable() &&
@@ -9874,35 +9875,6 @@ void GLContext::endImmediate() {
         immediateProgram != nullptr &&
         immediateProgram->hasExecutable() &&
         (immediateProgram->applicationStageBits() & GL_VERTEX_SHADER_BIT) != 0;
-    const Matrix4 compatClipModelView = impl_->matrixState.modelView();
-    auto compatClipRejects = [&](const Impl::ImmediateModeVertex& v) {
-        if (vertexShaderActive) {
-            return false;
-        }
-        double eyePosition[4] = {};
-        for (std::size_t row = 0; row < 4; ++row) {
-            for (std::size_t col = 0; col < 4; ++col) {
-                eyePosition[row] +=
-                    static_cast<double>(compatClipModelView.m[col * 4 + row]) *
-                    static_cast<double>(v.position[col]);
-            }
-        }
-        for (GLenum plane = GL_CLIP_PLANE0; plane <= GL_CLIP_PLANE7; ++plane) {
-            if (!impl_->state->isEnabled(plane)) {
-                continue;
-            }
-            const auto& eq = impl_->clipPlanes[static_cast<std::size_t>(plane - GL_CLIP_PLANE0)];
-            const double d =
-                eq[0] * eyePosition[0] +
-                eq[1] * eyePosition[1] +
-                eq[2] * eyePosition[2] +
-                eq[3] * eyePosition[3];
-            if (d < 0.0) {
-                return true;
-            }
-        }
-        return false;
-    };
     auto triangleFrontFacing = [&](const Impl::ImmediateModeVertex& a,
                                    const Impl::ImmediateModeVertex& b,
                                    const Impl::ImmediateModeVertex& c) {
@@ -10151,6 +10123,10 @@ void GLContext::endImmediate() {
         fixedFunctionClampVertexColor ||
         fixedFunctionVertexOperations ||
         anyCompatClipPlaneEnabled;
+    // Set when the enabled client-defined clip planes clipped the vertices
+    // below: the copies of the window this function paints then decline the
+    // draw, or paint the clipped segments.
+    bool userClipApplied = false;
     if (needsCompatVertexState && drawVerts != nullptr && drawCount > 0) {
         fixedFunctionVertices.reserve(drawCount);
         if (drawMode == GL_TRIANGLES) {
@@ -10158,10 +10134,6 @@ void GLContext::endImmediate() {
                 const auto& a = drawVerts[i + 0];
                 const auto& b = drawVerts[i + 1];
                 const auto& c = drawVerts[i + 2];
-                if (compatClipRejects(a) || compatClipRejects(b) ||
-                    compatClipRejects(c)) {
-                    continue;
-                }
                 const bool frontFacing = triangleFrontFacing(a, b, c);
                 fixedFunctionVertices.push_back(applyCompatVertexState(
                     a, frontFacing,
@@ -10181,13 +10153,54 @@ void GLContext::endImmediate() {
             }
         } else {
             for (std::size_t i = 0; i < drawCount; ++i) {
-                if (!compatClipRejects(drawVerts[i])) {
-                    fixedFunctionVertices.push_back(applyCompatVertexState(
-                        drawVerts[i], true,
-                        drawMaterials != nullptr ? &drawMaterials[i] : nullptr,
-                        drawNormals != nullptr ? &drawNormals[i] : nullptr,
-                        drawLightingSources != nullptr ? drawLightingSources[i] : nullptr));
+                fixedFunctionVertices.push_back(applyCompatVertexState(
+                    drawVerts[i], true,
+                    drawMaterials != nullptr ? &drawMaterials[i] : nullptr,
+                    drawNormals != nullptr ? &drawNormals[i] : nullptr,
+                    drawLightingSources != nullptr ? drawLightingSources[i] : nullptr));
+            }
+        }
+        // GL 4.6 compatibility sections 13.7 and 13.7.1: the enabled
+        // client-defined clip planes clip each primitive after lighting,
+        // clamping and flatshading. A triangle is clipped as a polygon (its
+        // facing, taken above, is the clipped polygon's), the segments of a
+        // strip or a loop one by one, and a point outside is discarded; a
+        // vertex the clip makes takes the colours and texture coordinates
+        // interpolated at the cut, so a flatshaded primitive keeps its
+        // provoking vertex's colours. The vertices of any other mode are kept
+        // or discarded one by one.
+        if (anyCompatClipPlaneEnabled) {
+            std::array<std::array<double, 4>, 8> userClipPlanes{};
+            const std::size_t userClipPlaneCount =
+                impl_->fixedFunctionUserClipPlanes(userClipPlanes);
+            if (userClipPlaneCount != 0) {
+                std::vector<Impl::ImmediateModeVertex> clipTriangles;
+                std::vector<Impl::ImmediateModeVertex> clipSegments;
+                std::vector<Impl::ImmediateModeVertex> clipPoints;
+                if (drawMode == GL_TRIANGLES) {
+                    clipTriangles.swap(fixedFunctionVertices);
+                } else if (drawMode == GL_LINES) {
+                    clipSegments.swap(fixedFunctionVertices);
+                } else if (drawMode == GL_LINE_STRIP) {
+                    clipSegments.reserve(fixedFunctionVertices.size() * 2);
+                    for (std::size_t i = 0; i + 1 < fixedFunctionVertices.size(); ++i) {
+                        clipSegments.push_back(fixedFunctionVertices[i]);
+                        clipSegments.push_back(fixedFunctionVertices[i + 1]);
+                    }
+                    fixedFunctionVertices.clear();
+                    drawMode = GL_LINES;
+                } else {
+                    clipPoints.swap(fixedFunctionVertices);
                 }
+                impl_->clipFixedFunctionPrimitives(userClipPlanes,
+                                                   userClipPlaneCount,
+                                                   clipTriangles,
+                                                   clipSegments, clipPoints);
+                fixedFunctionVertices.swap(
+                    drawMode == GL_TRIANGLES ? clipTriangles
+                    : drawMode == GL_LINES   ? clipSegments
+                                             : clipPoints);
+                userClipApplied = true;
             }
         }
         drawVerts = fixedFunctionVertices.data();
@@ -10198,7 +10211,8 @@ void GLContext::endImmediate() {
     // GL_NV_fill_rectangle: with no vertex shader of the application, the
     // triangles of a primitive in the FILL_RECTANGLE_NV mode are drawn as
     // their bounding rectangles (a vertex shader's draw took the drawing
-    // command's route above). User clip planes culled whole triangles above.
+    // command's route above). In that mode the clip above culled each
+    // triangle a plane would cut.
     std::vector<Impl::ImmediateModeVertex> fillRectangleVertices;
     bool fillRectanglesFormed = false;
     if (drawMode == GL_TRIANGLES && drawVerts != nullptr && drawCount >= 3 &&
@@ -10254,6 +10268,17 @@ void GLContext::endImmediate() {
     if (logicOpLineShadowCandidate) {
         logicOpLineSource.assign(drawVerts, drawVerts + drawCount);
         logicOpLineMode = drawMode;
+    }
+    // The stipple copy paints what the clip above kept: the clipped
+    // segments, two vertices each, in the primitive's order.
+    bool lineStippleSegmentsClipped = false;
+    if (userClipApplied && !lineStippleSource.empty()) {
+        if (drawMode == GL_LINES && drawVerts != nullptr) {
+            lineStippleSource.assign(drawVerts, drawVerts + drawCount);
+        } else {
+            lineStippleSource.clear();
+        }
+        lineStippleSegmentsClipped = true;
     }
     // GL 4.6 compatibility section 14.4: while the application's vertex
     // shader is active a point is rasterized as a point, of the size
@@ -11040,7 +11065,19 @@ void GLContext::endImmediate() {
             }
         };
 
-        if (lineStippleMode == GL_LINES) {
+        if (lineStippleSegmentsClipped) {
+            // Section 14.5.2.2: the counter restarts before each segment of
+            // separate lines and runs on across the segments of a strip or a
+            // loop, over the fragments each clipped segment makes.
+            GLuint fragment = 0;
+            for (std::size_t i = 0; i + 1 < lineStippleSource.size(); i += 2) {
+                if (lineStippleMode == GL_LINES) {
+                    fragment = 0;
+                }
+                paintSegment(lineStippleSource[i], lineStippleSource[i + 1],
+                             fragment);
+            }
+        } else if (lineStippleMode == GL_LINES) {
             for (std::size_t i = 0; i + 1 < lineStippleSource.size(); i += 2) {
                 GLuint fragment = 0;
                 paintSegment(lineStippleSource[i], lineStippleSource[i + 1],
@@ -11063,6 +11100,12 @@ void GLContext::endImmediate() {
     const bool lineStippleShadowPainted = paintStippledLinesToShadow();
     auto paintImmediateFilledRectToShadow = [&]() -> bool {
         if (!appglCompatProfileEnabled() || depthBoundsTested) {
+            return false;
+        }
+        // The copy paints the rectangle the vertices span; with a
+        // client-defined clip plane in effect only the clipped part is
+        // drawn, which the GPU draw holds alone.
+        if (userClipApplied) {
             return false;
         }
         // The copy holds one value a pixel and decides coverage at the
@@ -12575,6 +12618,7 @@ void GLContext::endImmediate() {
 
     auto paintImmediateDepthFilledRectToShadow = [&]() -> bool {
         if (!appglCompatProfileEnabled() || depthBoundsTested ||
+            userClipApplied ||
             impl_->state->boundDrawFramebuffer() != 0 ||
             drawMode != GL_TRIANGLES ||
             drawVerts == nullptr ||
