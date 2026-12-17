@@ -1355,6 +1355,7 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         Impl::drawStateWritesDepth(setup.info),
         Impl::drawStateWritesStencil(setup.info),
         "solid-colour-draw");
+    impl_->keepDrawFramebufferColorRowOrder(true, "solid-colour-draw");
     const bool solidOk = impl_->frameGraph->encodeSolidColorDraw(setup.info);
     if (solidOk) {
         impl_->markBoundDrawFramebufferWritesForMetalDraw(setup.info);
@@ -2593,6 +2594,7 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
         Impl::drawStateWritesDepth(setup.info),
         Impl::drawStateWritesStencil(setup.info),
         "solid-colour-draw");
+    impl_->keepDrawFramebufferColorRowOrder(true, "solid-colour-draw");
     const bool solidOk = impl_->frameGraph->encodeSolidColorDraw(setup.info);
     if (solidOk) {
         impl_->markBoundDrawFramebufferWritesForMetalDraw(setup.info);

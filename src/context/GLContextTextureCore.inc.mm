@@ -2806,6 +2806,22 @@ bool GLContext::texSubImage(
         (void)impl_->keepDepthStencilLevelRowOrder(
             *storageObject, 0, storageLevel, false, "sub-image");
     }
+    // The same for a colour image (a level, or a cube map face) whose rows a
+    // framebuffer writer stored in the render order: they are turned over
+    // into texel order, the order the sub-image is written in below, before
+    // any of them is read back (keepColorImageRowOrder), so that the image
+    // keeps one order.
+    if (isColorFormat(image.desc.internalFormat) &&
+        image.framebufferYFlipped && !image.rowsOrderFree &&
+        (xoffset != 0 || yoffset != 0 || zoffset != 0 ||
+         width != image.desc.width || height != image.desc.height ||
+         depth != image.desc.depth)) {
+        (void)impl_->keepColorImageRowOrder(
+            *storageObject, storageTextureName, storageLevel,
+            storageTarget == GL_TEXTURE_CUBE_MAP ? storageCubeFaceForSubImage
+                                                 : -1,
+            false, false, "sub-image");
+    }
     // Section 8.6: a sub-image of this level leaves the other levels as they
     // are. The Metal texture is made again below from the CPU copies of every
     // level, and a level the GPU wrote holds those texels in the Metal

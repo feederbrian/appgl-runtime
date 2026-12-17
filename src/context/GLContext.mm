@@ -11220,6 +11220,33 @@ static void markTextureLevelTexelsStored(GLTextureObject& texture,
     }
 }
 
+// A writer that sets every texel of a colour image to one value (a whole
+// clear) leaves it holding no texel whose order matters: its record names
+// no order (GLTextureImageLevel::rowsOrderFree), and the next writer of the
+// image records its own. The face of a cube map (`face`, 0 to 5) alone when
+// one face was written, else the level and every face of it.
+static void markColorImageRowsOrderFree(GLTextureObject& texture,
+                                        GLint level,
+                                        GLint face)
+{
+    if (face < 0 || face >= 6 || texture.target != GL_TEXTURE_CUBE_MAP) {
+        if (auto image = texture.levels.find(level);
+            image != texture.levels.end() && image->second.defined) {
+            image->second.rowsOrderFree = true;
+        }
+    }
+    for (std::size_t f = 0; f < texture.cubeFaceLevels.size(); ++f) {
+        if (face >= 0 && face < 6 && static_cast<GLint>(f) != face) {
+            continue;
+        }
+        auto& faceLevels = texture.cubeFaceLevels[f];
+        if (auto faceImage = faceLevels.find(level);
+            faceImage != faceLevels.end() && faceImage->second.defined) {
+            faceImage->second.rowsOrderFree = true;
+        }
+    }
+}
+
 // The one face of a cube map a framebuffer write through `attachment`
 // stores texels in: the face a cube map face attachment names (its storage
 // layer), or -1 for a layered attachment, which can reach every face, and
@@ -12910,6 +12937,299 @@ struct GLContext::Impl {
             (void)keepDepthStencilLevelRowOrder(
                 *resolved.storageTexture, resolved.storageName,
                 resolved.level, topRowFirst, writer);
+        }
+    }
+
+    // A colour image of a texture (a level, or one face of a cube map) keeps
+    // one row order: window row y of an attached image is its texel row y
+    // (OpenGL 4.6 core profile, section 9.5), and every reader of the image
+    // takes the order of all its rows from its record, framebufferYFlipped.
+    // Before a writer stores rows of an image in the order topRowFirst while
+    // the image records the other order and holds rows the writer does not
+    // replace whole, the image's rows are turned over once, on the GPU and
+    // bit for bit (MetalFrameGraph::encodeTextureRowTurnOver: every layer or
+    // depth slice of the level, which share its record, or the face), the
+    // CPU copies that hold the Metal texture's rows are turned over with
+    // them, and the record takes the writer's order; then the writer writes,
+    // and its rows and the rows it leaves share that order, whether it
+    // writes any or none. An image that holds no texel whose order matters
+    // (rowsOrderFree: allocated without data, or cleared whole to one value;
+    // a whole clear still pending in its copy) and an image the writer
+    // replaces whole are not turned over: the writer records its own order.
+    // The turn-over follows the GPU work recorded before it and has completed
+    // when this returns. `face` is the cube map face the writer stores (0 to
+    // 5), or -1 for a write that can reach every face and for a texture of
+    // another target.
+    // Returns false when the image holds rows of the other order and was not
+    // turned over (a multisample or sparse texture, a level its Metal texture
+    // lacks): the writer then writes as before. APPGL_TRACE_ORDER_TURNOVER=1
+    // prints each turn-over with the process's running count.
+    bool keepColorImageRowOrder(GLTextureObject& texture,
+                                GLuint textureName,
+                                GLint level,
+                                GLint face,
+                                bool topRowFirst,
+                                bool writerReplacesImage,
+                                const char* writer) {
+        auto levelIt = texture.levels.find(level);
+        if (writerReplacesImage || levelIt == texture.levels.end() ||
+            !levelIt->second.defined ||
+            !isColorFormat(levelIt->second.desc.internalFormat) ||
+            isCompressedInternalFormat(levelIt->second.desc.internalFormat)) {
+            return true;
+        }
+        const GLenum target =
+            texture.target != 0 ? texture.target : texture.desc.target;
+        auto holdsOtherOrder = [&](const GLTextureImageLevel& image) {
+            return image.defined && !image.rowsOrderFree &&
+                   !image.lazyFboCanonicalClearPending &&
+                   image.framebufferYFlipped != topRowFirst;
+        };
+        // The images whose record the writer sets: each face of a cube map
+        // that keeps face records, else the level.
+        struct HeldImage {
+            GLTextureImageLevel* image;
+            GLint face;
+        };
+        std::array<HeldImage, 6> held{};
+        std::size_t heldCount = 0;
+        bool faceRecords = false;
+        if (target == GL_TEXTURE_CUBE_MAP) {
+            for (std::size_t f = 0; f < texture.cubeFaceLevels.size(); ++f) {
+                if (face >= 0 && static_cast<GLint>(f) != face) {
+                    continue;
+                }
+                auto faceIt = texture.cubeFaceLevels[f].find(level);
+                if (faceIt == texture.cubeFaceLevels[f].end() ||
+                    !faceIt->second.defined) {
+                    continue;
+                }
+                faceRecords = true;
+                if (holdsOtherOrder(faceIt->second)) {
+                    held[heldCount++] = {&faceIt->second, static_cast<GLint>(f)};
+                }
+            }
+        }
+        if (!faceRecords && holdsOtherOrder(levelIt->second)) {
+            held[heldCount++] = {&levelIt->second, -1};
+        }
+        if (heldCount == 0) {
+            return true;
+        }
+        static const bool trace =
+            appglEnvEnabledDefaultOff("APPGL_TRACE_ORDER_TURNOVER");
+        static std::uint64_t turnOvers = 0;
+        // A one-dimensional image is one row (a layer of an array is one
+        // row): either order holds the same texels.
+        const bool oneRow =
+            target == GL_TEXTURE_1D || target == GL_TEXTURE_1D_ARRAY;
+        if (!oneRow &&
+            (texture.sparseTexture || texture.imageAtomicBufferDirtyToTexture ||
+             texture.desc.samples > 1 ||
+             target == GL_TEXTURE_2D_MULTISAMPLE ||
+             target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY)) {
+            if (trace) {
+                std::fprintf(stderr,
+                             "[APPGL_ORDER_TURNOVER] declined texture=%u "
+                             "level=%d face=%d writer=%s\n",
+                             textureName, static_cast<int>(level),
+                             static_cast<int>(face), writer);
+                std::fflush(stderr);
+            }
+            return false;
+        }
+        std::uint32_t slicesTurned = 0;
+        if (!oneRow && texture.metalTexture != nullptr) {
+            if (frameGraph == nullptr) {
+                return false;
+            }
+            id<MTLTexture> metalTex = metalTextureFromRaw(texture.metalTexture);
+            if (metalTex == nil) {
+                return false;
+            }
+            // The writes recorded before land first: deferred draw batches
+            // and a deferred clear of the texture.
+            frameGraph->flushParallelEncodeBoundary();
+            (void)frameGraph->materializePendingFboClearsForTexture(
+                texture.metalTexture);
+            const MTLTextureType type = metalTex.textureType;
+            const std::uint32_t levelSlices = type == MTLTextureType3D
+                ? static_cast<std::uint32_t>(
+                      std::max<NSUInteger>(metalTex.depth >> level, 1u))
+                : (type == MTLTextureTypeCube
+                       ? 6u
+                       : (type == MTLTextureTypeCubeArray
+                              ? static_cast<std::uint32_t>(metalTex.arrayLength * 6u)
+                              : static_cast<std::uint32_t>(metalTex.arrayLength)));
+            for (std::size_t h = 0; h < heldCount; ++h) {
+                const bool oneFace =
+                    held[h].face >= 0 && type == MTLTextureTypeCube;
+                const std::uint32_t first =
+                    oneFace ? static_cast<std::uint32_t>(held[h].face) : 0u;
+                const std::uint32_t count = oneFace ? 1u : levelSlices;
+                if (!frameGraph->encodeTextureRowTurnOver(
+                        texture.metalTexture, static_cast<std::uint32_t>(level),
+                        first, count,
+                        static_cast<std::uint32_t>(std::max(
+                            nativeFormatInfo(metalTex.pixelFormat).bytesPerPixel, 0)))) {
+                    if (trace) {
+                        std::fprintf(stderr,
+                                     "[APPGL_ORDER_TURNOVER] declined texture=%u "
+                                     "level=%d face=%d writer=%s (no GPU copy)\n",
+                                     textureName, static_cast<int>(level),
+                                     static_cast<int>(held[h].face), writer);
+                        std::fflush(stderr);
+                    }
+                    return false;
+                }
+                slicesTurned += count;
+            }
+            // The turn-over completes before the writer writes: a writer that
+            // writes the Metal texture or reads it back from the CPU (a pixel
+            // write, a clear, a sub-image) finds the turned rows there.
+            frameGraph->flushForReadback();
+        }
+        // The CPU copies that hold the Metal texture's rows (current: no GPU
+        // write since they were read back or written) are turned over with
+        // them; a copy behind the Metal texture is read back later, in the
+        // order the record then names. A copy laid out otherwise is
+        // dropped from authority: its readers read the Metal texture.
+        const std::size_t layers =
+            (target == GL_TEXTURE_2D_ARRAY || target == GL_TEXTURE_3D ||
+             target == GL_TEXTURE_CUBE_MAP_ARRAY)
+                ? static_cast<std::size_t>(
+                      std::max<GLsizei>(levelIt->second.desc.depth, 1))
+                : 1u;
+        auto turnCopy = [&](std::vector<std::uint8_t>& copy,
+                            std::size_t texelBytes, std::size_t width,
+                            std::size_t height, std::size_t copyLayers) {
+            if (copy.empty()) {
+                return true;
+            }
+            const std::size_t rowBytes = width * texelBytes;
+            if (texelBytes == 0 || rowBytes == 0 ||
+                copy.size() < rowBytes * height * copyLayers) {
+                return false;
+            }
+            std::vector<std::uint8_t> row(rowBytes);
+            for (std::size_t layer = 0; layer < copyLayers; ++layer) {
+                std::uint8_t* base = copy.data() + layer * rowBytes * height;
+                for (std::size_t r = 0; r < height / 2; ++r) {
+                    std::uint8_t* upper = base + r * rowBytes;
+                    std::uint8_t* lower = base + (height - 1 - r) * rowBytes;
+                    std::memcpy(row.data(), upper, rowBytes);
+                    std::memcpy(upper, lower, rowBytes);
+                    std::memcpy(lower, row.data(), rowBytes);
+                }
+            }
+            return true;
+        };
+        bool copiesDropped = false;
+        for (std::size_t h = 0; h < heldCount && !oneRow; ++h) {
+            GLTextureImageLevel& image = *held[h].image;
+            const bool current =
+                !(texture.colorShadowBehindMetal && image.metalColorNewer);
+            if (!current || image.mipShadowEvicted) {
+                continue;
+            }
+            const std::size_t width = static_cast<std::size_t>(
+                std::max<GLsizei>(image.desc.width, 1));
+            const std::size_t height = static_cast<std::size_t>(
+                std::max<GLsizei>(image.desc.height, 1));
+            const std::size_t copyLayers = held[h].face >= 0 ? 1u : layers;
+            if (!turnCopy(image.rgba8, 4u, width, height, copyLayers) ||
+                !turnCopy(image.nativeData, image.nativeBpp, width, height,
+                          copyLayers) ||
+                !turnCopy(image.rawUploadData, image.rawUploadBpp, width,
+                          height, copyLayers) ||
+                !turnCopy(image.exactReadbackData, image.exactReadbackBpp,
+                          width, height, copyLayers)) {
+                image.metalColorNewer = true;
+                copiesDropped = true;
+            }
+        }
+        if (faceRecords) {
+            // The level's own copy of a cube map takes the faces' texels
+            // from them again (materializeCubeFaceShadowsFromMetal).
+            levelIt->second.metalColorNewer = true;
+            copiesDropped = true;
+        }
+        if (copiesDropped) {
+            texture.colorShadowAuthoritative = false;
+            texture.colorShadowBehindMetal = true;
+            if (target == GL_TEXTURE_CUBE_MAP) {
+                texture.cubeFaceShadowsAuthoritative = false;
+            }
+        }
+        for (std::size_t h = 0; h < heldCount; ++h) {
+            setTextureLevelFramebufferYFlipped(texture, level, topRowFirst,
+                                               held[h].face);
+        }
+        if (topRowFirst) {
+            texture.wasFramebufferRenderedTo = true;
+        }
+        texture.swizzleDirty = true;
+        ++turnOvers;
+        if (trace) {
+            std::fprintf(stderr,
+                         "[APPGL_ORDER_TURNOVER] turn texture=%u level=%d "
+                         "face=%d images=%zu slices=%u rows=%s writer=%s "
+                         "turnovers=%llu\n",
+                         textureName, static_cast<int>(level),
+                         static_cast<int>(face), heldCount, slicesTurned,
+                         topRowFirst ? "render-order" : "texel-order", writer,
+                         static_cast<unsigned long long>(turnOvers));
+            std::fflush(stderr);
+        }
+        return true;
+    }
+
+    // keepColorImageRowOrder for the colour image a framebuffer attachment
+    // names: the storage level of a texture view, the face of a cube map
+    // face attachment, every face of a layered one.
+    bool keepColorAttachmentRowOrder(const GLFramebufferAttachment& attachment,
+                                     bool topRowFirst,
+                                     bool writerReplacesImage,
+                                     const char* writer) {
+        if (attachment.kind != GLFramebufferAttachment::Kind::Texture ||
+            attachment.object == 0) {
+            return true;
+        }
+        const ResolvedTextureAttachment resolved =
+            resolveTextureAttachmentStorage(attachment);
+        if (!resolved.valid || resolved.storageTexture == nullptr) {
+            return true;
+        }
+        return keepColorImageRowOrder(
+            *resolved.storageTexture, resolved.storageName, resolved.level,
+            framebufferWriteCubeFace(*resolved.storageTexture, attachment,
+                                     resolved.layer),
+            topRowFirst, writerReplacesImage, writer);
+    }
+
+    // Before a draw stores the rows of the colour images of the bound draw
+    // framebuffer in the order topRowFirst: each colour image attached to
+    // it keeps one order (keepColorImageRowOrder), every one the draws'
+    // records name.
+    void keepDrawFramebufferColorRowOrder(bool topRowFirst,
+                                          const char* writer) {
+        if (state == nullptr || objects == nullptr) {
+            return;
+        }
+        const GLuint drawFboName = state->boundDrawFramebuffer();
+        if (drawFboName == 0) {
+            return;
+        }
+        const GLFramebufferObject* fbo =
+            objects->framebuffers().get(drawFboName);
+        if (fbo == nullptr) {
+            return;
+        }
+        for (const auto& kv : fbo->attachments) {
+            if (isColorAttachment(kv.first)) {
+                (void)keepColorAttachmentRowOrder(kv.second, topRowFirst,
+                                                  false, writer);
+            }
         }
     }
 
@@ -33098,13 +33418,52 @@ struct GLContext::Impl {
             canonicalizeFboStorageRGBAF(clearInternalFormat, textureColor);
             (void)packLegacyIntegerBaseStorageLanes(
                 clearInternalFormat, textureColor);
+            // A clear outside the scissor test, under a mask enabling every
+            // component, of every layer the image's record covers (a cube map
+            // face keeps its own) sets every texel of the image to one value
+            // (section 17.4.3): the image then holds no texel whose order
+            // matters. Any other clear keeps the image's other texels, which
+            // keep one row order with the box it stores
+            // (keepColorImageRowOrder).
+            const GLint clearFace =
+                framebufferWriteCubeFace(*texture, attachment, resolved.layer);
+            bool clearWritesWholeImage = false;
+            {
+                appgl::GLStateTracker::IndexedScissorEntry wholeScissor[
+                    appgl::TranslatedDrawInfo::kMaxDrawViewports];
+                std::size_t wholeScissorCount = 0;
+                state->getScissorArray(wholeScissor,
+                    appgl::TranslatedDrawInfo::kMaxDrawViewports,
+                    &wholeScissorCount);
+                const bool scissored =
+                    wholeScissorCount > 0 &&
+                    (wholeScissor[0].enabled ||
+                     state->isEnabled(GL_SCISSOR_TEST));
+                const bool everyComponent =
+                    colorWriteMask[0] != GL_FALSE &&
+                    colorWriteMask[1] != GL_FALSE &&
+                    colorWriteMask[2] != GL_FALSE &&
+                    colorWriteMask[3] != GL_FALSE;
+                const bool everyLayer =
+                    clearFace >= 0 ||
+                    (attachment.layered && !attachment.multiview &&
+                     !resolved.throughView) ||
+                    textureFramebufferLayerCount(*texture, level->second) <= 1;
+                clearWritesWholeImage = !scissored && everyComponent &&
+                    everyLayer && !windowRectangles.restricts();
+            }
+            (void)keepColorAttachmentRowOrder(attachment, true,
+                                              clearWritesWholeImage, "clear");
             // The clear stores the level's rows top-first under both clip
             // origins (the box rows below), and marks them so.
             setTextureLevelFramebufferYFlipped(
                 *texture,
                 resolved.level,
                 true,
-                framebufferWriteCubeFace(*texture, attachment, resolved.layer));
+                clearFace);
+            if (clearWritesWholeImage) {
+                markColorImageRowsOrderFree(*texture, resolved.level, clearFace);
+            }
             texture->wasFramebufferRenderedTo = true;
             // Defer readback-orientation marking until scissor state is
             // known below. Full-surface clears need only the framebuffer
@@ -37838,6 +38197,25 @@ struct GLContext::Impl {
             if (!resolved.valid || writableTexture == nullptr) {
                 return false;
             }
+            // The rows below are stored top-first: the image keeps one row
+            // order first (keepColorImageRowOrder), unless the rectangle
+            // covers every texel of a one-layer image (or a cube map face).
+            {
+                const auto written = writableTexture->levels.find(resolved.level);
+                const bool wholeImage =
+                    written != writableTexture->levels.end() &&
+                    written->second.defined && x <= 0 && y <= 0 &&
+                    static_cast<std::int64_t>(x) + width >=
+                        written->second.desc.width &&
+                    static_cast<std::int64_t>(y) + height >=
+                        written->second.desc.height &&
+                    (framebufferWriteCubeFace(*writableTexture, attachment,
+                                              resolved.layer) >= 0 ||
+                     textureFramebufferLayerCount(*writableTexture,
+                                                  written->second) <= 1);
+                (void)keepColorAttachmentRowOrder(attachment, true, wholeImage,
+                                                  "pixels");
+            }
             cpuCopyWasCurrent =
                 writableTexture->colorShadowAuthoritative != 0;
             writableAttachedTexture = resolved.attachedTexture;
@@ -39667,6 +40045,59 @@ fragment float4 appgl_scaled_resolve_sliced_fs(
         GLsizei dstHeight = safeBlitExtent(dstY0, dstY1);
         if (copyWidth <= 0 || copyHeight <= 0) {
             return true;  // empty blit is a no-op success per spec
+        }
+        // The colour images the blit writes (the draw buffers of the draw
+        // framebuffer) keep one row order before it stores its rows
+        // top-first (keepColorImageRowOrder). An unscaled blit that writes
+        // every texel of a one-layer image (or a cube map face) from inside
+        // the read framebuffer, outside the scissor test, replaces it whole.
+        if ((mask & GL_COLOR_BUFFER_BIT) != 0 && drawFb != nullptr) {
+            AttachmentInfo readInfo{};
+            if (readFb != nullptr) {
+                if (const GLFramebufferAttachment* src =
+                        framebufferAttachment(*readFb, readFb->readBuffer)) {
+                    readInfo = framebufferAttachmentInfo(*src);
+                }
+            }
+            const bool sourceInside = readFb != nullptr &&
+                srcX >= 0 && srcY >= 0 &&
+                static_cast<std::int64_t>(srcX) + copyWidth <= readInfo.width &&
+                static_cast<std::int64_t>(srcY) + copyHeight <= readInfo.height;
+            for (GLenum buffer : drawFb->drawBuffers) {
+                if (buffer == GL_NONE) {
+                    continue;
+                }
+                const GLFramebufferAttachment* dst =
+                    framebufferAttachment(*drawFb, buffer);
+                if (dst == nullptr ||
+                    dst->kind != GLFramebufferAttachment::Kind::Texture) {
+                    continue;
+                }
+                const AttachmentInfo dstInfo = framebufferAttachmentInfo(*dst);
+                const ResolvedTextureAttachment dstResolved =
+                    resolveTextureAttachmentStorage(*dst);
+                bool oneLayer = false;
+                if (dstResolved.valid && dstResolved.storageTexture != nullptr) {
+                    const auto dstLevel = dstResolved.storageTexture->levels.find(
+                        dstResolved.level);
+                    oneLayer =
+                        framebufferWriteCubeFace(*dstResolved.storageTexture,
+                                                 *dst, dstResolved.layer) >= 0 ||
+                        (dstLevel != dstResolved.storageTexture->levels.end() &&
+                         textureFramebufferLayerCount(
+                             *dstResolved.storageTexture,
+                             dstLevel->second) <= 1);
+                }
+                const bool wholeImage = sourceInside && oneLayer &&
+                    !state->isEnabled(GL_SCISSOR_TEST) &&
+                    !windowRectangles.restricts() &&
+                    dstWidth == copyWidth && dstHeight == copyHeight &&
+                    dstX <= 0 && dstY <= 0 &&
+                    static_cast<std::int64_t>(dstX) + dstWidth >= dstInfo.width &&
+                    static_cast<std::int64_t>(dstY) + dstHeight >= dstInfo.height;
+                (void)keepColorAttachmentRowOrder(*dst, true, wholeImage,
+                                                  "blit");
+            }
         }
         // GL 4.6 core section 18.3.1 (compatibility section 18.3.2),
         // "Blitting Pixel Rectangles": "The actual region taken from the read
@@ -67589,6 +68020,7 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             drawStateWritesDepth(info),
             drawStateWritesStencil(info),
             "tessellated-draw");
+        keepDrawFramebufferColorRowOrder(tessRowsTopFirst, "tessellated-draw");
     }
     const bool encodeOk = frameGraph->encodeMetalTessellationDraw(info);
     if (encodeOk && info.didRender && state->boundDrawFramebuffer() == 0) {
@@ -70106,6 +70538,9 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     // Setting the flag in that case would trigger a spurious readback
     // flip and corrupt the result on UPPER_LEFT draws.
     if (routeViewportIndex && state->clipOrigin() == GL_LOWER_LEFT) {
+        // The colour images keep one row order before the records below
+        // name the order the draw stores (keepDrawFramebufferColorRowOrder).
+        keepDrawFramebufferColorRowOrder(true, "emulated-geometry-draw");
         const GLuint fboName = state->boundDrawFramebuffer();
         if (fboName != 0) {
             if (const GLFramebufferObject* fbo =
@@ -72371,6 +72806,52 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                 hotpathInvariantMslPredicatesValidateEnabled)) {
             phase2PlanSetFixedStateBool(
                 tdi, tdi.markColorAttachmentReadbackFlip, true);
+        }
+        // Before the draw stores its rows, and before the reflection of its
+        // lookups is read from the records below, each colour image of the
+        // framebuffer keeps one row order (keepDrawFramebufferColorRowOrder),
+        // the order the draw stores and records after it: top-first under
+        // either origin. A draw under the lower-left origin that samples one
+        // of its own colour images keeps Metal's row order for its fragment
+        // coordinate and its fetches and leaves marks of its own: it is left
+        // as it is.
+        if (drawFboName != 0) {
+            bool samplesOwnColorImage =
+                translatedDrawFragmentSamplesOwnColorTarget(tdi);
+            if (!samplesOwnColorImage && !tdi.fragmentTextures.empty()) {
+                if (const GLFramebufferObject* fbo =
+                        objects->framebuffers().get(drawFboName)) {
+                    for (const auto& kv : fbo->attachments) {
+                        if (samplesOwnColorImage) {
+                            break;
+                        }
+                        if (!isColorAttachment(kv.first) ||
+                            kv.second.kind !=
+                                GLFramebufferAttachment::Kind::Texture) {
+                            continue;
+                        }
+                        const ResolvedTextureAttachment self =
+                            resolveTextureAttachmentStorage(kv.second);
+                        if (!self.valid || self.storageTexture == nullptr ||
+                            self.storageTexture->metalTexture == nullptr) {
+                            continue;
+                        }
+                        for (const auto& binding : tdi.fragmentTextures) {
+                            if (binding.metalTexture ==
+                                self.storageTexture->metalTexture) {
+                                samplesOwnColorImage = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!(samplesOwnColorImage && tdi.clipOrigin == GL_LOWER_LEFT)) {
+                keepDrawFramebufferColorRowOrder(
+                    tdi.clipOrigin == GL_LOWER_LEFT ||
+                        translatedDrawMapsUpperLeftInClipSpace(tdi),
+                    "draw");
+            }
         }
         markDefaultFramebufferFboColorSampleYFlip(
             tdi, objects.get(), drawFboName);

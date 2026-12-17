@@ -14661,6 +14661,8 @@ struct MetalFrameGraph::Impl {
         releaseOwnedObjCObject(astcVolumeDecodeKernel.state);
         releaseOwnedObjCObject(fxt1DecodeKernel.library);
         releaseOwnedObjCObject(fxt1DecodeKernel.state);
+        releaseOwnedObjCObject(rowTurnOverKernel.library);
+        releaseOwnedObjCObject(rowTurnOverKernel.state);
         releasePixelRectangleResources();
         releaseOwnedObjCObject(immediateModeLibrary);
         releaseOwnedObjCObject(immediateModeVertexFn);
@@ -29341,6 +29343,279 @@ struct MetalFrameGraph::Impl {
         return true;
     }
 
+    // MetalFrameGraph::encodeTextureRowTurnOver. With the size of a texel
+    // (1, 2, 4, 8 or 16 bytes) the slices are copied into a buffer, a kernel
+    // writes their rows in the other order into a second buffer, four bytes
+    // a thread, and the second buffer is copied back: three commands, each
+    // in an encoder of its own, so that each reads what the one before
+    // wrote. Without it the slices are copied whole into a scratch texture
+    // and each row is copied back into its mirrored row.
+    static const char* rowTurnOverKernelSource() {
+        return "#include <metal_stdlib>\n"
+               "using namespace metal;\n"
+               "kernel void appgl_turn_rows_over(device const uint* source [[buffer(0)]],\n"
+               "                                 device uint* destination [[buffer(1)]],\n"
+               "                                 constant uint4& extent [[buffer(2)]],\n"
+               "                                 uint3 gid [[thread_position_in_grid]]) {\n"
+               "    if (gid.x >= extent.x || gid.y >= extent.y || gid.z >= extent.z) {\n"
+               "        return;\n"
+               "    }\n"
+               "    const uint image = gid.z * extent.x * extent.y;\n"
+               "    destination[image + gid.y * extent.x + gid.x] =\n"
+               "        source[image + (extent.y - 1u - gid.y) * extent.x + gid.x];\n"
+               "}\n";
+    }
+    std::uint64_t textureRowTurnOvers = 0;
+
+    bool encodeTextureRowTurnOverImpl(void* texturePtr,
+                                      std::uint32_t mipLevel,
+                                      std::uint32_t firstSlice,
+                                      std::uint32_t sliceCount,
+                                      std::uint32_t bytesPerTexel) {
+        if (device == nil || texturePtr == nullptr || sliceCount == 0) {
+            return false;
+        }
+        id<MTLTexture> texture = (__bridge id<MTLTexture>)texturePtr;
+        const MTLTextureType type = texture.textureType;
+        const bool volume = type == MTLTextureType3D;
+        if (texture.sampleCount > 1 ||
+            (type != MTLTextureType2D && type != MTLTextureType2DArray &&
+             type != MTLTextureTypeCube && type != MTLTextureTypeCubeArray &&
+             !volume) ||
+            mipLevel >= texture.mipmapLevelCount) {
+            return false;
+        }
+        // Depth and stencil textures keep their rows' order by another
+        // route (keepDepthStencilLevelRowOrder).
+        switch (texture.pixelFormat) {
+            case MTLPixelFormatDepth16Unorm:
+            case MTLPixelFormatDepth32Float:
+            case MTLPixelFormatDepth32Float_Stencil8:
+            case MTLPixelFormatStencil8:
+            case MTLPixelFormatX32_Stencil8:
+                return false;
+            default:
+                break;
+        }
+        const NSUInteger width =
+            std::max<NSUInteger>(texture.width >> mipLevel, 1u);
+        const NSUInteger height =
+            std::max<NSUInteger>(texture.height >> mipLevel, 1u);
+        const NSUInteger slices = volume
+            ? std::max<NSUInteger>(texture.depth >> mipLevel, 1u)
+            : (type == MTLTextureTypeCube ? 6u
+               : type == MTLTextureTypeCubeArray ? texture.arrayLength * 6u
+               : texture.arrayLength);
+        if (static_cast<NSUInteger>(firstSlice) + sliceCount > slices) {
+            return false;
+        }
+        if (height < 2) {
+            return true;
+        }
+        // The packed and shared-exponent float formats leave a GPU copy with
+        // their texels' values, not their bits (a NaN's payload, an exponent
+        // shared by smaller values): their rows are turned over on the CPU,
+        // read and written back as bytes, once the work recorded before has
+        // completed.
+        if (texture.pixelFormat == MTLPixelFormatRG11B10Float ||
+            texture.pixelFormat == MTLPixelFormatRGB9E5Float) {
+            if (texture.storageMode == MTLStorageModePrivate) {
+                return false;
+            }
+            flushForReadback();
+            const NSUInteger rowBytes = width * 4u;
+            std::vector<std::uint8_t> slice(rowBytes * height);
+            std::vector<std::uint8_t> turned(rowBytes * height);
+            for (NSUInteger s = 0; s < sliceCount; ++s) {
+                const NSUInteger z = volume ? firstSlice + s : 0u;
+                const NSUInteger arraySlice = volume ? 0u : firstSlice + s;
+                const MTLRegion region = MTLRegionMake3D(0, 0, z, width, height, 1);
+                [texture getBytes:slice.data()
+                      bytesPerRow:rowBytes
+                    bytesPerImage:rowBytes * height
+                       fromRegion:region
+                      mipmapLevel:mipLevel
+                            slice:arraySlice];
+                for (NSUInteger row = 0; row < height; ++row) {
+                    std::memcpy(turned.data() + row * rowBytes,
+                                slice.data() + (height - 1 - row) * rowBytes,
+                                rowBytes);
+                }
+                [texture replaceRegion:region
+                           mipmapLevel:mipLevel
+                                 slice:arraySlice
+                             withBytes:turned.data()
+                           bytesPerRow:rowBytes
+                         bytesPerImage:rowBytes * height];
+            }
+            ++textureRowTurnOvers;
+            return true;
+        }
+        id<MTLComputePipelineState> turnPipeline =
+            (bytesPerTexel == 1u || bytesPerTexel == 2u || bytesPerTexel == 4u ||
+             bytesPerTexel == 8u || bytesPerTexel == 16u)
+                ? decodeKernelPipeline(rowTurnOverKernel, rowTurnOverKernelSource(),
+                                       "appgl_turn_rows_over", @"row turn-over")
+                : nil;
+        if (turnPipeline != nil) {
+            // A row of the buffers: a multiple of four bytes and of the texel.
+            const NSUInteger rowBytes =
+                ((width * bytesPerTexel + 3u) / 4u) * 4u;
+            const NSUInteger imageBytes = rowBytes * height;
+            id<MTLBuffer> rows = [device newBufferWithLength:imageBytes * sliceCount
+                                                     options:MTLResourceStorageModePrivate];
+            id<MTLBuffer> turned = [device newBufferWithLength:imageBytes * sliceCount
+                                                       options:MTLResourceStorageModePrivate];
+            MetalCommandBufferLease bufferLease;
+            id<MTLCommandBuffer> commandBuffer = currentCommandBuffer;
+            if (commandBuffer != nil) {
+                endCurrentRenderPassOnly();
+            } else {
+                bufferLease = makeCommandBuffer(AppGLCommandReason::TextureUpload);
+                commandBuffer = bufferLease.get();
+            }
+            bool encoded = false;
+            if (rows != nil && turned != nil && commandBuffer != nil) {
+                @autoreleasepool {
+                    const NSUInteger copies = volume ? 1u : sliceCount;
+                    id<MTLBlitCommandEncoder> out = [commandBuffer blitCommandEncoder];
+                    for (NSUInteger s = 0; s < copies; ++s) {
+                        [out copyFromTexture:texture
+                                 sourceSlice:volume ? 0u : firstSlice + s
+                                 sourceLevel:mipLevel
+                                sourceOrigin:MTLOriginMake(0, 0, volume ? firstSlice : 0u)
+                                  sourceSize:MTLSizeMake(width, height, volume ? sliceCount : 1u)
+                                    toBuffer:rows
+                           destinationOffset:s * imageBytes
+                      destinationBytesPerRow:rowBytes
+                    destinationBytesPerImage:imageBytes];
+                    }
+                    [out endEncoding];
+                    id<MTLComputeCommandEncoder> turn = [commandBuffer computeCommandEncoder];
+                    const std::uint32_t extent[4] = {
+                        static_cast<std::uint32_t>(rowBytes / 4u),
+                        static_cast<std::uint32_t>(height), sliceCount, 0u};
+                    [turn setComputePipelineState:turnPipeline];
+                    [turn setBuffer:rows offset:0 atIndex:0];
+                    [turn setBuffer:turned offset:0 atIndex:1];
+                    [turn setBytes:extent length:sizeof(extent) atIndex:2];
+                    const NSUInteger wide = std::min<NSUInteger>(
+                        turnPipeline.threadExecutionWidth, std::max<NSUInteger>(extent[0], 1u));
+                    const NSUInteger high = std::max<NSUInteger>(
+                        std::min<NSUInteger>(turnPipeline.maxTotalThreadsPerThreadgroup / wide, 8u), 1u);
+                    [turn dispatchThreads:MTLSizeMake(extent[0], extent[1], extent[2])
+                    threadsPerThreadgroup:MTLSizeMake(wide, high, 1)];
+                    [turn endEncoding];
+                    id<MTLBlitCommandEncoder> back = [commandBuffer blitCommandEncoder];
+                    for (NSUInteger s = 0; s < copies; ++s) {
+                        [back copyFromBuffer:turned
+                                sourceOffset:s * imageBytes
+                           sourceBytesPerRow:rowBytes
+                         sourceBytesPerImage:imageBytes
+                                  sourceSize:MTLSizeMake(width, height, volume ? sliceCount : 1u)
+                                   toTexture:texture
+                            destinationSlice:volume ? 0u : firstSlice + s
+                            destinationLevel:mipLevel
+                           destinationOrigin:MTLOriginMake(0, 0, volume ? firstSlice : 0u)];
+                    }
+                    [back endEncoding];
+                    encoded = true;
+                }
+                if (bufferLease.get() != nil) {
+                    bufferLease.commit(AppGLCommandReason::TextureUpload);
+                }
+            }
+            // The command buffer keeps both buffers until it completes.
+            releaseOwnedObjCObject(rows);
+            releaseOwnedObjCObject(turned);
+            if (encoded) {
+                ++textureRowTurnOvers;
+                return true;
+            }
+            if (commandBuffer != nil) {
+                return false;
+            }
+        }
+        MTLTextureDescriptor* descriptor = [[MTLTextureDescriptor alloc] init];
+        descriptor.textureType = volume
+            ? MTLTextureType3D
+            : (sliceCount > 1 ? MTLTextureType2DArray : MTLTextureType2D);
+        descriptor.pixelFormat = texture.pixelFormat;
+        descriptor.width = width;
+        descriptor.height = height;
+        descriptor.depth = volume ? sliceCount : 1u;
+        descriptor.arrayLength = volume ? 1u : sliceCount;
+        descriptor.mipmapLevelCount = 1;
+        descriptor.storageMode = MTLStorageModePrivate;
+        descriptor.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> scratch = [device newTextureWithDescriptor:descriptor];
+        releaseOwnedObjCObject(descriptor);
+        if (scratch == nil) {
+            return false;
+        }
+        MetalCommandBufferLease separateLease;
+        id<MTLCommandBuffer> commandBuffer = currentCommandBuffer;
+        if (commandBuffer != nil) {
+            endCurrentRenderPassOnly();
+        } else {
+            separateLease = makeCommandBuffer(AppGLCommandReason::TextureUpload);
+            commandBuffer = separateLease.get();
+        }
+        bool encoded = false;
+        if (commandBuffer != nil) {
+            @autoreleasepool {
+                id<MTLBlitCommandEncoder> out = [commandBuffer blitCommandEncoder];
+                if (out != nil) {
+                    const NSUInteger copies = volume ? 1u : sliceCount;
+                    for (NSUInteger s = 0; s < copies; ++s) {
+                        [out copyFromTexture:texture
+                                 sourceSlice:volume ? 0u : firstSlice + s
+                                 sourceLevel:mipLevel
+                                sourceOrigin:MTLOriginMake(0, 0, volume ? firstSlice : 0u)
+                                  sourceSize:MTLSizeMake(width, height,
+                                                         volume ? sliceCount : 1u)
+                                   toTexture:scratch
+                            destinationSlice:s
+                            destinationLevel:0
+                           destinationOrigin:MTLOriginMake(0, 0, 0)];
+                    }
+                    [out endEncoding];
+                    id<MTLBlitCommandEncoder> back = [commandBuffer blitCommandEncoder];
+                    if (back != nil) {
+                        for (NSUInteger s = 0; s < copies; ++s) {
+                            for (NSUInteger row = 0; row < height; ++row) {
+                                [back copyFromTexture:scratch
+                                          sourceSlice:s
+                                          sourceLevel:0
+                                         sourceOrigin:MTLOriginMake(0, row, 0)
+                                           sourceSize:MTLSizeMake(width, 1,
+                                                                  volume ? sliceCount : 1u)
+                                            toTexture:texture
+                                     destinationSlice:volume ? 0u : firstSlice + s
+                                     destinationLevel:mipLevel
+                                    destinationOrigin:MTLOriginMake(
+                                        0, height - 1 - row, volume ? firstSlice : 0u)];
+                            }
+                        }
+                        [back endEncoding];
+                        encoded = true;
+                    }
+                }
+            }
+            if (separateLease.get() != nil) {
+                // Async commit: Metal's tracking orders the copies after the
+                // command buffers committed before and before those after.
+                separateLease.commit(AppGLCommandReason::TextureUpload);
+            }
+        }
+        // The command buffer keeps the scratch texture until it completes.
+        releaseOwnedObjCObject(scratch);
+        if (encoded) {
+            ++textureRowTurnOvers;
+        }
+        return encoded;
+    }
+
     // The compute pipeline of a decode kernel written as Metal source in a
     // header (AstcVolumeDecode.h, Fxt1Decode.h): built at its first use,
     // released at teardown, and not tried again once its build failed.
@@ -29388,6 +29663,8 @@ struct MetalFrameGraph::Impl {
 
     // OES_texture_compression_astc: the decode kernel of AstcVolumeDecode.h.
     DecodeKernelPipeline astcVolumeDecodeKernel;
+    // MetalFrameGraph::encodeTextureRowTurnOver's kernel.
+    DecodeKernelPipeline rowTurnOverKernel;
 
     id<MTLComputePipelineState> astcVolumeDecodePipeline() {
         return decodeKernelPipeline(astcVolumeDecodeKernel, astcVolumeDecodeKernelSource(),
@@ -54875,6 +55152,16 @@ bool MetalFrameGraph::encodeOrderedTextureUpload(void* mtlTexture,
 
 std::uint64_t MetalFrameGraph::orderedTextureUploadCount() const {
     return impl_->orderedTextureUploads;
+}
+
+bool MetalFrameGraph::encodeTextureRowTurnOver(void* mtlTexture,
+                                               std::uint32_t mipLevel,
+                                               std::uint32_t firstSlice,
+                                               std::uint32_t sliceCount,
+                                               std::uint32_t bytesPerTexel) {
+    return impl_->encodeTextureRowTurnOverImpl(mtlTexture, mipLevel,
+                                               firstSlice, sliceCount,
+                                               bytesPerTexel);
 }
 
 bool MetalFrameGraph::encodeAstcVolumeDecode(void* mtlTexture,

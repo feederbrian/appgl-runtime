@@ -1746,6 +1746,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         Impl::drawStateWritesDepth(setup.info),
         Impl::drawStateWritesStencil(setup.info),
         "solid-colour-draw");
+    impl_->keepDrawFramebufferColorRowOrder(true, "solid-colour-draw");
     const bool ok = impl_->frameGraph->encodeSolidColorDraw(setup.info);
     if (ok) {
         impl_->markBoundDrawFramebufferWritesForMetalDraw(setup.info);

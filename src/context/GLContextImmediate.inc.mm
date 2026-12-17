@@ -3698,6 +3698,11 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
                 : (state.depthTestEnabled && state.depthWriteMask),
             stencilQuad || state.stencilTestEnabled,
             "pixel-rectangle");
+        // The colour images the quad's records name below (every colour
+        // quad's) keep one row order too.
+        if (!stencilQuad) {
+            impl_->keepDrawFramebufferColorRowOrder(true, "pixel-rectangle");
+        }
     }
     if (!impl_->frameGraph->encodePixelRectangleDraw(info)) {
         emitDebugMessage(GL_DEBUG_SOURCE_API,
@@ -12911,6 +12916,7 @@ void GLContext::endImmediate() {
         Impl::drawStateWritesDepth(info),
         Impl::drawStateWritesStencil(info),
         "fixed-function-draw");
+    impl_->keepDrawFramebufferColorRowOrder(true, "fixed-function-draw");
     const bool ok = impl_->frameGraph->encodeImmediateModeDraw(info);
     const bool drawEncoded = ok && !encodedNothing;
     bool filledRectShadowPainted = false;
@@ -16544,6 +16550,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             Impl::drawStateWritesDepth(info),
             Impl::drawStateWritesStencil(info),
             "fixed-function-draw");
+        impl_->keepDrawFramebufferColorRowOrder(true, "fixed-function-draw");
         return impl_->frameGraph->encodeImmediateModeDraw(info);
     };
 

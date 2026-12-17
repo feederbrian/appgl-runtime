@@ -738,6 +738,38 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         Impl::drawStateWritesDepth(tdi),
         Impl::drawStateWritesStencil(tdi),
         "mesh-draw");
+    // Each colour image keeps one row order before the draw stores its rows
+    // in the order its records name after it (keepDrawFramebufferColorRowOrder):
+    // top-first under either origin. A draw whose fragment stage samples one
+    // of its own colour images runs in Metal's row order and leaves marks
+    // of its own (below): it is left as it is.
+    if (const GLFramebufferObject* drawFbo =
+            impl_->objects->framebuffers().get(drawFboName)) {
+        bool samplesOwnColorImage = false;
+        for (const auto& kv : drawFbo->attachments) {
+            if (samplesOwnColorImage || !isColorAttachment(kv.first) ||
+                kv.second.kind != GLFramebufferAttachment::Kind::Texture) {
+                continue;
+            }
+            const auto self = impl_->resolveTextureAttachmentStorage(kv.second);
+            if (!self.valid || self.storageTexture == nullptr ||
+                self.storageTexture->metalTexture == nullptr) {
+                continue;
+            }
+            for (const auto& binding : info.fragment.textures) {
+                if (binding.metalTexture == self.storageTexture->metalTexture) {
+                    samplesOwnColorImage = true;
+                    break;
+                }
+            }
+        }
+        if (!samplesOwnColorImage) {
+            impl_->keepDrawFramebufferColorRowOrder(
+                tdi.clipOrigin == GL_LOWER_LEFT ||
+                    translatedDrawMapsUpperLeftInClipSpace(tdi),
+                "mesh-draw");
+        }
+    }
     // An image a stage writes takes its pending clear before the draw, and
     // its CPU copies are dropped, as before every translated draw.
     for (GLuint texName : writtenImageTextureNames) {

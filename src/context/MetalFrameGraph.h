@@ -2242,6 +2242,31 @@ public:
                                     std::uint32_t slice);
     // Cumulative count of ordered (hazard-routed) texture uploads.
     std::uint64_t orderedTextureUploadCount() const;
+    // Turns the rows of `sliceCount` slices of level `mipLevel` of
+    // `mtlTexture` over in place, from `firstSlice` (the depth planes of a
+    // three-dimensional texture, the faces of a cube map): row r of each
+    // slice takes the texels row height - 1 - r held, bit for bit. Given
+    // the size of a texel (`bytesPerTexel`: 1, 2, 4, 8 or 16; 0 when not
+    // known) the slices are copied into a buffer, a kernel writes their rows
+    // in the other order, four bytes at a time, and they are copied back;
+    // otherwise they are copied into a scratch texture of the same format
+    // and each row is copied back into its mirrored row. The packed and
+    // shared-exponent float formats, whose GPU copies keep values but not
+    // bits, are read and written back as bytes on the CPU instead, after the
+    // work recorded before has completed. Ordered as
+    // encodeOrderedTextureUpload orders an upload: into the open command
+    // buffer after its render pass is closed, so that the draws encoded
+    // before it write the rows it turns over and the draws encoded after it
+    // write the turned rows, or into a command buffer of its own committed
+    // at once when none is open. False, with nothing encoded, for a
+    // multisample, one-dimensional, depth or stencil texture, a level or
+    // slice the texture does not have, or a scratch texture that could not
+    // be made.
+    bool encodeTextureRowTurnOver(void* mtlTexture,
+                                  std::uint32_t mipLevel,
+                                  std::uint32_t firstSlice,
+                                  std::uint32_t sliceCount,
+                                  std::uint32_t bytesPerTexel);
     // OES_texture_compression_astc: decodes the three-dimensional ASTC
     // blocks of `region` into its level of `mtlTexture`, a three-dimensional
     // texture of the decoded pixel format (AstcVolumeDecode.h), on the GPU,
